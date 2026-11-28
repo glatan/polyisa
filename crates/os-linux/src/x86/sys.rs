@@ -1907,6 +1907,8 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("lstat", sys_lstat),
     ("newfstatat", sys_newfstatat),
     ("sendfile", sys_sendfile),
+    ("pread64", sys_pread64),
+    ("pwrite64", sys_pwrite64),
     ("lseek", sys_lseek),
     ("ftruncate", sys_ftruncate),
     ("fallocate", sys_fallocate),
@@ -5063,6 +5065,136 @@ fn sys_lseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     crate::x86::sys_lseek(&mut sys.fds.borrow_mut(), std, env, cx)
 }
 
+/// `pread64`/`pwrite64`。位置指定の読み書きでファイル位置を動かさない。
+/// pos が負なら EINVAL、ファイル以外の対象なら ESPIPE。
+/// Ref: SRC-LINUX (7.3)。host の pread/pwrite プリミティブへ落とす。
+fn sys_pread64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let fd = get64(env, cx.r_a) as u32;
+    let buf = get64(env, cx.r_b);
+    let len = get64(env, cx.r_c);
+    let pos = get64(env, cx.r_d);
+    if (pos as i64) < 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if sys.pipe_end(fd).is_some() {
+        set64(env, Gpr(0), cx.neg(ESPIPE));
+        return Some(TrapOutcome::Handled);
+    }
+    let Some(file) = sys.file_ref(fd) else {
+        let err = if sys.fd_valid(fd) { ESPIPE } else { EBADF };
+        set64(env, Gpr(0), cx.neg(err));
+        return Some(TrapOutcome::Handled);
+    };
+    let host_file: &std::fs::File = match &file {
+        FileRef::Table(r) => r,
+        FileRef::Std(f) => f,
+    };
+    let mut done = 0u64;
+    let mut chunk = vec![0u8; IO_CHUNK];
+    let mut left = len;
+    while left > 0 {
+        let take = left.min(IO_CHUNK as u64) as usize;
+        let n = match polyisa_host::pread(host_file, &mut chunk[..take], pos + done) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                if done > 0 {
+                    break;
+                }
+                set64(
+                    env,
+                    Gpr(0),
+                    cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                );
+                return Some(TrapOutcome::Handled);
+            }
+        };
+        if env
+            .backend
+            .mem
+            .write(VirtAddr(buf + done), &chunk[..n])
+            .is_err()
+        {
+            if done == 0 {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
+            break;
+        }
+        done += n as u64;
+        left -= n as u64;
+        if n < take {
+            break;
+        }
+    }
+    set64(env, Gpr(0), done);
+    Some(TrapOutcome::Handled)
+}
+
+fn sys_pwrite64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let fd = get64(env, cx.r_a) as u32;
+    let buf = get64(env, cx.r_b);
+    let len = get64(env, cx.r_c);
+    let pos = get64(env, cx.r_d);
+    if (pos as i64) < 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if sys.pipe_end(fd).is_some() {
+        set64(env, Gpr(0), cx.neg(ESPIPE));
+        return Some(TrapOutcome::Handled);
+    }
+    let Some(file) = sys.file_ref(fd) else {
+        let err = if sys.fd_valid(fd) { ESPIPE } else { EBADF };
+        set64(env, Gpr(0), cx.neg(err));
+        return Some(TrapOutcome::Handled);
+    };
+    let host_file: &std::fs::File = match &file {
+        FileRef::Table(r) => r,
+        FileRef::Std(f) => f,
+    };
+    let mut done = 0u64;
+    let mut left = len;
+    while left > 0 {
+        let take = left.min(IO_CHUNK as u64) as usize;
+        let mut chunk = vec![0u8; take];
+        if env
+            .backend
+            .mem
+            .read(VirtAddr(buf + done), &mut chunk, data_access())
+            .is_err()
+        {
+            if done == 0 {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
+            break;
+        }
+        let n = match polyisa_host::pwrite(host_file, &chunk, pos + done) {
+            Ok(n) => n,
+            Err(e) => {
+                if done > 0 {
+                    break;
+                }
+                set64(
+                    env,
+                    Gpr(0),
+                    cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                );
+                return Some(TrapOutcome::Handled);
+            }
+        };
+        done += n as u64;
+        left -= n as u64;
+        if n < take {
+            break;
+        }
+    }
+    set64(env, Gpr(0), done);
+    Some(TrapOutcome::Handled)
+}
+
 fn sys_llseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // _llseek。標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う.
     let fd = get64(env, cx.r_a) as u32;
@@ -6931,6 +7063,74 @@ mod tests {
         env.backend.set(Gpr(3).state(), a);
         env.backend.set(Gpr(1).state(), b);
         env.backend.set(Gpr(2).state(), c);
+    }
+
+    #[test]
+    fn pread64_pwrite64_roundtrip() {
+        use crate::x86_64 as abi;
+        let path = std::env::temp_dir().join(format!("polyisa-unit-pread-{}", std::process::id()));
+        std::fs::write(&path, b"abcdef").unwrap();
+        let path_s = path.to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100 + path_s.len() as u64), &[0])
+            .unwrap();
+        // openat(AT_FDCWD, path, O_RDWR) -> fd 3。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x100);
+        set64(&mut env, Gpr(2), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // pread64(3, 0x200, 3, 2) -> 3、内容は "cde"。
+        set64(&mut env, Gpr(0), abi::PREAD64);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 3);
+        set64(&mut env, Gpr(10), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        let mut buf = [0u8; 3];
+        env.backend
+            .mem
+            .read(VirtAddr(0x200), &mut buf, data_access())
+            .unwrap();
+        assert_eq!(&buf, b"cde");
+        // pwrite64(3, 0x200, 3, 0) -> 3。先頭を "cde" で上書きする。
+        set64(&mut env, Gpr(0), abi::PWRITE64);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 3);
+        set64(&mut env, Gpr(10), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        assert_eq!(std::fs::read(&path).unwrap(), b"cdedef");
+        // 負の pos は EINVAL。
+        set64(&mut env, Gpr(0), abi::PREAD64);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 3);
+        set64(&mut env, Gpr(10), u64::MAX);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EINVAL));
+        // 閉じた fd は EBADF。
+        set64(&mut env, Gpr(0), abi::CLOSE);
+        set64(&mut env, Gpr(7), 3);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        set64(&mut env, Gpr(0), abi::PREAD64);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 3);
+        set64(&mut env, Gpr(10), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EBADF));
+        let _ = std::fs::remove_file(&path);
     }
 
     fn assert_syscall_table(table: &[(&str, SysFn)], abi: crate::GuestAbi) {
@@ -11524,17 +11724,35 @@ mod tests {
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
+        // bare() は VirtAddr(0) に 2 ページを写像済み。写像済みの
+        // ページへの mprotect(0, 0x1000, PROT_NONE) は 0 を返す。
         set64(&mut env, Gpr(0), abi::MPROTECT);
+        set64(&mut env, Gpr(7), 0);
         set64(&mut env, Gpr(6), 0x1000);
+        set64(&mut env, Gpr(2), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // len=0 は EINVAL。
         set64(&mut env, Gpr(0), abi::MPROTECT);
         set64(&mut env, Gpr(6), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EINVAL));
+        // 未写像のページは ENOMEM。
+        set64(&mut env, Gpr(0), abi::MPROTECT);
+        set64(&mut env, Gpr(7), 0x4000);
+        set64(&mut env, Gpr(6), 0x1000);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(ENOMEM));
+        // munmap(0, 0x1000) は写像済みなので 0。len=0 は EINVAL。
         set64(&mut env, Gpr(0), abi::MUNMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x1000);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
+        set64(&mut env, Gpr(0), abi::MUNMAP);
+        set64(&mut env, Gpr(6), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EINVAL));
     }
 
     #[test]
@@ -11820,7 +12038,7 @@ mod tests {
     }
 
     #[test]
-    fn getrandom_fills_zeros() {
+    fn getrandom_fills_random() {
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
@@ -11830,12 +12048,26 @@ mod tests {
         set64(&mut env, Gpr(2), 1);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 8);
+        // 実乱数を供給する。2 回の呼び出しが一致しないことを見る
+        // （一致する確率は 2^-64 で、決定的な失敗ではない）。
         let mut back = [0xFFu8; 8];
         env.backend
             .mem
             .read(VirtAddr(0x100), &mut back, data_access())
             .unwrap();
-        assert_eq!(back, [0u8; 8]);
+        assert_ne!(back, [0u8; 8]);
+        env.backend.mem.write(VirtAddr(0x108), &[0u8; 8]).unwrap();
+        set64(&mut env, Gpr(0), abi::GETRANDOM);
+        set64(&mut env, Gpr(7), 0x108);
+        set64(&mut env, Gpr(6), 8);
+        set64(&mut env, Gpr(2), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let mut second = [0u8; 8];
+        env.backend
+            .mem
+            .read(VirtAddr(0x108), &mut second, data_access())
+            .unwrap();
+        assert_ne!(back, second);
         // 不明な flags は EINVAL。
         set64(&mut env, Gpr(0), abi::GETRANDOM);
         set64(&mut env, Gpr(7), 0x100);

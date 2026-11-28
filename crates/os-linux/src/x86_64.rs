@@ -44,6 +44,7 @@ pub const DUP3: u64 = 292;
 pub const FCNTL: u64 = 72;
 pub const IOCTL: u64 = 16;
 pub const PREAD64: u64 = 17;
+pub const PWRITE64: u64 = 18;
 pub const READLINKAT: u64 = 267;
 pub const READLINK: u64 = 89;
 pub const NEWFSTATAT: u64 = 262;

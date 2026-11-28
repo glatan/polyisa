@@ -438,6 +438,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_64::FCNTL => Some("fcntl"),
             x86_64::IOCTL => Some("ioctl"),
             x86_64::PREAD64 => Some("pread64"),
+            x86_64::PWRITE64 => Some("pwrite64"),
             x86_64::READLINKAT => Some("readlinkat"),
             x86_64::READLINK => Some("readlink"),
             x86_64::NEWFSTATAT => Some("newfstatat"),
