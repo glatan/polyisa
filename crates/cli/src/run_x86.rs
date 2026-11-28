@@ -21262,8 +21262,28 @@ fn run_elf_x86_64_at(
     stdin: &[u8],
     dir: Option<&str>,
 ) -> Result<(u64, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    run_elf_x86_64_at_root(path, argv, stdin, dir, None)
+}
+
+/// `run_elf_x86_64_at` にゲストルートを添える形。root 指定時は
+/// `path` をゲストの名前空間で解決し、syscall 経路もルートに閉じる。
+fn run_elf_x86_64_at_root(
+    path: &str,
+    argv: &[String],
+    stdin: &[u8],
+    dir: Option<&str>,
+    root: Option<&str>,
+) -> Result<(u64, Vec<u8>), String> {
+    let host = match root {
+        Some(r) => polyisa_os_linux::guest_path::resolve_guest_path(r, "/", path)
+            .ok_or_else(|| format!("{path} が root 外を指す"))?,
+        None => path.to_string(),
+    };
+    let bytes = std::fs::read(&host).map_err(|e| format!("read {host}: {e}"))?;
     let mut sys = Linux::x86_64();
+    if let Some(r) = root {
+        sys.set_guest_root(r);
+    }
     let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     sys.capture_out = Some(std::rc::Rc::clone(&captured));
     sys.stdin_buf = stdin.to_vec();
@@ -21272,6 +21292,16 @@ fn run_elf_x86_64_at(
     }
     let code = run_image_x86_64(&bytes, path, argv, &mut sys)?;
     Ok((code, captured.borrow().clone()))
+}
+
+/// ゲストルート指定で ELF64 を実行し、終了コードと fd 1 の出力を返す。
+/// musl dynamic の検証に使う。
+pub fn run_elf_x86_64_root_captured(
+    path: &str,
+    argv: &[String],
+    root: Option<&str>,
+) -> Result<(u64, Vec<u8>), String> {
+    run_elf_x86_64_at_root(path, argv, &[], None, root)
 }
 
 // ---- JIT（段階 9）----
