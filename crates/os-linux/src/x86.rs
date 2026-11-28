@@ -1113,6 +1113,23 @@ pub fn sys_uname(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
+/// ホストファイルでない fd 用の合成 stat。st_mode と ino だけを
+/// 正しく入れ、残りはゼロでよい（jobserver の FIFO 判定などが用途）。
+pub fn synth_stat(fd: u32, mode: u32, is64: bool) -> Vec<u8> {
+    let ino = u64::from(fd) | 1;
+    if is64 {
+        let mut st = vec![0u8; 144];
+        st[8..16].copy_from_slice(&ino.to_le_bytes());
+        st[24..28].copy_from_slice(&mode.to_le_bytes());
+        st
+    } else {
+        let mut st = vec![0u8; 96];
+        st[8..16].copy_from_slice(&ino.to_le_bytes());
+        st[16..20].copy_from_slice(&mode.to_le_bytes());
+        st
+    }
+}
+
 pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     let mut st = [0u8; 144];
     // S_IFDIR/S_IFREG/S_IFLNK。fifo 等の判別は可搬 API にないため、
@@ -2493,8 +2510,33 @@ pub fn sys_fstat(
         match fds.file(fd) {
             Some(f) => f.metadata(),
             None => {
-                set64(env, Gpr(0), cx.neg(EBADF));
-                return Some(TrapOutcome::Handled);
+                // ホストファイルでない対象（パイプ・ペアソケットなど）は
+                // 種別に応じた合成 stat を返す。jobserver クレートは
+                // fstat で FIFO かどうかを確かめるので、EBADF ではなく
+                // 正しい種別を返す必要がある。
+                use polyisa_kernel::FdTarget;
+                let mode: Option<u32> = match fds.target(fd) {
+                    Some(FdTarget::PipeEnd { .. }) => Some(0o010000 | 0o600),
+                    Some(FdTarget::PairSock { .. }) | Some(FdTarget::HostSock(_)) => {
+                        Some(0o140000 | 0o777)
+                    }
+                    Some(_) => Some(0o100000 | 0o600),
+                    None => None,
+                };
+                match mode {
+                    Some(mode) => {
+                        let st = synth_stat(fd, mode, cx.is64);
+                        if env.backend.mem.write(VirtAddr(stat_addr), &st).is_err() {
+                            return Some(TrapOutcome::Unimplemented);
+                        }
+                        set64(env, Gpr(0), 0);
+                        return Some(TrapOutcome::Handled);
+                    }
+                    None => {
+                        set64(env, Gpr(0), cx.neg(EBADF));
+                        return Some(TrapOutcome::Handled);
+                    }
+                }
             }
         }
     };

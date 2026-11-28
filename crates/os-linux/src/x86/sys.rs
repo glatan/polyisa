@@ -1285,12 +1285,36 @@ impl Linux {
     /// status を作れるようにする。
     fn terminate_by_signal(&mut self, sig: u32) -> TrapOutcome {
         let me = self.ensure_self();
-        let nfd = self.fds.borrow().len();
+        // fd 0-2（std_targets）はスレッドごとの複製なので、誰が
+        // 終わっても自分の分を閉じる。
         for fd in 0..3u32 {
             self.close_fd(fd);
         }
-        for idx in 0..nfd {
-            self.close_fd(3 + idx as u32);
+        // fd 表は CLONE_FILES のグループで共有されている。閉じるのは
+        // グループの最後のスレッドが終わるときだけで、ワーカーが
+        // 先に抜けても閉じてはいけない（jobserver のパイプ端が
+        // 早まって閉じ、cargo が early EOF になるのを防ぐ）。
+        let leader = if self.tgid != 0 { self.tgid } else { me.0 };
+        let group_alive = {
+            let queue = self.queue.0.borrow();
+            queue.parked.iter().any(|task| {
+                let l = if task.linux.tgid != 0 {
+                    task.linux.tgid
+                } else {
+                    task.linux.pid
+                };
+                l == leader
+                    && task.linux.pid != me.0
+                    && !queue
+                        .meta
+                        .is_exited(polyisa_kernel::ThreadId(task.linux.pid))
+            })
+        };
+        if !group_alive {
+            let nfd = self.fds.borrow().len();
+            for idx in 0..nfd {
+                self.close_fd(3 + idx as u32);
+            }
         }
         self.procs.borrow_mut().kill(me, sig);
         finish_child_exit(self, me);
@@ -1669,12 +1693,36 @@ impl Linux {
                 entry = next;
             }
         }
-        let nfd = self.fds.borrow().len();
+        // fd 0-2（std_targets）はスレッドごとの複製なので、誰が
+        // 終わっても自分の分を閉じる。
         for fd in 0..3u32 {
             self.close_fd(fd);
         }
-        for idx in 0..nfd {
-            self.close_fd(3 + idx as u32);
+        // fd 表は CLONE_FILES のグループで共有されている。閉じるのは
+        // グループの最後のスレッドが終わるときだけで、ワーカーが
+        // 先に抜けても閉じてはいけない（jobserver のパイプ端が
+        // 早まって閉じ、cargo が early EOF になるのを防ぐ）。
+        let leader = if self.tgid != 0 { self.tgid } else { me.0 };
+        let group_alive = {
+            let queue = self.queue.0.borrow();
+            queue.parked.iter().any(|task| {
+                let l = if task.linux.tgid != 0 {
+                    task.linux.tgid
+                } else {
+                    task.linux.pid
+                };
+                l == leader
+                    && task.linux.pid != me.0
+                    && !queue
+                        .meta
+                        .is_exited(polyisa_kernel::ThreadId(task.linux.pid))
+            })
+        };
+        if !group_alive {
+            let nfd = self.fds.borrow().len();
+            for idx in 0..nfd {
+                self.close_fd(3 + idx as u32);
+            }
         }
         self.procs.borrow_mut().exit(me, code);
         let root = self.procs.borrow().is_root(me);
@@ -2041,6 +2089,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("access", sys_access),
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
+    ("sched_yield", sys_sched_yield),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -2113,6 +2162,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("access", sys_access),
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
+    ("sched_yield", sys_sched_yield),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -6705,6 +6755,14 @@ fn write_statfs(env: &mut BareEnv, ptr: u64) -> bool {
         .is_ok()
 }
 
+/// sched_yield。協調スケジューラなので自発的な切替えは不要。
+/// 成功を返すだけでよい（ビジーループの収束は syscall 境界の
+/// 切替えが担う）。
+fn sys_sched_yield(_sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
+}
+
 fn sys_statfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     let ptr = get64(env, cx.r_b);
     if !write_statfs(env, ptr) {
@@ -8014,7 +8072,12 @@ impl Linux {
                 .iter()
                 .map(|r| get64(env, *r))
                 .collect();
-            eprintln!("sys {}({}) args={args:x?}", nr, name.unwrap_or("?"));
+            eprintln!(
+                "sys {}({}) pid={} args={args:x?}",
+                nr,
+                name.unwrap_or("?"),
+                self.pid
+            );
         }
         // 前回張った待ちは 1 回限り消費する（起きて再実行された
         // syscall だけが `prev` として使う。他の呼び出しでは捨てる）。

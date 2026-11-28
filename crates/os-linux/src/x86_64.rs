@@ -192,6 +192,7 @@ pub const SETRESUID: u64 = 117;
 pub const SETRESGID: u64 = 118;
 pub const SCHED_SETPARAM: u64 = 142;
 pub const SCHED_GETPARAM: u64 = 143;
+pub const SCHED_YIELD: u64 = 24;
 pub const SCHED_SETSCHEDULER: u64 = 144;
 pub const SCHED_GETSCHEDULER: u64 = 145;
 pub const SCHED_GET_PRIORITY_MAX: u64 = 146;
