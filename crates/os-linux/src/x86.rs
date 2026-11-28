@@ -31,6 +31,7 @@ pub const ETIMEDOUT: u32 = 110;
 pub const EINTR: u32 = 4;
 pub const EFAULT: u32 = 14;
 pub const EACCES: u32 = 13;
+pub const ENODEV: u32 = 19;
 pub const ENOMEM: u32 = 12;
 pub const ENOTDIR: u32 = 20;
 pub const EISDIR: u32 = 21;
@@ -2956,133 +2957,6 @@ pub fn sys_brk(heap_end: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
     set64(env, Gpr(0), *heap_end);
     Some(TrapOutcome::Handled)
 }
-pub fn sys_mmap(mmap_base: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // mmap(addr, len, prot, flags, fd, offset)。匿名のみ受け付ける.
-    // ファイル-backed は未対応のため EINVAL.
-    use polyisa_mem::{PAGE_SIZE, Perms, VirtAddr};
-    let addr = get64(env, cx.r_a);
-    let len = get64(env, cx.r_b);
-    let prot = get64(env, cx.r_c);
-    let flags = get64(env, cx.r_d);
-    let fd = get64(env, cx.r_e) as i64;
-    let offset = get64(env, cx.r_f);
-    const MAP_ANONYMOUS: u64 = 0x20;
-    const MAP_FIXED: u64 = 0x10;
-    if len == 0 {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
-    if offset & (PAGE_SIZE - 1) != 0 {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
-    if flags & MAP_ANONYMOUS == 0 && fd != -1 {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
-    // 拡張しすぎは失敗扱い.
-    const MAX_MMAP: u64 = 1024 * 1024 * 1024;
-    if len > MAX_MMAP {
-        set64(env, Gpr(0), cx.neg(ENOMEM));
-        return Some(TrapOutcome::Handled);
-    }
-    let aligned_len = len.next_multiple_of(PAGE_SIZE);
-    let count = aligned_len / PAGE_SIZE;
-    if flags & MAP_FIXED != 0 {
-        if addr & (PAGE_SIZE - 1) != 0 {
-            set64(env, Gpr(0), cx.neg(EINVAL));
-            return Some(TrapOutcome::Handled);
-        }
-        // MAP_FIXED は既存写像を置換する。先に外してから写像する.
-        env.backend.mem.unmap(VirtAddr(addr), count);
-        if env
-            .backend
-            .mem
-            .map(VirtAddr(addr), count, {
-                // mprotect が実装されたので prot を尊重する。
-                // PROT_NONE は無権限のまま残り、guard として効く。
-                Perms(
-                    (if prot & 1 != 0 { Perms::R.0 } else { 0 })
-                        | (if prot & 2 != 0 { Perms::W.0 } else { 0 })
-                        | (if prot & 4 != 0 { Perms::X.0 } else { 0 }),
-                )
-            })
-            .is_err()
-        {
-            set64(env, Gpr(0), cx.neg(ENOMEM));
-            return Some(TrapOutcome::Handled);
-        }
-        // MAP_FIXED は明示番地なので割り当て基底は動かさない。
-        // brk のブレークとも独立している。
-        set64(env, Gpr(0), addr);
-        return Some(TrapOutcome::Handled);
-    }
-    if addr == 0 {
-        let Some(base) = mmap_alloc(mmap_base, env, count, aligned_len) else {
-            set64(env, Gpr(0), cx.neg(ENOMEM));
-            return Some(TrapOutcome::Handled);
-        };
-        set64(env, Gpr(0), base);
-        return Some(TrapOutcome::Handled);
-    }
-    // ヒント付き: 範囲全体が空きのときだけ要求番地に写像し、
-    // 占有があれば mmap_base から first-fit で取る (上書きしない).
-    let hint = addr & !(PAGE_SIZE - 1);
-    let hint_free = {
-        use polyisa_mem::PageNo;
-        let mut i = 0u64;
-        while i < count {
-            let page = (hint / PAGE_SIZE).checked_add(i);
-            match page {
-                Some(no) if !env.backend.mem.is_mapped(PageNo(no)) => i += 1,
-                _ => break,
-            }
-        }
-        i == count
-    };
-    if hint_free
-        && env
-            .backend
-            .mem
-            .map(VirtAddr(hint), count, Perms::RW)
-            .is_ok()
-    {
-        set64(env, Gpr(0), hint);
-        return Some(TrapOutcome::Handled);
-    }
-    let Some(base) = mmap_alloc(mmap_base, env, count, aligned_len) else {
-        set64(env, Gpr(0), cx.neg(ENOMEM));
-        return Some(TrapOutcome::Handled);
-    };
-    set64(env, Gpr(0), base);
-    Some(TrapOutcome::Handled)
-}
-
-/// 匿名 mmap の割り当て。`mmap_base` から空きを探して写像し、
-/// 基底を進めて割り当てた番地を返す。失敗は None.
-fn mmap_alloc(mmap_base: &mut u64, env: &mut BareEnv, count: u64, aligned_len: u64) -> Option<u64> {
-    use polyisa_mem::{Perms, VirtAddr};
-    if *mmap_base == 0 {
-        // 実 Linux の TASK_UNMAPPED_BASE 相当。brk ヒープとは別空間から
-        // 昇順に取る。空間の幅に応じて番地を選ぶ。
-        *mmap_base = if env.backend.addr_mask == u64::MAX {
-            0x4000_0000_0000
-        } else {
-            0x4000_0000
-        };
-    }
-    let base = find_free_run(env, *mmap_base, count)?;
-    // ゲストのアドレス空間に収まる割り当てだけを返す。
-    // addr_mask の外側は mem 上は空きでもゲストから到達できない。
-    let limit = env.backend.addr_mask.wrapping_add(1);
-    if limit != 0 && (base >= limit || aligned_len > limit - base) {
-        return None;
-    }
-    env.backend.mem.map(VirtAddr(base), count, Perms::RW).ok()?;
-    *mmap_base = base + aligned_len;
-    Some(base)
-}
-
 /// eip レジスタの読み出し。FS/GS ベースは `CpuState` のレジスタなので、
 /// トラップ側からも実行ループ側からも同じ `env.backend` 経由で届く。
 pub fn eip_of(env: &mut BareEnv) -> u32 {

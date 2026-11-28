@@ -3273,8 +3273,190 @@ fn sys_exit_group(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    crate::x86::sys_mmap(&mut sys.mmap_base, env, cx)
+    // mmap(addr, len, prot, flags, fd, offset)。
+    // ファイル裏付けは fd の offset から内容を読んで置く（COW の代わりに
+    // 全写し。MAP_SHARED の書き戻しはなく、プライベート写像として扱う。
+    // aarch64 経路と同じ近似）。BSS（EOF より後）はゼロのまま。
+    // dynamic loader がライブラリを置く主経路。
+    use polyisa_mem::{PAGE_SIZE, Perms};
+    let addr = get64(env, cx.r_a);
+    let len = get64(env, cx.r_b);
+    let prot = get64(env, cx.r_c);
+    let flags = get64(env, cx.r_d);
+    let fd = get64(env, cx.r_e) as i64;
+    let offset = get64(env, cx.r_f);
+    const MAP_ANONYMOUS: u64 = 0x20;
+    const MAP_FIXED: u64 = 0x10;
+    if len == 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if offset & (PAGE_SIZE - 1) != 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    // 拡張しすぎは失敗扱い.
+    const MAX_MMAP: u64 = 1024 * 1024 * 1024;
+    if len > MAX_MMAP {
+        set64(env, Gpr(0), cx.neg(ENOMEM));
+        return Some(TrapOutcome::Handled);
+    }
+    let file_backed = flags & MAP_ANONYMOUS == 0;
+    // ファイル裏付けは内容を先に読む。失敗時に写像を残さない。
+    // pread ベースなので fd のファイル位置は動かない。
+    let data: Option<Vec<u8>> = if file_backed {
+        if fd < 0 {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        }
+        let Some(file) = sys.file_ref(fd as u32) else {
+            let err = if sys.fd_valid(fd as u32) {
+                ENODEV
+            } else {
+                EBADF
+            };
+            set64(env, Gpr(0), cx.neg(err));
+            return Some(TrapOutcome::Handled);
+        };
+        let host_file: &std::fs::File = match &file {
+            FileRef::Table(r) => r,
+            FileRef::Std(f) => f,
+        };
+        let need = len as usize;
+        let mut data = vec![0u8; need];
+        let mut filled = 0usize;
+        while filled < need {
+            let take = (need - filled).min(IO_CHUNK);
+            match polyisa_host::pread(
+                host_file,
+                &mut data[filled..filled + take],
+                offset + filled as u64,
+            ) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) => {
+                    set64(
+                        env,
+                        Gpr(0),
+                        cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                    );
+                    return Some(TrapOutcome::Handled);
+                }
+            }
+        }
+        data.truncate(filled);
+        Some(data)
+    } else {
+        None
+    };
+    let mut p = 0u8;
+    if prot & 1 != 0 {
+        p |= Perms::R.0;
+    }
+    if prot & 2 != 0 {
+        p |= Perms::W.0;
+    }
+    if prot & 4 != 0 {
+        p |= Perms::X.0;
+    }
+    let aligned_len = len.next_multiple_of(PAGE_SIZE);
+    let count = aligned_len / PAGE_SIZE;
+    // 置き場の決定。MAP_FIXED は要求番地（既存を置換）、ヒントは空きが
+    // あれば採用、なければ arena から first-fit。
+    let base = if flags & MAP_FIXED != 0 {
+        if addr & (PAGE_SIZE - 1) != 0 {
+            set64(env, Gpr(0), cx.neg(EINVAL));
+            return Some(TrapOutcome::Handled);
+        }
+        env.backend.mem.unmap(VirtAddr(addr), count);
+        addr
+    } else if addr != 0 {
+        let hint = addr & !(PAGE_SIZE - 1);
+        let hint_free = {
+            use polyisa_mem::PageNo;
+            let mut i = 0u64;
+            while i < count {
+                let page = (hint / PAGE_SIZE).checked_add(i);
+                match page {
+                    Some(no) if !env.backend.mem.is_mapped(PageNo(no)) => i += 1,
+                    _ => break,
+                }
+            }
+            i == count
+        };
+        if hint_free {
+            hint
+        } else {
+            match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, count) {
+                Some(b) => b,
+                None => {
+                    set64(env, Gpr(0), cx.neg(ENOMEM));
+                    return Some(TrapOutcome::Handled);
+                }
+            }
+        }
+    } else {
+        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, count) {
+            Some(b) => b,
+            None => {
+                set64(env, Gpr(0), cx.neg(ENOMEM));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    // 書き込みのため最初は RW で置き、内容を写してから権限を絞る。
+    if env
+        .backend
+        .mem
+        .map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
+        .is_err()
+    {
+        set64(env, Gpr(0), cx.neg(ENOMEM));
+        return Some(TrapOutcome::Handled);
+    }
+    if let Some(data) = data
+        && !data.is_empty()
+        && env.backend.mem.write(VirtAddr(base), &data).is_err()
+    {
+        return Some(TrapOutcome::Unimplemented);
+    }
+    if p != (Perms::R.0 | Perms::W.0)
+        && env
+            .backend
+            .mem
+            .protect(VirtAddr(base), count, Perms(p))
+            .is_err()
+    {
+        return Some(TrapOutcome::Unimplemented);
+    }
+    set64(env, Gpr(0), base);
+    Some(TrapOutcome::Handled)
+}
+
+/// 匿名・ファイル backed 共通の arena 割り当て。`mmap_base` から
+/// 空きを探して写像はせず番地だけ返す（写像は呼び出し側）。
+/// x86-64 では EIP u32 制約からすべて 4GiB 未満に収める（D0 の
+/// 配置政策。実行されうるメモリを低メモリに限る）。
+fn mmap_arena_alloc(mmap_base: &mut u64, env: &BareEnv, is64: bool, count: u64) -> Option<u64> {
+    use polyisa_mem::PAGE_SIZE;
+    if *mmap_base == 0 {
+        // D0 の配置政策: x86-64 の arena は 0x8000_0000（主スタックの
+        // 直上）から昇順。32ビットは従来どおり 0x4000_0000。
+        *mmap_base = if is64 { 0x8000_0000 } else { 0x4000_0000 };
+    }
+    let base = crate::x86::find_free_run(env, *mmap_base, count)?;
+    let aligned_len = count * PAGE_SIZE;
+    // ゲストのアドレス空間に収まる割り当てだけを返す。x86-64 は
+    // 4GiB 上限（D0）。32ビットは addr_mask の範囲。
+    if is64 && (base >= 0x1_0000_0000 || aligned_len > 0x1_0000_0000 - base) {
+        return None;
+    }
+    let limit = env.backend.addr_mask.wrapping_add(1);
+    if limit != 0 && (base >= limit || aligned_len > limit - base) {
+        return None;
+    }
+    *mmap_base = base + aligned_len;
+    Some(base)
 }
 
 fn sys_set_tid_address(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
@@ -7133,6 +7315,109 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[test]
+    fn mmap_file_backed_reads_content() {
+        use crate::x86_64 as abi;
+        // ld.so がライブラリを置く経路。offset 付きで内容が読め、
+        // EOF より後はゼロ、prot が効くことを見る。
+        let path = std::env::temp_dir().join(format!("polyisa-unit-mmapf-{}", std::process::id()));
+        // offset はページアライン必須なので 0x1000 以降に内容を置く。
+        let mut img = vec![0u8; 0x1000];
+        img.extend_from_slice(b"0123456789abcdef");
+        std::fs::write(&path, &img).unwrap();
+        let path_s = path.to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100 + path_s.len() as u64), &[0])
+            .unwrap();
+        // openat(AT_FDCWD, path, O_RDONLY) -> fd 3。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x100);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // mmap(NULL, 0x1000, PROT_READ, MAP_PRIVATE, 3, 0x1000) -> arena 基盤。
+        // offset 0x1000 からなので "0123456789abcdef" が頭に来る。
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x1000);
+        set64(&mut env, Gpr(2), 1);
+        set64(&mut env, Gpr(10), 0x2);
+        set64(&mut env, Gpr(8), 3);
+        set64(&mut env, Gpr(9), 0x1000);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let base = get64(&mut env, Gpr(0));
+        assert_eq!(base, 0x8000_0000);
+        let mut back = [0u8; 16];
+        env.backend
+            .mem
+            .read(VirtAddr(base), &mut back, data_access())
+            .unwrap();
+        // ファイル末尾までの 16 バイトが読める。
+        assert_eq!(&back, b"0123456789abcdef");
+        // fd 位置は動かない（pread ベース）。read(3) は先頭から読める。
+        set64(&mut env, Gpr(0), abi::READ);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 4);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 4);
+        let mut head = [0u8; 4];
+        env.backend
+            .mem
+            .read(VirtAddr(0x200), &mut head, data_access())
+            .unwrap();
+        assert_eq!(&head, &[0u8; 4]);
+        // 閉じた fd の mmap は EBADF。
+        set64(&mut env, Gpr(0), abi::CLOSE);
+        set64(&mut env, Gpr(7), 3);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x1000);
+        set64(&mut env, Gpr(2), 1);
+        set64(&mut env, Gpr(10), 0x2);
+        set64(&mut env, Gpr(8), 3);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EBADF));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mmap_prot_is_honored() {
+        use crate::x86_64 as abi;
+        // non-fixed mmap でも prot が効く（D1 の非対称解消）。
+        // PROT_NONE で置いたページは読めない。
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x1000);
+        set64(&mut env, Gpr(2), 0);
+        set64(&mut env, Gpr(10), 0x22);
+        set64(&mut env, Gpr(8), 0xffff_ffff_ffff_ffff);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let base = get64(&mut env, Gpr(0));
+        assert_eq!(base, 0x8000_0000);
+        let mut byte = [0u8; 1];
+        assert!(
+            env.backend
+                .mem
+                .read(VirtAddr(base), &mut byte, data_access())
+                .is_err(),
+            "PROT_NONE のページは読めない"
+        );
+    }
+
     fn assert_syscall_table(table: &[(&str, SysFn)], abi: crate::GuestAbi) {
         let mut seen = std::collections::BTreeSet::new();
         let known = os_linux_names(abi);
@@ -7359,14 +7644,14 @@ mod tests {
         set64(&mut env, Gpr(8), 0xffff_ffff_ffff_ffff);
         set64(&mut env, Gpr(9), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0x4000_0000_0000);
+        assert_eq!(get64(&mut env, Gpr(0)), 0x8000_0000);
         // 2 回目はその続き。ヒープ領域には割り当てない。
         set64(&mut env, Gpr(0), abi::MMAP);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0x4000_0000_2000);
+        assert_eq!(get64(&mut env, Gpr(0)), 0x8000_2000);
         // mmap はブレークを動かさない。brk 側も mmap 基底を動かさない。
         assert_eq!(sys.heap_end, 0x4000);
-        assert_eq!(sys.mmap_base, 0x4000_0000_4000);
+        assert_eq!(sys.mmap_base, 0x8000_4000);
     }
 
     #[test]
@@ -7396,7 +7681,8 @@ mod tests {
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(7), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0x4000_0000_0000);
+        // arena 基盤はヒントで占有済みなので次のページを返す。
+        assert_eq!(get64(&mut env, Gpr(0)), 0x8000_1000);
     }
 
     #[test]
@@ -7414,7 +7700,7 @@ mod tests {
         set64(&mut env, Gpr(8), 0xffff_ffff_ffff_ffff);
         set64(&mut env, Gpr(9), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0x4000_0000);
+        assert_eq!(get64(&mut env, Gpr(0)), 0x8000_0000);
         // 空間の末尾を跨ぐ割り当ては ENOMEM。
         sys.mmap_base = 0xffff_f000;
         set64(&mut env, Gpr(0), abi::MMAP);
