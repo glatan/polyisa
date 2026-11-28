@@ -275,6 +275,15 @@ impl ProcessTable {
             .any(|proc| proc.id == id && proc.parent.is_none())
     }
 
+    /// 根（親のない初期プロセス）の記録済み終了コード。未終了なら `None`。
+    #[must_use]
+    pub fn root_exit_code(&self) -> Option<u32> {
+        self.procs
+            .iter()
+            .find(|proc| proc.parent.is_none())
+            .and_then(|proc| proc.exit_code)
+    }
+
     /// 親の識別子。根や表にいないときは `None`。
     #[must_use]
     pub fn parent_of(&self, id: ProcessId) -> Option<ProcessId> {

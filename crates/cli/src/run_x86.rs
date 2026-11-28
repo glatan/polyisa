@@ -12536,7 +12536,7 @@ fn x86_post_step(
                 }
                 TrapOutcome::Exit(code) => {
                     if !sys.take_exit(env, code) {
-                        return Err(Outcome::Exit(u64::from(code)));
+                        return Err(Outcome::Exit(u64::from(sys.final_exit_code(code))));
                     }
                 }
                 TrapOutcome::Blocked => {
@@ -12559,7 +12559,7 @@ fn x86_post_step(
             TrapOutcome::Handled => {}
             TrapOutcome::Exit(code) => {
                 if !sys.take_exit(env, code) {
-                    return Err(Outcome::Exit(u64::from(code)));
+                    return Err(Outcome::Exit(u64::from(sys.final_exit_code(code))));
                 }
             }
             TrapOutcome::Blocked => {
@@ -21109,6 +21109,11 @@ fn run_image_x86_64_impl(
         if let Some(j) = &jit_stats {
             eprintln!("stats: jit compiled={} ran={} ir_interp={}", j.0, j.1, j.2);
         }
+        {
+            let (r, w) = polyisa_mem::access_counts();
+            eprintln!("stats: mem reads={r} writes={w}");
+            eprintln!("stats: syscall_time={:?}", sys.syscall_time);
+        }
         if let Some(counts) = &sys.syscall_counts {
             let total: u64 = counts.values().sum();
             eprintln!("stats: syscalls total={total}");
@@ -21750,7 +21755,7 @@ fn step_x86_jit(
                         if sys.take_exit(env, code) {
                             Ok(())
                         } else {
-                            Err(Outcome::Exit(u64::from(code)))
+                            Err(Outcome::Exit(u64::from(sys.final_exit_code(code))))
                         }
                     }
                     TrapOutcome::Blocked => {
@@ -21777,7 +21782,7 @@ fn step_x86_jit(
         if let Some(code) = sys.take_async_exit()
             && !sys.take_exit(env, code)
         {
-            return Err(Outcome::Exit(u64::from(code)));
+            return Err(Outcome::Exit(u64::from(sys.final_exit_code(code))));
         }
     }
     r

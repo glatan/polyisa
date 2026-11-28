@@ -71,6 +71,13 @@ pub trait TrapHandler {
         false
     }
 
+    /// エミュレーション終了時に報告する終了コード。マルチプロセスを
+    /// 扱うハンドラは初期プロセスのコードを優先できる。既定では
+    /// 直近の終了コードをそのまま返す。
+    fn final_exit_code(&self, fallback: u32) -> u32 {
+        fallback
+    }
+
     /// CPU 例外を OS 固有の通知へ変換する。Linux では SIGILL/
     /// SIGSEGV/SIGFPE 等の同期シグナルに対応する。Handled なら
     /// ハンドラが次の PC を設定済みの契約で、呼び出し側は命令長を

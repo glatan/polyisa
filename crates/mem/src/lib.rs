@@ -10,6 +10,21 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// read/write の呼び出し回数（POLYISA_STATS のメモリ経路計測）。
+/// 計測のためだけの診断で、Relaxed の 1 加算だけがコスト。
+static MEM_READS: AtomicU64 = AtomicU64::new(0);
+static MEM_WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// 読み出し・書き込みの累計回数を返す（診断用）。
+#[must_use]
+pub fn access_counts() -> (u64, u64) {
+    (
+        MEM_READS.load(Ordering::Relaxed),
+        MEM_WRITES.load(Ordering::Relaxed),
+    )
+}
 
 /// 管理の単位。ゲストのページはこの整数倍として扱う。
 pub const PAGE_SIZE: u64 = 4096;
@@ -232,6 +247,7 @@ impl AddressSpace {
 
     /// バイト列を読む。未写像や許可不足ではエラーを返す。
     pub fn read(&self, addr: VirtAddr, buf: &mut [u8], acc: Access) -> Result<(), MemError> {
+        MEM_READS.fetch_add(1, Ordering::Relaxed);
         let kind_perm = match acc.kind {
             AccessKind::DataRead | AccessKind::AtomicRw | AccessKind::LoadReserved => Perms::R,
             AccessKind::Fetch => Perms::X,
@@ -257,6 +273,7 @@ impl AddressSpace {
 
     /// バイト列を書く。COW の複製はここで行う。
     pub fn write(&mut self, addr: VirtAddr, buf: &[u8]) -> Result<(), MemError> {
+        MEM_WRITES.fetch_add(1, Ordering::Relaxed);
         let mut off = 0;
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();

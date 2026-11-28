@@ -15,6 +15,16 @@ use polyisa_mem::VirtAddr;
 /// x86-32（`is64=false`）と x86-64（`is64=true`）で番号表と引数レジスタが変わる。
 /// x86-64 の引数は RDI/RSI/RDX（Gpr 7/6/2）、番号は RAX（Gpr 0）にある。
 ///
+/// MAP_SHARED 写像の記録。ホストファイルは Rc で持ち、fork の
+/// 複製でも同じファイルを指す。書き戻しは munmap のとき。
+#[derive(Clone)]
+struct SharedMap {
+    base: u64,
+    len: u64,
+    file_offset: u64,
+    host: std::rc::Rc<std::fs::File>,
+}
+
 /// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
 /// ここではホストのファイルに直接触る（裸実行の延長）。パスの隔離はしないので、
 /// 信頼できないゲストバイナリには使わないこと。絶対パスはホストのパスとして開き、
@@ -25,6 +35,11 @@ pub struct Linux {
     /// POLYISA_STATS 用の syscall 回数（番号 → 回数）。
     /// None なら計数しない。`POLYISA_STATS` 指定時だけ作る。
     pub syscall_counts: Option<std::collections::BTreeMap<u64, u64>>,
+    /// prctl PR_SET_NAME で設定されるスレッド名（16B、NUL 終端）。
+    /// スレッドごとの区別はしない近似（命名は診断用途なので実害はない）。
+    thread_name: [u8; 16],
+    /// syscall 処理の累積時間（POLYISA_STATS の境界分離）。
+    pub syscall_time: std::time::Duration,
     /// 開いたファイルの表（ゲスト fd 3 以降）。仮想カーネルの fd 管理を使う.
     /// CLONE_FILES のスレッドグループで Rc 共有する。fork の子は複製を持つ。
     fds: std::rc::Rc<std::cell::RefCell<polyisa_kernel::FdTable>>,
@@ -56,6 +71,9 @@ pub struct Linux {
     /// ヒープと mmap 領域が別空間なのと同じ分離）。heap_end と共有すると
     /// brk の縮小で割り当て起点がヒープ内に戻り、領域が交差する。
     mmap_base: u64,
+    /// MAP_SHARED のファイル裏付け写像。munmap でホストファイルへ
+    /// 書き戻す（単一プロセス近似。fork した子との即時共有はしない）。
+    shared_maps: Vec<SharedMap>,
     /// robust futex リスト先頭。set_robust_list で記録する。
     /// 終了時の書き戻しは未対応のため、値の保持のみ行う。
     robust_head: u64,
@@ -1124,6 +1142,8 @@ impl Linux {
         Self {
             reported: self.reported.clone(),
             syscall_counts: self.syscall_counts.clone(),
+            thread_name: self.thread_name,
+            syscall_time: self.syscall_time,
             fds: std::rc::Rc::new(std::cell::RefCell::new(fds_clone)),
             std_targets: std::array::from_fn(|i| {
                 self.std_targets[i]
@@ -1140,6 +1160,7 @@ impl Linux {
             x32: self.x32,
             heap_end: self.heap_end,
             mmap_base: self.mmap_base,
+            shared_maps: self.shared_maps.clone(),
             robust_head: self.robust_head,
             rseq_addr: self.rseq_addr,
             exe_path: self.exe_path.clone(),
@@ -1527,24 +1548,6 @@ impl Linux {
         true
     }
 
-    /// 自分と同じスレッドグループに、まだ終了していない parked な
-    /// メンバーがいるか。待ちで block されているメンバーも生存に数える。
-    fn group_members_alive(&self) -> bool {
-        let leader = if self.tgid != 0 { self.tgid } else { self.pid };
-        let queue = self.queue.0.borrow();
-        queue.parked.iter().any(|task| {
-            let l = if task.linux.tgid != 0 {
-                task.linux.tgid
-            } else {
-                task.linux.pid
-            };
-            l == leader
-                && !queue
-                    .meta
-                    .is_exited(polyisa_kernel::ThreadId(task.linux.pid))
-        })
-    }
-
     /// 子の終了を記録し、親か残りの実行可能なスレッドへ戻る。
     /// 戻る相手がいるときだけ真。初期プロセスの終了は偽で、呼び出し側へ渡す。
     fn yield_on_exit(&mut self, env: &mut BareEnv, code: u32) -> bool {
@@ -1625,12 +1628,13 @@ impl Linux {
             .mark_exited(polyisa_kernel::ThreadId(me.0));
         // 閉じた fd を観ていた他スレッドの待ちを解消する。
         self.sweep_fd_waits();
-        // root（グループリーダ）でも、同じスレッドグループに生存する
-        // メンバーがいればプロセスは生きる。pthread_exit したメイン
-        // スレッドの後で worker が走り続ける形に対応する。
-        if root && !self.group_members_alive() {
-            return false;
-        }
+        // root（初期プロセス）が終わっても、fork した子が残っていれば
+        // エミュレーションは続く。setsid のように親が即座に抜けて子が
+        // exec する形に対応する。終了コードは root のものを優先する
+        // （final_exit_code）。走る対象が残っていなければ下の None
+        // 分岐で終わる。同じスレッドグループのメンバーが残る
+        // pthread_exit 済みメインスレッドも同じ経路で継続する。
+        let _ = root;
         let target = {
             let queue = self.queue.0.borrow();
             let waiter = queue.parked.iter().find_map(|task| {
@@ -1961,6 +1965,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("readlinkat", sys_readlinkat),
     ("readlink", sys_readlink),
     ("arch_prctl", sys_arch_prctl),
+    ("prctl", sys_prctl),
     ("dup", sys_dup),
     ("dup2", sys_dup2),
     ("dup3", sys_dup3),
@@ -3330,6 +3335,9 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     }
     // ファイル裏付けは内容を先に読む。失敗時に写像を残さない。
     // pread ベースなので fd のファイル位置は動かない。
+    const MAP_SHARED_BIT: u64 = 0x01;
+    let want_shared = file_backed && flags & MAP_SHARED_BIT != 0 && flags & 0x02 == 0;
+    let mut shared_file: Option<std::fs::File> = None;
     let data: Option<Vec<u8>> = if file_backed {
         if fd < 0 {
             set64(env, Gpr(0), cx.neg(EBADF));
@@ -3348,6 +3356,12 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             FileRef::Table(r) => r,
             FileRef::Std(f) => f,
         };
+        if want_shared {
+            // munmap での書き戻しに備え、fd の生存に依存しない
+            // 複製ハンドルを持つ。失敗しても写像自体は進める
+            // （書き戻しが省かれるだけで読み出しは正しい）。
+            shared_file = host_file.try_clone().ok();
+        }
         let need = len as usize;
         let mut data = vec![0u8; need];
         let mut filled = 0usize;
@@ -3457,6 +3471,14 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             .is_err()
     {
         return Some(TrapOutcome::Unimplemented);
+    }
+    if let Some(file) = shared_file {
+        sys.shared_maps.push(SharedMap {
+            base,
+            len: aligned_len,
+            file_offset: offset,
+            host: std::rc::Rc::new(file),
+        });
     }
     if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
         eprintln!("  -> {base:#x}");
@@ -5483,7 +5505,63 @@ fn sys_mprotect(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
     crate::x86::sys_mprotect(env, cx)
 }
 
-fn sys_munmap(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // MAP_SHARED の写像は外れる前にホストファイルへ書き戻す。
+    // 部分解除では記録を前後に分割し、外れる区間だけ流す。
+    let addr = get64(env, cx.r_a);
+    let len = get64(env, cx.r_b);
+    if len != 0 && !sys.shared_maps.is_empty() {
+        let end = addr.wrapping_add(len);
+        let mut kept = Vec::new();
+        for rec in std::mem::take(&mut sys.shared_maps) {
+            let rec_end = rec.base + rec.len;
+            let s = addr.max(rec.base);
+            let e = end.min(rec_end);
+            if s < e {
+                let mut buf = vec![0u8; (e - s) as usize];
+                if env
+                    .backend
+                    .mem
+                    .read(VirtAddr(s), &mut buf, data_access())
+                    .is_ok()
+                {
+                    let off = rec.file_offset + (s - rec.base);
+                    let mut done = 0usize;
+                    while done < buf.len() {
+                        let take = (buf.len() - done).min(IO_CHUNK);
+                        match polyisa_host::pwrite(
+                            &rec.host,
+                            &buf[done..done + take],
+                            off + done as u64,
+                        ) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => done += n,
+                        }
+                    }
+                }
+                // 残る区間を記録し直す。
+                if rec.base < s {
+                    kept.push(SharedMap {
+                        base: rec.base,
+                        len: s - rec.base,
+                        file_offset: rec.file_offset,
+                        host: std::rc::Rc::clone(&rec.host),
+                    });
+                }
+                if e < rec_end {
+                    kept.push(SharedMap {
+                        base: e,
+                        len: rec_end - e,
+                        file_offset: rec.file_offset + (e - rec.base),
+                        host: std::rc::Rc::clone(&rec.host),
+                    });
+                }
+            } else {
+                kept.push(rec);
+            }
+        }
+        sys.shared_maps = kept;
+    }
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     crate::x86::sys_munmap(env, cx)
 }
@@ -6237,6 +6315,45 @@ fn sys_readlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 fn sys_arch_prctl(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // FS ベースは CPU 状態に置く。実体は `os-linux` にある.
     crate::x86::sys_arch_prctl(env, cx)
+}
+
+fn sys_prctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // prctl(option, ...)。PR_SET_NAME/PR_GET_NAME だけ実装し、
+    // Rust ランタイムや glibc のスレッド命名を通す。それ以外の
+    // option は None を返して共通の ENOSYS 経路に委ねる。
+    const PR_SET_NAME: u64 = 15;
+    const PR_GET_NAME: u64 = 16;
+    let opt = get64(env, cx.r_a);
+    let ptr = get64(env, cx.r_b);
+    if opt == PR_SET_NAME {
+        let mut name = [0u8; 16];
+        if env
+            .backend
+            .mem
+            .read(VirtAddr(ptr), &mut name[..15], data_access())
+            .is_err()
+        {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
+        sys.thread_name = name;
+        set64(env, Gpr(0), 0);
+        return Some(TrapOutcome::Handled);
+    }
+    if opt == PR_GET_NAME {
+        if env
+            .backend
+            .mem
+            .write(VirtAddr(ptr), &sys.thread_name)
+            .is_err()
+        {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
+        set64(env, Gpr(0), 0);
+        return Some(TrapOutcome::Handled);
+    }
+    None
 }
 
 fn sys_dup(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
@@ -7149,6 +7266,13 @@ impl TrapHandler for Linux {
         self.yield_on_exit(env, code)
     }
 
+    /// root（親を持たない初期プロセス）の記録済みコードを優先する。
+    /// shell から見える終了コードは初期プロセスのもので、fork した
+    /// 子のものではない。
+    fn final_exit_code(&self, fallback: u32) -> u32 {
+        self.procs.borrow().root_exit_code().unwrap_or(fallback)
+    }
+
     fn handle_exception(
         &mut self,
         env: &mut BareEnv,
@@ -7173,6 +7297,18 @@ impl TrapHandler for Linux {
     }
 
     fn handle_trap(&mut self, env: &mut BareEnv, code: u32) -> TrapOutcome {
+        // 計測時は syscall 処理の累積時間を分離する（POLYISA_STATS）。
+        let timing = self.syscall_counts.is_some().then(std::time::Instant::now);
+        let out = self.handle_trap_inner(env, code);
+        if let Some(t) = timing {
+            self.syscall_time += t.elapsed();
+        }
+        out
+    }
+}
+
+impl Linux {
+    fn handle_trap_inner(&mut self, env: &mut BareEnv, code: u32) -> TrapOutcome {
         use polyisa_guest_x86::sem::Gpr;
         // INT 0x80 (code 0x80) と SYSCALL (code 0) のどちらも番号は RAX/EAX にある。
         let _ = code;
