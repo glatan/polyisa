@@ -2090,6 +2090,8 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
     ("sched_yield", sys_sched_yield),
+    ("linkat", sys_linkat),
+    ("copy_file_range", sys_copy_file_range),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -2163,6 +2165,8 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
     ("sched_yield", sys_sched_yield),
+    ("linkat", sys_linkat),
+    ("copy_file_range", sys_copy_file_range),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -6753,6 +6757,127 @@ fn write_statfs(env: &mut BareEnv, ptr: u64) -> bool {
         .mem
         .write(polyisa_mem::VirtAddr(ptr), &buf)
         .is_ok()
+}
+
+fn host_io_errno(e: &std::io::Error) -> u32 {
+    e.raw_os_error().unwrap_or(5) as u32
+}
+
+/// copy_file_range の本体。位置指定 I/O の代わりに try_clone した
+/// 複製ハンドルを seek して写す。協調シングルスレッドなのでコピー
+/// の途中で位置が動くことはない。本来は位置を動かさない点が近似。
+fn copy_range_host(
+    fin: &std::fs::File,
+    fout: &std::fs::File,
+    roff: u64,
+    woff: u64,
+    len: u64,
+) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut fin = fin.try_clone()?;
+    let mut fout = fout.try_clone()?;
+    fin.seek(SeekFrom::Start(roff))?;
+    fout.seek(SeekFrom::Start(woff))?;
+    let mut left = len.min(1 << 31);
+    let mut buf = vec![0u8; 65536];
+    while left > 0 {
+        let chunk = (left as usize).min(buf.len());
+        let n = fin.read(&mut buf[..chunk])?;
+        if n == 0 {
+            break;
+        }
+        fout.write_all(&buf[..n])?;
+        left -= n as u64;
+    }
+    Ok(len.min(1 << 31) - left)
+}
+
+/// linkat(olddirfd, oldpath, newdirfd, newpath, flags)。
+/// rustc がインクリメンタルキャッシュへオブジェクトを複製するときの
+/// ハードリンクに使う。シンボリックリンクは辿る（flags は無視する近似）。
+fn sys_linkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    sys.ensure_cwd();
+    let root = sys.guest_root.clone();
+    let cwd = sys.cwd.clone();
+    let olddirfd = get64(env, cx.r_a);
+    let oldpath = get64(env, cx.r_b);
+    let newdirfd = get64(env, cx.r_c);
+    let newpath = get64(env, cx.r_d);
+    fn resolve(
+        env: &mut BareEnv,
+        root: &str,
+        sys: &Linux,
+        dirfd: u64,
+        addr: u64,
+    ) -> Option<String> {
+        let p = crate::x86::guest_c_string(env, addr)?;
+        let base = if (dirfd as i64) == -100 {
+            sys.cwd.clone()
+        } else {
+            sys.fds.borrow().path_of(dirfd as u32)?.to_string()
+        };
+        crate::x86::resolve_guest_path(root, &base, &p)
+    }
+    let Some(oldp) = resolve(env, &root, sys, olddirfd, oldpath) else {
+        set64(env, Gpr(0), cx.neg(ENOENT));
+        return Some(TrapOutcome::Handled);
+    };
+    let Some(newp) = resolve(env, &root, sys, newdirfd, newpath) else {
+        set64(env, Gpr(0), cx.neg(ENOENT));
+        return Some(TrapOutcome::Handled);
+    };
+    let _ = &cwd;
+    match std::fs::hard_link(&oldp, &newp) {
+        Ok(()) => set64(env, Gpr(0), 0),
+        Err(e) => set64(env, Gpr(0), cx.neg(host_io_errno(&e))),
+    }
+    Some(TrapOutcome::Handled)
+}
+
+/// copy_file_range(fd_in, off_in, fd_out, off_out, len, flags)。
+/// ホストのファイル同士を read_at/write_at で写す。オフセット NULL は
+/// ファイル先頭からの連続コピーとみなす近似（fs::copy の用途では
+/// 新規に開いた fd 同士なので先頭からで正しい）。
+fn sys_copy_file_range(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let fd_in = get64(env, cx.r_a) as u32;
+    let off_in = get64(env, cx.r_b);
+    let fd_out = get64(env, cx.r_c) as u32;
+    let off_out = get64(env, cx.r_d);
+    let len = get64(env, cx.r_e);
+    let (fin, fout) = {
+        let fds = sys.fds.borrow();
+        let fin = fds.file(fd_in).map(|f| f.try_clone());
+        let fout = fds.file(fd_out).map(|f| f.try_clone());
+        match (fin, fout) {
+            (Some(Ok(a)), Some(Ok(b))) => (a, b),
+            _ => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let read_off = |env: &BareEnv, at: u64| -> Option<u64> {
+        if at == 0 {
+            return None;
+        }
+        let mut b = [0u8; 8];
+        env.backend
+            .mem
+            .read(VirtAddr(at), &mut b, data_access())
+            .ok()
+            .map(|()| u64::from_le_bytes(b))
+    };
+    let roff = read_off(env, off_in).unwrap_or(0);
+    let woff = read_off(env, off_out).unwrap_or(0);
+    let copied = match copy_range_host(&fin, &fout, roff, woff, len) {
+        Ok(n) => n,
+        Err(e) => {
+            set64(env, Gpr(0), cx.neg(host_io_errno(&e)));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    set64(env, Gpr(0), copied);
+    Some(TrapOutcome::Handled)
 }
 
 /// sched_yield。協調スケジューラなので自発的な切替えは不要。

@@ -82,8 +82,20 @@ impl PipeTable {
         if let Some(pipe) = self.get_mut(id) {
             if read {
                 pipe.readers += 1;
+                if std::env::var_os("POLYISA_PIPE_DEBUG").is_some() {
+                    eprintln!(
+                        "pipe {id} dup readers={} writers={}",
+                        pipe.readers, pipe.writers
+                    );
+                }
             } else {
                 pipe.writers += 1;
+                if std::env::var_os("POLYISA_PIPE_DEBUG").is_some() {
+                    eprintln!(
+                        "pipe {id} dup-write readers={} writers={}",
+                        pipe.readers, pipe.writers
+                    );
+                }
             }
         }
     }
@@ -97,9 +109,21 @@ impl PipeTable {
         };
         if read {
             pipe.readers = pipe.readers.saturating_sub(1);
+            if std::env::var_os("POLYISA_PIPE_DEBUG").is_some() {
+                eprintln!(
+                    "pipe {id} close-read readers={} writers={}",
+                    pipe.readers, pipe.writers
+                );
+            }
             (false, pipe.readers == 0 && pipe.writers > 0)
         } else {
             pipe.writers = pipe.writers.saturating_sub(1);
+            if std::env::var_os("POLYISA_PIPE_DEBUG").is_some() {
+                eprintln!(
+                    "pipe {id} close-write readers={} writers={}",
+                    pipe.readers, pipe.writers
+                );
+            }
             (pipe.writers == 0 && pipe.readers > 0, false)
         }
     }

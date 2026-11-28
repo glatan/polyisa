@@ -487,6 +487,8 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_64::RSEQ => Some("rseq"),
             x86_64::PRLIMIT64 => Some("prlimit64"),
             x86_64::SCHED_YIELD => Some("sched_yield"),
+            x86_64::LINKAT => Some("linkat"),
+            x86_64::COPY_FILE_RANGE => Some("copy_file_range"),
             x86_64::STATFS => Some("statfs"),
             x86_64::FSTATFS => Some("fstatfs"),
             x86_64::CLONE => Some("clone"),
