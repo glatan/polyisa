@@ -706,7 +706,11 @@ pub fn sys_recvfrom(
     let again = flags & abi.msg_dontwait != 0;
     if let Some((pair, end)) = fds.pair_of(fd) {
         use polyisa_kernel::PipeRead;
-        return match pair.borrow_mut().recv(end, max) {
+        // scrutinee の RefMut は match 全体に生きるので、腕の中で
+        // `guest_nonblock` が pair を再び借りると二重借用になる。
+        // 受信結果へ畳んでから match する。
+        let recved = pair.borrow_mut().recv(end, max);
+        return match recved {
             PipeRead::Bytes(b) => {
                 if !wr(env, buf, &b) {
                     return Err(errno::EFAULT);
@@ -986,7 +990,9 @@ pub fn sys_recvmsg(
 
     if let Some((pair, end)) = fds.pair_of(fd32) {
         use polyisa_kernel::PipeRead;
-        return match pair.borrow_mut().recv(end, max) {
+        // sys_recvfrom と同じく scrutinee の借用を腕から外す。
+        let recved = pair.borrow_mut().recv(end, max);
+        return match recved {
             PipeRead::Bytes(b) => {
                 if !scatter(env, &b) {
                     return Err(errno::EFAULT);
