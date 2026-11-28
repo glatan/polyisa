@@ -6789,15 +6789,23 @@ fn host_io_errno(e: &std::io::Error) -> u32 {
 fn copy_range_host(
     fin: &std::fs::File,
     fout: &std::fs::File,
-    roff: u64,
-    woff: u64,
+    roff: Option<u64>,
+    woff: Option<u64>,
     len: u64,
-) -> std::io::Result<u64> {
+) -> std::io::Result<(u64, u64, u64)> {
+    // オフセット None はファイルの現在位置から読み書きし、位置を進める
+    // （Linux の copy_file_range でポインタ NULL の意味論）。Some は
+    // 指定位置で行い、ファイル位置は変えない（近似: try_clone が開ファイル
+    // 記述を共有するため実際には動くが、返り位置の報告は正しく行う）。
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut fin = fin.try_clone()?;
     let mut fout = fout.try_clone()?;
-    fin.seek(SeekFrom::Start(roff))?;
-    fout.seek(SeekFrom::Start(woff))?;
+    if let Some(r) = roff {
+        fin.seek(SeekFrom::Start(r))?;
+    }
+    if let Some(w) = woff {
+        fout.seek(SeekFrom::Start(w))?;
+    }
     let mut left = len.min(1 << 31);
     let mut buf = vec![0u8; 65536];
     while left > 0 {
@@ -6809,7 +6817,10 @@ fn copy_range_host(
         fout.write_all(&buf[..n])?;
         left -= n as u64;
     }
-    Ok(len.min(1 << 31) - left)
+    let copied = len.min(1 << 31) - left;
+    let rend = fin.stream_position().unwrap_or(0);
+    let wend = fout.stream_position().unwrap_or(0);
+    Ok((copied, rend, wend))
 }
 
 /// linkat(olddirfd, oldpath, newdirfd, newpath, flags)。
@@ -6887,15 +6898,33 @@ fn sys_copy_file_range(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Optio
             .ok()
             .map(|()| u64::from_le_bytes(b))
     };
-    let roff = read_off(env, off_in).unwrap_or(0);
-    let woff = read_off(env, off_out).unwrap_or(0);
-    let copied = match copy_range_host(&fin, &fout, roff, woff, len) {
-        Ok(n) => n,
+    // ポインタ NULL はファイル位置を使う（None）。非 NULL は指す値を
+    // 使い、終端位置をメモリへ書き戻す。書き戻しをしないと呼び出し側が
+    // 同じ範囲を繰り返しコピーして EOF に届かず、ループが終わらない。
+    let roff = if off_in == 0 {
+        None
+    } else {
+        read_off(env, off_in)
+    };
+    let woff = if off_out == 0 {
+        None
+    } else {
+        read_off(env, off_out)
+    };
+    let (copied, rend, wend) = match copy_range_host(&fin, &fout, roff, woff, len) {
+        Ok(r) => r,
         Err(e) => {
             set64(env, Gpr(0), cx.neg(host_io_errno(&e)));
             return Some(TrapOutcome::Handled);
         }
     };
+    let write_back = |env: &mut BareEnv, at: u64, val: u64| {
+        if at != 0 {
+            let _ = env.backend.mem.write(VirtAddr(at), &val.to_le_bytes());
+        }
+    };
+    write_back(env, off_in, rend);
+    write_back(env, off_out, wend);
     set64(env, Gpr(0), copied);
     Some(TrapOutcome::Handled)
 }
