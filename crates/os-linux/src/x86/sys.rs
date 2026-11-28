@@ -6164,7 +6164,31 @@ fn sys_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     // 起こす（block/ignore されていなければ）。
     const TIOCGPGRP: u32 = 0x540f;
     const TIOCSPGRP: u32 = 0x5410;
+    const FIONBIO: u32 = 0x5421;
     let req = get64(env, cx.r_b) as u32;
+    // FIONBIO: nonblock フラグの設定。Rust std がプロセス生成の
+    // エラー通知パイプに使う。fcntl の O_NONBLOCK と同じ状態を触る。
+    if req == FIONBIO {
+        let fd = get64(env, cx.r_a) as u32;
+        let ptr = get64(env, cx.r_c);
+        let mut buf = [0u8; 4];
+        if env
+            .backend
+            .mem
+            .read(VirtAddr(ptr), &mut buf, data_access())
+            .is_err()
+        {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
+        let on = u32::from_le_bytes(buf) != 0;
+        if !sys.fds.borrow_mut().set_nonblock(fd, on) {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        }
+        set64(env, Gpr(0), 0);
+        return Some(TrapOutcome::Handled);
+    }
     if req == TIOCGPGRP || req == TIOCSPGRP {
         let me = sys.ensure_self();
         let ptr = get64(env, cx.r_c);
