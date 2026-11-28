@@ -265,18 +265,32 @@ pub fn sys_inotify_init1(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> 
 }
 
 pub fn sys_mprotect(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // mprotect(addr, len, prot)。試作では権限変更を無視して 0 を返す.
-    // addr/len の検証のみ行う (len==0 は EINVAL).
+    // mprotect(addr, len, prot)。prot を Perms に写して mem.protect
+    // へ流す。Rust の thread stack は PROT_NONE 予約+guard を残す
+    // 使い方なので、guard 検出が効くように実権限を変える。
+    use polyisa_mem::{PAGE_SIZE, Perms, VirtAddr};
+    let addr = get64(env, cx.r_a);
     let len = if cx.is64 {
         get64(env, Gpr(6))
     } else {
         u64::from(env.backend.get(Gpr(1).state()))
     };
-    if len == 0 {
+    let prot = get64(env, cx.r_c);
+    if len == 0 || !addr.is_multiple_of(PAGE_SIZE) {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    set64(env, Gpr(0), 0);
+    // PROT_READ=1 WRITE=2 EXEC=4（x86-64 ABI）。
+    let perms = Perms(
+        (if prot & 1 != 0 { Perms::R.0 } else { 0 })
+            | (if prot & 2 != 0 { Perms::W.0 } else { 0 })
+            | (if prot & 4 != 0 { Perms::X.0 } else { 0 }),
+    );
+    let count = len.div_ceil(PAGE_SIZE);
+    match env.backend.mem.protect(VirtAddr(addr), count, perms) {
+        Ok(()) => set64(env, Gpr(0), 0),
+        Err(_) => set64(env, Gpr(0), cx.neg(ENOMEM)),
+    }
     Some(TrapOutcome::Handled)
 }
 
@@ -290,9 +304,18 @@ pub fn sys_msgget(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 
-pub fn sys_munmap(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // munmap(addr, len)。試作では写像解除せず 0 を返す.
-    // Gap: GAP-0034
+pub fn sys_munmap(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // munmap(addr, len)。ページ単位で写像を解除する。thread stack の
+    // 終了時解放や guard 縮小が効くように実解除する。
+    use polyisa_mem::{PAGE_SIZE, VirtAddr};
+    let addr = get64(env, cx.r_a);
+    let len = get64(env, cx.r_b);
+    if len == 0 || !addr.is_multiple_of(PAGE_SIZE) {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let count = len.div_ceil(PAGE_SIZE);
+    env.backend.mem.unmap(VirtAddr(addr), count);
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
