@@ -355,7 +355,10 @@ pub fn sys_socketpair(
     let cloexec = ty & abi.sock_cloexec != 0;
     let nonblock = ty & abi.sock_nonblock != 0;
     let base = ty & !(abi.sock_nonblock | abi.sock_cloexec);
-    if domain != 1 || (base != 1 && base != 2) {
+    // SOCK_SEQPACKET(5) は stream 意味で受ける。Rust std がプロセス
+    // 生成のエラーパイプに使う。メッセージ境界の区別はエラーパイプの
+    // 用途では意味を持たない。
+    if domain != 1 || (base != 1 && base != 2 && base != 5) {
         return Err(errno::EAFNOSUPPORT);
     }
     let (a, b) = fds.socket_pair(base == 2);

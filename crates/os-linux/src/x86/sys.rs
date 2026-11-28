@@ -2024,6 +2024,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("readlink", sys_readlink),
     ("arch_prctl", sys_arch_prctl),
     ("prctl", sys_prctl),
+    ("madvise", sys_madvise),
     ("dup", sys_dup),
     ("dup2", sys_dup2),
     ("dup3", sys_dup3),
@@ -6641,6 +6642,14 @@ fn sys_getrusage(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
         set64(env, Gpr(0), cx.neg(EFAULT));
         return Some(TrapOutcome::Handled);
     }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
+}
+
+/// madvise(addr, len, advice)。助言は性能ヒントなので正しさに
+/// 影響しない。範囲検査なしの成功で返す（glibc/rustc の利用は
+/// 失敗を問題にしない）。
+fn sys_madvise(_sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
