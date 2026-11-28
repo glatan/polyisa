@@ -292,6 +292,17 @@ impl Linux {
         }
     }
 
+    /// ゲストルート（chroot 相当）を設定する。`--root` の配線。
+    /// 以降のパス解決と PT_INTERP のローダ探索はこのルート内に閉じる。
+    pub fn set_guest_root(&mut self, root: &str) {
+        self.guest_root = root.to_string();
+    }
+
+    /// ゲストルートの参照。PT_INTERP のローダ解決に使う。
+    pub fn guest_root(&self) -> &str {
+        &self.guest_root
+    }
+
     /// x32（ILP32）用ハンドラ。引数は x86-64 のレジスタ規則だが、
     /// 構造体内のポインタ・`long` は 32 ビットになる。
     pub fn x86_x32() -> Self {

@@ -238,7 +238,12 @@ fn run_x86_x32_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Re
 }
 
 #[cfg(feature = "guest-x86")]
-fn run_x86_64_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<u64, String> {
+fn run_x86_64_elf(
+    path: &str,
+    argv: &[String],
+    spec: Option<&CpuSpec>,
+    root: Option<&str>,
+) -> Result<u64, String> {
     let default = CpuSpec {
         family: "x86".to_string(),
         model: String::new(),
@@ -253,11 +258,16 @@ fn run_x86_64_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result
         polyisa_guest_x86::FEAT_BITS,
         spec.unwrap_or(&default),
     )?;
-    run_x86::run_elf_x86_64_sel(path, argv, Some(&sel))
+    run_x86::run_elf_x86_64_root(path, argv, Some(&sel), root)
 }
 
 #[cfg(not(feature = "guest-x86"))]
-fn run_x86_64_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
+fn run_x86_64_elf(
+    _path: &str,
+    _argv: &[String],
+    _spec: Option<&CpuSpec>,
+    _root: Option<&str>,
+) -> Result<u64, String> {
     Err("この polyisa は x86 ゲストなしでビルドされた".to_string())
 }
 
@@ -974,9 +984,10 @@ pub fn run_path_opts(
             if semi && !matches!(ehdr.machine, 183 | 243) {
                 return Err("--os semihost は aarch64・arm・riscv のみ対応".to_string());
             }
-            if root.is_some() && !matches!(ehdr.machine, 183 | 21 | 22 | 258) {
+            if root.is_some() && !matches!(ehdr.machine, 183 | 21 | 22 | 258 | 62) {
                 return Err(
-                    "--root は現状 aarch64・ppc64・s390x・loongarch・openrisc のみ対応".to_string(),
+                    "--root は現状 aarch64・ppc64・s390x・loongarch・openrisc・x86-64 のみ対応"
+                        .to_string(),
                 );
             }
             // EM_RISCV=243。Ref: SPEC-RISCV-PSABI (v1.0).
@@ -986,7 +997,7 @@ pub fn run_path_opts(
             } else if ehdr.machine == 62 {
                 // EM_X86_64。Ref: SRC-LINUX (7.3)。
                 check("x86")?;
-                run_x86_64_elf(path, argv, spec.as_ref())
+                run_x86_64_elf(path, argv, spec.as_ref(), root)
             } else if ehdr.machine == 8 {
                 // EM_MIPS の 64 ビット（n64 ABI）。Ref: SRC-LINUX (7.3)。
                 check("mips")?;

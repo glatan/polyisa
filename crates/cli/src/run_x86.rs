@@ -20850,9 +20850,6 @@ fn run_image_x86_64_impl(
     if ehdr.machine != EM_X86_64 {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
-    if ehdr.entry > u64::from(u32::MAX) {
-        return Err("64ビット entry は未対応".to_string());
-    }
     let phdrs = if x32 {
         polyisa_loader::elf::parse_phdrs32(bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?
     } else {
@@ -20861,8 +20858,23 @@ fn run_image_x86_64_impl(
     // GNU_PROPERTY_X86_* の要求を CPU モデルと突き合わせる。
     // 不足は拒否ではなく警告にとどめる（cpu-models.md の規約）。
     check_gnu_properties(bytes, &phdrs, ehdr.little, features);
+    // ET_DYN の主像は固定基盤へ寄せる（PIE）。ET_EXEC は p_vaddr どおり。
+    // x86-64 は EIP u32 制約から低メモリに置く（D0 の配置政策）。
+    const MAIN_DYN_BASE: u64 = 0x40_0000;
+    const ET_DYN: u16 = 3;
+    let min_vaddr = phdrs
+        .iter()
+        .filter(|p| p.seg_type == 1)
+        .map(|p| p.vaddr & !(PAGE_SIZE - 1))
+        .min()
+        .unwrap_or(0);
+    let main_bias = if ehdr.file_type == ET_DYN {
+        MAIN_DYN_BASE - min_vaddr
+    } else {
+        0
+    };
     let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
-    polyisa_loader::elf::load_segments(bytes, &phdrs, &mut env.backend.mem)
+    polyisa_loader::elf::load_segments_bias(bytes, &phdrs, &mut env.backend.mem, main_bias)
         .map_err(|e| format!("load: {e:?}"))?;
     // ヒープの初期ブレークは像末尾（PT_LOAD の最大到達）。brk(0) の問い合わせに答える。
     let mut image_end = 0u64;
@@ -20872,6 +20884,7 @@ fn run_image_x86_64_impl(
         }
         image_end = image_end.max(ph.vaddr.saturating_add(ph.memsz));
     }
+    image_end += main_bias;
     sys.init_brk(image_end);
     sys.exe_path = prog.to_string();
     let top = 0x7fff_0000u64;
@@ -20884,26 +20897,98 @@ fn run_image_x86_64_impl(
         polyisa_guest_x86::cpuid::xcomp_supp(features),
     );
     // auxv。musl 等の静的初期化は AT_PHDR 系から PT_TLS/PT_GNU_STACK
-    // を探すので供給する。phdr のメモリ上の位置は、offset 0 を含む
-    // 最初の PT_LOAD（ELF ヘッダをカバーする）の vaddr + phoff で
-    // 近似する（static ET_EXEC・bias 0 の前提。aarch64 経路と同じ供給）。
-    let phdr_addr = phdrs
+    // を探すので供給する。phdr 表のゲスト内番地は先頭の PT_LOAD が
+    // 覆うのが普通だが、覆わない最小像は像の直前へ表だけ別置きする
+    // （aarch64 経路と同じ処理。Ref: SPEC-ELF-GABI）。
+    let phdr_addr = match phdrs
         .iter()
-        .find(|ph| ph.seg_type == 1 && ph.offset == 0)
-        .map(|ph| ph.vaddr + ehdr.phoff)
-        .unwrap_or(ehdr.phoff);
-    let auxv = [
+        .find(|p| p.seg_type == 1 && p.offset <= ehdr.phoff && ehdr.phoff < p.offset + p.filesz)
+    {
+        Some(p) => main_bias + p.vaddr + (ehdr.phoff - p.offset),
+        None => {
+            let at = (main_bias + min_vaddr)
+                .checked_sub(PAGE_SIZE)
+                .ok_or_else(|| "phdr 表の置き場がない".to_string())?;
+            let lo = ehdr.phoff as usize;
+            let hi = lo + ehdr.phnum as usize * if x32 { 32 } else { 56 };
+            env.backend
+                .mem
+                .map(polyisa_mem::VirtAddr(at), 1, Perms::RW)
+                .map_err(|_| "phdr 表の写像に失敗".to_string())?;
+            env.backend
+                .mem
+                .write(polyisa_mem::VirtAddr(at), &bytes[lo..hi])
+                .map_err(|_| "phdr 表の書き込みに失敗".to_string())?;
+            let _ = env
+                .backend
+                .mem
+                .protect(polyisa_mem::VirtAddr(at), 1, Perms::R);
+            at
+        }
+    };
+    // PT_INTERP の動的ローダを像として読み、その入口から始める。
+    // x86-64 は INTERP_BASE=0x6000_0000（D0 の配置政策。brk 到達より上、
+    // 主スタックより下）。root 指定時はゲスト名前空間で解決する。
+    // Ref: SPEC-ELF-GABI (Edition 4.1＋2001-04-24 DRAFT).
+    const INTERP_BASE: u64 = 0x6000_0000;
+    let interp_path = polyisa_loader::elf::parse_interp(bytes, &phdrs);
+    let (entry, interp_bias) = if let Some(gpath) = interp_path {
+        if x32 {
+            return Err("x32 の動的リンクは対象外".to_string());
+        }
+        let root = sys.guest_root().to_string();
+        let host = if root.is_empty() {
+            gpath.clone()
+        } else {
+            polyisa_os_linux::guest_path::resolve_guest_path(&root, "/", &gpath)
+                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?
+        };
+        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+        if !matches!(ibytes.get(4), Some(2)) {
+            return Err(format!("interp {host} は ELFCLASS64 ではない"));
+        }
+        let iehdr =
+            polyisa_loader::elf::parse_ehdr(&ibytes).map_err(|e| format!("interp ehdr: {e:?}"))?;
+        if !iehdr.little || iehdr.machine != EM_X86_64 {
+            return Err(format!("interp {host} は x86-64 の ELF ではない"));
+        }
+        let iphdrs = polyisa_loader::elf::parse_phdrs(&ibytes, &iehdr)
+            .map_err(|e| format!("interp phdrs: {e:?}"))?;
+        let imin = iphdrs
+            .iter()
+            .filter(|p| p.seg_type == 1)
+            .map(|p| p.vaddr & !(PAGE_SIZE - 1))
+            .min()
+            .unwrap_or(0);
+        let ibias = if iehdr.file_type == ET_DYN {
+            INTERP_BASE - imin
+        } else {
+            0
+        };
+        polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
+            .map_err(|e| format!("interp load: {e:?}"))?;
+        (ibias + iehdr.entry, ibias)
+    } else {
+        (main_bias + ehdr.entry, 0)
+    };
+    if entry > u64::from(u32::MAX) {
+        return Err("4GiB 以上の entry は未対応（EIP u32 制約）".to_string());
+    }
+    let mut auxv = vec![
         (3, phdr_addr),                     // AT_PHDR
         (4, if x32 { 32 } else { 56 }),     // AT_PHENT
         (5, u64::from(phdrs.len() as u16)), // AT_PHNUM
         (6, 0x1000),                        // AT_PAGESZ
-        (9, ehdr.entry),                    // AT_ENTRY
+        (9, main_bias + ehdr.entry),        // AT_ENTRY
         (11, 0),                            // AT_UID
         (12, 0),                            // AT_EUID
         (13, 0),                            // AT_GID
         (14, 0),                            // AT_EGID
         (51, minsigstksz),                  // AT_MINSIGSTKSZ
     ];
+    if interp_bias != 0 {
+        auxv.push((7, interp_bias)); // AT_BASE
+    }
     let (img, sp) = if x32 {
         polyisa_os_linux::build_initial_stack32(top, &arg_bytes, &[], &auxv)
     } else {
@@ -20962,19 +21047,12 @@ fn run_image_x86_64_impl(
     install_cpuid(&mut env, features, ident);
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
-        run_mode_x32_ex(
-            &mut env,
-            ehdr.entry as u32,
-            sys,
-            x86_step_limit(),
-            feats,
-            params,
-        )
+        run_mode_x32_ex(&mut env, entry as u32, sys, x86_step_limit(), feats, params)
     } else {
         match jit {
             Some(jit) => run_mode_ex_jit(
                 &mut env,
-                ehdr.entry as u32,
+                entry as u32,
                 sys,
                 x86_step_limit(),
                 true,
@@ -20984,7 +21062,7 @@ fn run_image_x86_64_impl(
             ),
             None => run_mode_ex(
                 &mut env,
-                ehdr.entry as u32,
+                entry as u32,
                 sys,
                 x86_step_limit(),
                 true,
@@ -21117,8 +21195,28 @@ pub fn run_elf_x86_64_sel(
     argv: &[String],
     sel: Option<&polyisa_isadl::select::CpuSel>,
 ) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    run_elf_x86_64_root(path, argv, sel, None)
+}
+
+/// `run_elf_x86_64_sel` にゲストルートを添える形（`--root` の配線）。
+/// `root` 指定時は `path` と PT_INTERP のローダをゲストの名前空間で
+/// 解決し、syscall 経路のパス解決もルート内に閉じる。
+pub fn run_elf_x86_64_root(
+    path: &str,
+    argv: &[String],
+    sel: Option<&polyisa_isadl::select::CpuSel>,
+    root: Option<&str>,
+) -> Result<u64, String> {
+    let host = match root {
+        Some(r) => polyisa_os_linux::guest_path::resolve_guest_path(r, "/", path)
+            .ok_or_else(|| format!("{path} が root 外を指す"))?,
+        None => path.to_string(),
+    };
+    let bytes = std::fs::read(&host).map_err(|e| format!("read {host}: {e}"))?;
     let mut sys = Linux::x86_64();
+    if let Some(r) = root {
+        sys.set_guest_root(r);
+    }
     // JIT は `POLYISA_JIT` 指定時のみ opt-in。既定はインタプリタ。
     let mut jit_owned = polyisa_jit::Jit::new();
     let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
