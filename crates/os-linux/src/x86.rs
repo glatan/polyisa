@@ -3984,6 +3984,7 @@ pub fn rt_sigframe_read(env: &mut BareEnv) -> Option<u64> {
 }
 
 /// Linux の syscall 処理（`cli` から移管した `Linux` 状態機械）。
+pub mod elfload;
 pub mod sys;
 
 pub use sys::{Linux, SCHED_SLICE};

@@ -7601,63 +7601,30 @@ fn install_exec(
     argv: &[Vec<u8>],
     envp: &[Vec<u8>],
 ) -> Result<(), u32> {
-    use polyisa_mem::{PAGE_SIZE, Perms};
-    // x32 の ELF は ELFCLASS32 + EM_X86_64 なので 32 ビット形式で読む。
-    let ehdr = if sys.x32 {
-        polyisa_loader::elf::parse_ehdr32(bytes).map_err(|_| ENOEXEC)?
-    } else {
-        polyisa_loader::elf::parse_ehdr(bytes).map_err(|_| ENOEXEC)?
-    };
-    const EM_X86_64: u16 = 62;
-    if !ehdr.little || ehdr.machine != EM_X86_64 || ehdr.entry > u64::from(u32::MAX) {
-        return Err(ENOEXEC);
-    }
-    let phdrs = if sys.x32 {
-        polyisa_loader::elf::parse_phdrs32(bytes, &ehdr).map_err(|_| ENOEXEC)?
-    } else {
-        polyisa_loader::elf::parse_phdrs(bytes, &ehdr).map_err(|_| ENOEXEC)?
-    };
-    // 動的リンク（PT_INTERP あり）は実行できない。ENOEXEC で探索を続けさせる。
-    if phdrs.iter().any(|ph| ph.seg_type == 3) {
-        return Err(ENOEXEC);
-    }
-    let mut mem = polyisa_mem::AddressSpace::new();
-    polyisa_loader::elf::load_segments(bytes, &phdrs, &mut mem).map_err(|_| ENOEXEC)?;
-    let mut image_end = 0u64;
-    for ph in &phdrs {
-        if ph.seg_type == 1 {
-            image_end = image_end.max(ph.vaddr.saturating_add(ph.memsz));
-        }
-    }
-    let top = 0x7fff_0000u64;
-    let minsigstksz = crate::x86::min_sigstksz_for_xfeatures(
-        env.backend.get(polyisa_guest_x86::sem::xcomp_supp_ref()),
-    );
-    let auxv = [(6, 0x1000), (51, minsigstksz)];
-    // x32 は 64 ビットモードで動くが初期スタックのポインタは 32 ビット。
-    let (img, sp) = if sys.is64 && !sys.x32 {
-        crate::build_initial_stack(top, argv, envp, &auxv)
-    } else {
-        crate::build_initial_stack32(top, argv, envp, &auxv)
-    };
-    const STACK_SIZE: u64 = 8 * 1024 * 1024;
-    let base = top - STACK_SIZE;
-    let end = top.next_multiple_of(PAGE_SIZE);
-    let count = (end - base) / PAGE_SIZE;
-    mem.map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
-        .map_err(|_| ENOMEM)?;
-    mem.write(VirtAddr(sp), &img).map_err(|_| EFAULT)?;
-    // x86-64 の vsyscall ページ。新しい像でも同じ番地が見えるよう
-    // ここでも写像する（x32 も 64 ビット実行なので対象に含める）。
-    if sys.is64 {
-        let _ = crate::x86::map_vsyscall_page(&mut mem);
-    }
+    // 像の構築は初期ロードと共通の `elfload` に委譲する。
+    // ET_DYN の bias・PT_INTERP の動的ローダ・auxv が揃う。
+    let root = sys.guest_root().to_string();
+    let img = crate::x86::elfload::load_elf_image(
+        bytes,
+        argv,
+        envp,
+        sys.x32,
+        &root,
+        crate::x86::min_sigstksz_for_xfeatures(
+            env.backend.get(polyisa_guest_x86::sem::xcomp_supp_ref()),
+        ),
+    )
+    .map_err(|_| ENOEXEC)?;
+    let mem = img.mem;
+    let sp = img.sp;
+    let image_end = img.image_end;
+    let entry = img.entry;
     env.backend.mem = mem;
     env.backend.reservation = polyisa_mem::Reservation::empty();
     polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), sp);
     set64(env, Gpr(0), 0);
     env.backend
-        .set(polyisa_guest_x86::sem::eip_ref(), ehdr.entry as u32);
+        .set(polyisa_guest_x86::sem::eip_ref(), entry as u32);
     sys.init_brk(image_end);
     // 成功した exec では代替シグナルスタックを無効化する。
     sys.sigaltstack = crate::x86::SigAltStack {
