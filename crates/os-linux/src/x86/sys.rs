@@ -121,6 +121,10 @@ pub struct Linux {
     sigaltstack: crate::x86::SigAltStack,
     /// ゲストプロセス表。fork した子と共有する。
     procs: std::rc::Rc<std::cell::RefCell<polyisa_kernel::ProcessTable>>,
+    /// POSIX バイトレンジロックの表。システムで一つ、全プロセスで共有する。
+    /// ロック自体は fork の子に継がれない（継がないのはエントリであって
+    /// 表であり、表は共有しないとプロセス間の競合が見えない）。
+    flocks: std::rc::Rc<std::cell::RefCell<polyisa_kernel::FlockTable>>,
     /// 0 は未登録。最初のシステムコールか命令で 1 から採番する。
     pid: u64,
     /// このスレッドが実行した命令数。選択の正は `queue` のスケジューラ。
@@ -436,6 +440,20 @@ impl Linux {
         let Some(target) = target else {
             return false;
         };
+        // POSIX の close 意味論: ファイルを閉じると、そのファイルに対して
+        // このプロセスが張ったロックは全部外れる（別 fd 由来のものも）。
+        if let polyisa_kernel::FdTarget::File(f) = &target {
+            let owner = if self.tgid != 0 { self.tgid } else { self.pid };
+            // 表が空ならロックは存在し得ない。fstat のホスト syscall を省く。
+            if owner != 0
+                && !self.flocks.borrow().is_empty()
+                && let Ok(st) = polyisa_host::fstat(f)
+            {
+                self.flocks
+                    .borrow_mut()
+                    .release_file((st.dev, st.ino), owner);
+            }
+        }
         let closed_targets = self.fds.borrow_mut().close_target(&target);
         for (id, wake_r, wake_w) in closed_targets {
             if wake_r {
@@ -1182,6 +1200,7 @@ impl Linux {
             async_exit: None,
             sigaltstack: self.sigaltstack,
             procs: std::rc::Rc::clone(&self.procs),
+            flocks: std::rc::Rc::clone(&self.flocks),
             pid: self.pid,
             steps: 0,
             wait: None,
@@ -6690,10 +6709,158 @@ fn sys_fcntl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
             _ => {}
         }
     }
+    // POSIX バイトレンジロック。表は仮想カーネルで system-wide に持ち、
+    // 競合の判定と flock 構造体の書き戻しを正しく行う。sqlite の WAL は
+    // F_GETLK の応答（F_UNLCK の書き戻し）に依存する。
+    const F_GETLK: u64 = 5;
+    const F_SETLK: u64 = 6;
+    const F_SETLKW: u64 = 7;
+    if matches!(cmd, F_GETLK | F_SETLK | F_SETLKW) {
+        return sys_fcntl_lock(sys, env, cx, cmd, arg, fd);
+    }
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側.
     let valid = sys.fd_valid(fd);
     crate::x86::sys_fcntl(valid, env, cx)
+}
+
+/// x86-64 の `struct flock`（32B）: l_type(i16)@0, l_whence(i16)@2,
+/// l_start(i64)@8, l_len(i64)@16, l_pid(i32)@24。i386/x32 のレイアウトは
+/// 未対応で、従来どおり成功スタブに流す。
+fn sys_fcntl_lock(
+    sys: &mut Linux,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+    cmd: u64,
+    arg: u64,
+    fd: u32,
+) -> Option<TrapOutcome> {
+    const F_RDLCK: i16 = 0;
+    const F_WRLCK: i16 = 1;
+    const F_UNLCK: i16 = 2;
+    const SEEK_SET: i16 = 0;
+    const SEEK_END: i16 = 2;
+    if !cx.is64 || cx.x32 {
+        let valid = sys.fd_valid(fd);
+        return crate::x86::sys_fcntl(valid, env, cx);
+    }
+    // ファイルの同一性とサイズを先に取り、借用を早めに手放す
+    // （後段の ensure_self が &mut を要るため）。
+    let (key, size) = {
+        let fds = sys.fds.borrow();
+        let Some(file) = fds.file(fd) else {
+            // ファイルでない fd（パイプ・ソケット等）にロックは張れない。
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        match polyisa_host::fstat(file) {
+            Ok(st) => ((st.dev, st.ino), size),
+            Err(_) => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let rd16 = |env: &BareEnv, at: u64| -> i16 {
+        let mut b = [0u8; 2];
+        if env
+            .backend
+            .mem
+            .read(VirtAddr(at), &mut b, polyisa_mem::Access::DATA_LE)
+            .is_ok()
+        {
+            i16::from_le_bytes(b)
+        } else {
+            0
+        }
+    };
+    let rd64 = |env: &BareEnv, at: u64| -> u64 {
+        let mut b = [0u8; 8];
+        if env
+            .backend
+            .mem
+            .read(VirtAddr(at), &mut b, polyisa_mem::Access::DATA_LE)
+            .is_ok()
+        {
+            u64::from_le_bytes(b)
+        } else {
+            0
+        }
+    };
+    let l_type = rd16(env, arg);
+    let l_whence = rd16(env, arg + 2);
+    let l_start = rd64(env, arg + 8) as i64;
+    let l_len = rd64(env, arg + 16) as i64;
+    // 区間を絶対オフセット [start, end) に直す。len==0 は末尾まで。
+    let base: i64 = match l_whence {
+        SEEK_SET => 0,
+        // SEEK_CUR は fd の位置が要るが、共有複製の位置は信用できない。
+        // 実利用（sqlite 等）は SEEK_SET なので 0 基点に近似する。
+        SEEK_END => size as i64,
+        _ => 0,
+    };
+    let start = base.saturating_add(l_start).max(0) as u64;
+    let end = if l_len == 0 {
+        u64::MAX
+    } else {
+        (start as i64).saturating_add(l_len).max(0) as u64
+    };
+    let owner = {
+        let me = sys.ensure_self().0;
+        if sys.tgid != 0 { sys.tgid } else { me }
+    };
+    let write = l_type == F_WRLCK;
+    let conflict = if l_type == F_UNLCK {
+        None
+    } else {
+        sys.flocks.borrow().conflict(key, owner, start, end, write)
+    };
+    match cmd {
+        5 => {
+            // F_GETLK: 競合があればそれを、なければ F_UNLCK を書き戻す。
+            let (t, s, e, pid) = match conflict {
+                Some(c) => (
+                    if c.write { F_WRLCK } else { F_RDLCK },
+                    c.start as i64,
+                    if c.end == u64::MAX {
+                        0i64
+                    } else {
+                        c.end.saturating_sub(c.start) as i64
+                    },
+                    c.pid as i32,
+                ),
+                None => (F_UNLCK, l_start, l_len, 0),
+            };
+            let wr = |env: &mut BareEnv, at: u64, bytes: &[u8]| {
+                let _ = env.backend.mem.write(VirtAddr(at), bytes);
+            };
+            wr(env, arg, &t.to_le_bytes());
+            wr(env, arg + 2, &SEEK_SET.to_le_bytes());
+            wr(env, arg + 8, &(s as u64).to_le_bytes());
+            wr(env, arg + 16, &(e as u64).to_le_bytes());
+            wr(env, arg + 24, &pid.to_le_bytes());
+            set64(env, Gpr(0), 0);
+        }
+        _ => {
+            // F_SETLK/F_SETLKW。競合は EAGAIN。SETLKW のブロックは未対応で
+            // 同じ失敗を返す（エミュレータ内の競合相手は協調スレッドなので
+            // 素朴な待ちはデッドロックしうる。要になった時点で wait 経路へ）。
+            if conflict.is_some() {
+                set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN));
+                return Some(TrapOutcome::Handled);
+            }
+            let kind = match l_type {
+                F_RDLCK => Some(false),
+                F_WRLCK => Some(true),
+                F_UNLCK => None,
+                _ => None,
+            };
+            sys.flocks.borrow_mut().apply(key, owner, start, end, kind);
+            set64(env, Gpr(0), 0);
+        }
+    }
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_brk(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

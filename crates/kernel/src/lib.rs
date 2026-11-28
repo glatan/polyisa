@@ -7,9 +7,11 @@
 #![forbid(unsafe_code)]
 
 pub mod fd;
+pub mod flock;
 pub mod host_io;
 
 pub use fd::*;
+pub use flock::FlockTable;
 pub use host_io::{HostEvent, HostIo};
 
 /// ゲストプロセスの識別子。ホストのプロセスとは対応しない。
