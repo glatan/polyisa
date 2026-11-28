@@ -2039,6 +2039,8 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("unlinkat", sys_unlinkat),
     ("access", sys_access),
     ("faccessat", sys_faccessat),
+    ("faccessat2", sys_faccessat),
+    ("getrusage", sys_getrusage),
     ("utimensat", sys_utimensat),
     ("chmod", sys_chmod),
     ("fchmod", sys_fchmod),
@@ -2107,6 +2109,8 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("unlinkat", sys_unlinkat),
     ("access", sys_access),
     ("faccessat", sys_faccessat),
+    ("faccessat2", sys_faccessat),
+    ("getrusage", sys_getrusage),
     ("utimensat", sys_utimensat),
     ("chmod", sys_chmod),
     ("fchmod", sys_fchmod),
@@ -6596,6 +6600,25 @@ fn sys_clock_nanosleep(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Optio
 
 fn sys_gettimeofday(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     crate::x86::sys_gettimeofday(&mut sys.mono_start, env, cx)
+}
+
+/// getrusage(who, usage)。資源計量は持たないので構造体をゼロで埋める
+/// 近似。gcc が子プロセスの計量に使うが、値を見て分岐はしない。
+fn sys_getrusage(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let ptr = get64(env, cx.r_b);
+    // struct rusage は 144 バイト（timeval 16 個 + long 16 個）。
+    let zeros = [0u8; 144];
+    if env
+        .backend
+        .mem
+        .write(polyisa_mem::VirtAddr(ptr), &zeros)
+        .is_err()
+    {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_getcpu(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

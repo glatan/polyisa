@@ -490,6 +490,8 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_64::FORK => Some("fork"),
             x86_64::VFORK => Some("vfork"),
             x86_64::CLONE3 => Some("clone3"),
+            x86_64::GETRUSAGE => Some("getrusage"),
+            x86_64::FACCESSAT2 => Some("faccessat2"),
             x86_64::EXECVE => Some("execve"),
             x86_64::WAIT4 => Some("wait4"),
             x86_64::PIPE2 => Some("pipe2"),
