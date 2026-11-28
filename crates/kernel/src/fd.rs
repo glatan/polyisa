@@ -130,11 +130,18 @@ impl PipeTable {
 
     /// 最大 `max` バイト読む。
     pub fn read(&mut self, id: u64, max: usize) -> PipeRead {
+        let dbg = std::env::var_os("POLYISA_PIPE_DEBUG").is_some();
         let Some(pipe) = self.get_mut(id) else {
+            if dbg {
+                eprintln!("pipe {id} read EOF(no-entry)");
+            }
             return PipeRead::Eof;
         };
         if pipe.data.is_empty() {
             if pipe.writers == 0 {
+                if dbg {
+                    eprintln!("pipe {id} read EOF(writers=0) readers={}", pipe.readers);
+                }
                 PipeRead::Eof
             } else {
                 PipeRead::Empty

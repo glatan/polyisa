@@ -7332,6 +7332,34 @@ fn sys_fcntl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
             _ => {}
         }
     }
+    // F_DUPFD/F_DUPFD_CLOEXEC。arg 以上で最下位の空きへ複製する。
+    // jobserver クレートが read 端の複製に使い、ここが無条件成功の
+    // スタブだと偽の fd を読んで early EOF になっていた。
+    const F_DUPFD: u64 = 0;
+    const F_DUPFD_CLOEXEC: u64 = 1030;
+    if matches!(cmd, F_DUPFD | F_DUPFD_CLOEXEC) && fd >= 3 {
+        let Some((dup, path)) = sys.dup_open(fd) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        let mut newfd = arg.max(3) as u32;
+        while sys.fd_valid(newfd) {
+            newfd += 1;
+            if newfd > 1 << 20 {
+                set64(env, Gpr(0), cx.neg(24));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+        sys.install_target(dup, newfd);
+        if cmd == F_DUPFD_CLOEXEC {
+            sys.set_cloexec(newfd, true);
+        }
+        if let Some(p) = path {
+            sys.remember_path(newfd, p);
+        }
+        set64(env, Gpr(0), u64::from(newfd));
+        return Some(TrapOutcome::Handled);
+    }
     // POSIX バイトレンジロック。表は仮想カーネルで system-wide に持ち、
     // 競合の判定と flock 構造体の書き戻しを正しく行う。sqlite の WAL は
     // F_GETLK の応答（F_UNLCK の書き戻し）に依存する。
