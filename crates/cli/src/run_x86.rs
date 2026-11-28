@@ -1797,13 +1797,24 @@ fn run_mode_go(
     let _ = sys.on_block(env);
     // 直近の eip を記録する（POLYISA_HIST でフェッチ失敗時に吐出す診断）。
     let mut hist = std::collections::VecDeque::<(u32, String)>::with_capacity(33);
-    polyisa_engine::run::run(
+    let out = polyisa_engine::run::run(
         env,
         sys,
         limit,
         |env| u64::from(eip_of(env)),
         |env, sys| step_x86(env, sys, mode, feats, &mut hist),
-    )
+    );
+    // root が既に終わっているときの尻尾実行（fork した子の残り）が
+    // 予算を使い切っても、初期プロセスの終了コードで締める。
+    // 永久に回る子孫（デモン化）でエミュレータが止まらないように
+    // する保険で、shell から見える終了コードとも一致する。
+    match out {
+        Outcome::StepLimit { .. } => match sys.root_exit_code() {
+            Some(code) => Outcome::Exit(u64::from(code)),
+            None => out,
+        },
+        _ => out,
+    }
 }
 
 /// 16 ビット実モードの実行ループ。`eip` 状態は IP（16 ビット）、
@@ -21805,13 +21816,22 @@ pub fn run_mode_ex_jit(
     env.backend.addr_mask = if is64 { u64::MAX } else { 0xffff_ffff };
     let _ = sys.on_block(env);
     let mut hist = std::collections::VecDeque::<(u32, String)>::with_capacity(33);
-    polyisa_engine::run::run(
+    let out = polyisa_engine::run::run(
         env,
         sys,
         limit,
         |env| u64::from(eip_of(env)),
         |env, sys| step_x86_jit(env, sys, jit, is64, feats, params, &mut hist),
-    )
+    );
+    // インタプリタ経路と同じく、root 終了後の尻尾実行が予算を
+    // 使い切ったときは root のコードで締める。
+    match out {
+        Outcome::StepLimit { .. } => match sys.root_exit_code() {
+            Some(code) => Outcome::Exit(u64::from(code)),
+            None => out,
+        },
+        _ => out,
+    }
 }
 
 /// `run_image_x86_64_ex` の JIT 版。差分テストが使う。

@@ -78,6 +78,13 @@ pub trait TrapHandler {
         fallback
     }
 
+    /// 初期プロセス（root）の記録済み終了コード。未終了・単一
+    /// プロセスモデルなら `None`。root 終了後の尻尾実行が step
+    /// 予算を使い切ったとき、そのコードで締める判定に使う。
+    fn root_exit_code(&self) -> Option<u32> {
+        None
+    }
+
     /// CPU 例外を OS 固有の通知へ変換する。Linux では SIGILL/
     /// SIGSEGV/SIGFPE 等の同期シグナルに対応する。Handled なら
     /// ハンドラが次の PC を設定済みの契約で、呼び出し側は命令長を

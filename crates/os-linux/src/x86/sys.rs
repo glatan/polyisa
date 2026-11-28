@@ -7273,6 +7273,10 @@ impl TrapHandler for Linux {
         self.procs.borrow().root_exit_code().unwrap_or(fallback)
     }
 
+    fn root_exit_code(&self) -> Option<u32> {
+        self.procs.borrow().root_exit_code()
+    }
+
     fn handle_exception(
         &mut self,
         env: &mut BareEnv,
