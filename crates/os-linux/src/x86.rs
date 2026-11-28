@@ -850,7 +850,7 @@ pub fn sys_getitimer(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_getrandom(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // getrandom(buf, len, flags)。試作では 0 埋めして len を返す.
+    // getrandom(buf, len, flags)。/dev/urandom から供給する.
     // flags は GRND_NONBLOCK(1)/GRND_RANDOM(2)/GRND_INSECURE(4) のみ受け付ける.
     let buf = get64(env, cx.r_a);
     let len = get64(env, cx.r_b);
@@ -865,12 +865,34 @@ pub fn sys_getrandom(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    let zeros = vec![0u8; len as usize];
+    // ホストの /dev/urandom から供給する。読めない環境では
+    // xorshift の簡易乱数に落とす（entropy の質はエミュレーション
+    // 用途では問わないが、0 埋めでは hashmap seed 等が退化する）。
+    let mut data = vec![0u8; len as usize];
+    let filled = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| {
+            use std::io::Read;
+            f.read_exact(&mut data)
+        })
+        .is_ok();
+    if !filled {
+        let mut x = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x2545_f491_4f6c_dd1d)
+            | 1;
+        for b in data.iter_mut() {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            *b = x as u8;
+        }
+    }
     if len != 0
         && env
             .backend
             .mem
-            .write(polyisa_mem::VirtAddr(buf), &zeros)
+            .write(polyisa_mem::VirtAddr(buf), &data)
             .is_err()
     {
         return Some(TrapOutcome::Unimplemented);

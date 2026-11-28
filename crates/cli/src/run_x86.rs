@@ -20874,7 +20874,27 @@ fn run_image_x86_64_impl(
     let minsigstksz = polyisa_os_linux::x86::min_sigstksz_for_xfeatures(
         polyisa_guest_x86::cpuid::xcomp_supp(features),
     );
-    let auxv = [(6, 0x1000), (51, minsigstksz)];
+    // auxv。musl 等の静的初期化は AT_PHDR 系から PT_TLS/PT_GNU_STACK
+    // を探すので供給する。phdr のメモリ上の位置は、offset 0 を含む
+    // 最初の PT_LOAD（ELF ヘッダをカバーする）の vaddr + phoff で
+    // 近似する（static ET_EXEC・bias 0 の前提。aarch64 経路と同じ供給）。
+    let phdr_addr = phdrs
+        .iter()
+        .find(|ph| ph.seg_type == 1 && ph.offset == 0)
+        .map(|ph| ph.vaddr + ehdr.phoff)
+        .unwrap_or(ehdr.phoff);
+    let auxv = [
+        (3, phdr_addr),                     // AT_PHDR
+        (4, if x32 { 32 } else { 56 }),     // AT_PHENT
+        (5, u64::from(phdrs.len() as u16)), // AT_PHNUM
+        (6, 0x1000),                        // AT_PAGESZ
+        (9, ehdr.entry),                    // AT_ENTRY
+        (11, 0),                            // AT_UID
+        (12, 0),                            // AT_EUID
+        (13, 0),                            // AT_GID
+        (14, 0),                            // AT_EGID
+        (51, minsigstksz),                  // AT_MINSIGSTKSZ
+    ];
     let (img, sp) = if x32 {
         polyisa_os_linux::build_initial_stack32(top, &arg_bytes, &[], &auxv)
     } else {
