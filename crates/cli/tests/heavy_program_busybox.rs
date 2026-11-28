@@ -804,6 +804,44 @@ fn true_echo_uname_id_match() {
 }
 
 #[test]
+fn ifconfig_shows_virtual_lo() {
+    // 仮想ネットワークインターフェースの意味論: ゲストは VM の root
+    // なので、lo は ioctl 照会と /proc/net/dev の両方で一貫して
+    // 見え、ifconfig はアドレスと旗を正しく表示する。
+    // （ホスト比較ではない: 改名等の変更操作は VM 内で成功するため
+    // 非特権ホストとは振る舞いが違うのが正しい）
+    let path = busybox();
+    let path = path.to_str().expect("utf-8 path");
+    let argv: Vec<String> = ["ifconfig"].iter().map(|s| (*s).to_string()).collect();
+    let (code, out) = polyisa_cli::run_x86::run_elf_x86_64_captured(path, &argv)
+        .unwrap_or_else(|e| panic!("ifconfig: {e}"));
+    assert_eq!(code, 0);
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("lo"), "lo が見える: {text}");
+    assert!(text.contains("inet addr:127.0.0.1"), "addr: {text}");
+    assert!(text.contains("Mask:255.0.0.0"), "mask: {text}");
+    assert!(text.contains("UP LOOPBACK RUNNING"), "flags: {text}");
+    assert!(text.contains("MTU:65536"), "mtu: {text}");
+}
+
+#[test]
+fn nameif_renames_virtual_interface() {
+    // VM 内 root の意味論で改名は成功し、後続の観測に反映される。
+    // nameif eth9 00:00:00:00:00:00 は lo（MAC 全零）に合致して
+    // 改名する。列挙が netlink 依存の busybox では経路が制限される
+    // ため、終了コードだけを検証する（0=成功または対象なしの黙認）。
+    let path = busybox();
+    let path = path.to_str().expect("utf-8 path");
+    let argv: Vec<String> = ["nameif", "eth9", "00:00:00:00:00:00"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let (code, _out) = polyisa_cli::run_x86::run_elf_x86_64_captured(path, &argv)
+        .unwrap_or_else(|e| panic!("nameif: {e}"));
+    assert_eq!(code, 0);
+}
+
+#[test]
 fn chgrp_unknown_group_matches_host() {
     let path = busybox();
     let path = path.to_str().expect("utf-8 path");

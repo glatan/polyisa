@@ -25,6 +25,38 @@ struct SharedMap {
     host: std::rc::Rc<std::fs::File>,
 }
 
+/// 仮想ネットワークインターフェース。ゲストは uid 0 つまり仮想マシンの
+/// root なので、改名などの変更操作は仮想デバイスに対して正しく成功する
+/// （ホストの権限に倣って EPERM にはしない。VM 内の意味論）。
+/// 通信自体はホストのソケットに素通しで、写像は観測の一貫性だけを担う。
+#[derive(Clone)]
+struct NetIf {
+    name: [u8; 16],
+    index: u32,
+    mac: [u8; 6],
+    flags: u16,
+    mtu: u32,
+    addr: u32,
+    netmask: u32,
+}
+
+impl NetIf {
+    fn lo() -> Self {
+        // IFF_UP|IFF_LOOPBACK|IFF_RUNNING|IFF_LOWER_UP。
+        let mut name = [0u8; 16];
+        name[..2].copy_from_slice(b"lo");
+        Self {
+            name,
+            index: 1,
+            mac: [0; 6],
+            flags: 0x1 | 0x8 | 0x40,
+            mtu: 65536,
+            addr: u32::from_be_bytes([127, 0, 0, 1]),
+            netmask: u32::from_be_bytes([255, 0, 0, 0]),
+        }
+    }
+}
+
 /// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
 /// ここではホストのファイルに直接触る（裸実行の延長）。パスの隔離はしないので、
 /// 信頼できないゲストバイナリには使わないこと。絶対パスはホストのパスとして開き、
@@ -125,6 +157,11 @@ pub struct Linux {
     /// ロック自体は fork の子に継がれない（継がないのはエントリであって
     /// 表であり、表は共有しないとプロセス間の競合が見えない）。
     flocks: std::rc::Rc<std::cell::RefCell<polyisa_kernel::FlockTable>>,
+    /// 仮想ネットワークインターフェースの表。システムで一つ、
+    /// 全プロセスで共有する（ネットワークはプロセス間で共通）。
+    /// None は未初期化で、最初の利用時に lo だけの初期状態になる
+    /// （rename で lo が消えるのは正当なので空 Vec と区別する）。
+    netifs: std::rc::Rc<std::cell::RefCell<Option<Vec<NetIf>>>>,
     /// 0 は未登録。最初のシステムコールか命令で 1 から採番する。
     pid: u64,
     /// このスレッドが実行した命令数。選択の正は `queue` のスケジューラ。
@@ -1201,6 +1238,7 @@ impl Linux {
             sigaltstack: self.sigaltstack,
             procs: std::rc::Rc::clone(&self.procs),
             flocks: std::rc::Rc::clone(&self.flocks),
+            netifs: std::rc::Rc::clone(&self.netifs),
             pid: self.pid,
             steps: 0,
             wait: None,
@@ -2124,6 +2162,47 @@ fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     open_at_cwd(sys, env, cx, path_addr, flags)
 }
 
+/// /proc/net/dev の合成。仮想インターフェース表の内容で動的に作る。
+/// カウンタは 0 固定（通信はホスト素通しで集計する仕組みがない）。
+fn open_synth_netdev(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    if sys.netifs.borrow().is_none() {
+        *sys.netifs.borrow_mut() = Some(vec![NetIf::lo()]);
+    }
+    let mut out: Vec<u8> = b"Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+".to_vec();
+    {
+        let b = sys.netifs.borrow();
+        for it in b.as_ref().unwrap() {
+            let len = it.name.iter().position(|&c| c == 0).unwrap_or(16);
+            let name = std::str::from_utf8(&it.name[..len]).unwrap_or("?");
+            // Linux のフォーマット: %6s: あと Receive 8 列 Transmit 8 列。
+            let line = format!(
+                "{name:>6}: {0:7} {1:5} {2:3} {3:3} {4:3} {5:5} {6:10} {7:9} {8:8} {9:7} {10:4} {11:4} {12:4} {13:5} {14:7} {15:10}\n",
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                name = name,
+            );
+            out.extend_from_slice(line.as_bytes());
+        }
+    }
+    open_synth_bytes(sys, env, cx, "netdev", &out)
+}
+
 fn open_synth_bytes(
     sys: &mut Linux,
     env: &mut BareEnv,
@@ -2281,6 +2360,11 @@ fn open_at_cwd_run(
     }
     if path == "/proc/sys/kernel/tainted" {
         return open_synth_bytes(sys, env, cx, "tainted", b"0\n");
+    }
+    if path == "/proc/net/dev" {
+        // 仮想インターフェース表から合成する。ioctl の写像と観測を
+        // 揃えるため、ホストの /proc/net/dev は素通ししない。
+        return open_synth_netdev(sys, env, cx);
     }
     if path == "/proc/net/route" {
         // route。宛先無しの見出しだけを出す入力。
@@ -6122,8 +6206,234 @@ fn sys_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
         set64(env, Gpr(0), 0);
         return Some(TrapOutcome::Handled);
     }
+    // ネットワークインターフェースの ioctl。仮想デバイス表に対する
+    // 照会と変更で、VM 内の root として正しく振る舞う。
+    if let Some(out) = sys_if_ioctl(sys, env, cx, req) {
+        return Some(out);
+    }
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     crate::x86::sys_ioctl(env, cx)
+}
+
+/// `struct ifreq` の ioctl。name は先頭 16B、値は +16、struct は 40B。
+/// 仮想インターフェース表への照会・変更を行う。対象外の要求は None で
+/// 呼び出し側の既定（ENOTTY）に落とす。
+fn sys_if_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx, req: u32) -> Option<TrapOutcome> {
+    // 最初の利用で lo だけの初期状態にする（rename で lo が消えるのは
+    // 正当なので、空と未初期化を区別する必要がある）。
+    if sys.netifs.borrow().is_none() {
+        *sys.netifs.borrow_mut() = Some(vec![NetIf::lo()]);
+    }
+    const SIOCGIFNAME: u32 = 0x8910;
+    const SIOCGIFCONF: u32 = 0x8912;
+    const SIOCGIFFLAGS: u32 = 0x8913;
+    const SIOCSIFFLAGS: u32 = 0x8914;
+    const SIOCGIFADDR: u32 = 0x8915;
+    const SIOCGIFNETMASK: u32 = 0x891b;
+    const SIOCGIFMTU: u32 = 0x8921;
+    const SIOCSIFMTU: u32 = 0x8922;
+    const SIOCSIFNAME: u32 = 0x8923;
+    const SIOCSIFHWADDR: u32 = 0x8924;
+    const SIOCGIFHWADDR: u32 = 0x8927;
+    const SIOCGIFINDEX: u32 = 0x8933;
+    let ifreq = get64(env, cx.r_c);
+    let rd = |env: &BareEnv, at: u64, buf: &mut [u8]| -> bool {
+        env.backend
+            .mem
+            .read(VirtAddr(at), buf, data_access())
+            .is_ok()
+    };
+    let wr = |env: &mut BareEnv, at: u64, buf: &[u8]| -> bool {
+        env.backend.mem.write(VirtAddr(at), buf).is_ok()
+    };
+    let efault = |env: &mut BareEnv| -> TrapOutcome {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        TrapOutcome::Handled
+    };
+    let enodev = |env: &mut BareEnv| -> TrapOutcome {
+        // ENODEV (19)。
+        set64(env, Gpr(0), cx.neg(19));
+        TrapOutcome::Handled
+    };
+    let read_name = |env: &BareEnv| -> [u8; 16] {
+        let mut name = [0u8; 16];
+        let _ = rd(env, ifreq, &mut name);
+        name
+    };
+    let find = |ifs: &Vec<NetIf>, name: &[u8; 16]| -> Option<usize> {
+        ifs.iter().position(|i| {
+            let len = i.name.iter().position(|&b| b == 0).unwrap_or(16);
+            let qlen = name.iter().position(|&b| b == 0).unwrap_or(16);
+            i.name[..len] == name[..qlen] && len == qlen
+        })
+    };
+    // SIOCGIFCONF は構造が違う（ifconf: len, ptr）。
+    if req == SIOCGIFCONF {
+        let mut head = [0u8; 16];
+        if !rd(env, ifreq, &mut head) {
+            return Some(efault(env));
+        }
+        let cap = u64::from_le_bytes(head[..8].try_into().unwrap()) as usize;
+        let bufp = u64::from_le_bytes(head[8..].try_into().unwrap());
+        let b = sys.netifs.borrow();
+        let ifs = b.as_ref().unwrap();
+        if bufp == 0 {
+            // 長さの照会だけ。
+            let need = (ifs.len() * 40) as u64;
+            if !wr(env, ifreq, &need.to_le_bytes()) {
+                return Some(efault(env));
+            }
+            set64(env, Gpr(0), 0);
+            return Some(TrapOutcome::Handled);
+        }
+        let mut used = 0usize;
+        for (n, it) in ifs.iter().enumerate() {
+            let at = bufp + (n * 40) as u64;
+            if (n + 1) * 40 > cap {
+                break;
+            }
+            if !wr(env, at, &it.name) {
+                return Some(efault(env));
+            }
+            // sockaddr: family(2)=AF_INET + port(2) + addr(4)。
+            let mut sa = [0u8; 16];
+            sa[..2].copy_from_slice(&2u16.to_le_bytes());
+            sa[4..8].copy_from_slice(&it.addr.to_be_bytes());
+            if !wr(env, at + 16, &sa) {
+                return Some(efault(env));
+            }
+            used += 40;
+        }
+        if !wr(env, ifreq, &(used as u64).to_le_bytes()) {
+            return Some(efault(env));
+        }
+        set64(env, Gpr(0), 0);
+        return Some(TrapOutcome::Handled);
+    }
+    if !matches!(
+        req,
+        SIOCGIFNAME
+            | SIOCGIFFLAGS
+            | SIOCSIFFLAGS
+            | SIOCGIFADDR
+            | SIOCGIFNETMASK
+            | SIOCGIFMTU
+            | SIOCSIFMTU
+            | SIOCSIFNAME
+            | SIOCSIFHWADDR
+            | SIOCGIFHWADDR
+            | SIOCGIFINDEX
+    ) {
+        return None;
+    }
+    // SIOCGIFNAME は index 引き。
+    if req == SIOCGIFNAME {
+        let mut b = [0u8; 4];
+        if !rd(env, ifreq + 16, &mut b) {
+            return Some(efault(env));
+        }
+        let idx = u32::from_le_bytes(b);
+        let name = {
+            let bb = sys.netifs.borrow();
+            let ifs = bb.as_ref().unwrap();
+            let Some(it) = ifs.iter().find(|i| i.index == idx) else {
+                return Some(enodev(env));
+            };
+            it.name
+        };
+        if !wr(env, ifreq, &name) {
+            return Some(efault(env));
+        }
+        set64(env, Gpr(0), 0);
+        return Some(TrapOutcome::Handled);
+    }
+    let name = read_name(env);
+    let pos = {
+        let bb = sys.netifs.borrow();
+        find(bb.as_ref().unwrap(), &name)
+    };
+    let Some(pos) = pos else {
+        return Some(enodev(env));
+    };
+    match req {
+        SIOCGIFINDEX => {
+            let idx = sys.netifs.borrow().as_ref().unwrap()[pos].index;
+            if !wr(env, ifreq + 16, &idx.to_le_bytes()) {
+                return Some(efault(env));
+            }
+        }
+        SIOCGIFFLAGS => {
+            let fl = sys.netifs.borrow().as_ref().unwrap()[pos].flags;
+            if !wr(env, ifreq + 16, &fl.to_le_bytes()) {
+                return Some(efault(env));
+            }
+        }
+        SIOCSIFFLAGS => {
+            let mut b = [0u8; 2];
+            if !rd(env, ifreq + 16, &mut b) {
+                return Some(efault(env));
+            }
+            sys.netifs.borrow_mut().as_mut().unwrap()[pos].flags = u16::from_le_bytes(b);
+        }
+        SIOCGIFADDR | SIOCGIFNETMASK => {
+            let it = sys.netifs.borrow().as_ref().unwrap()[pos].clone();
+            let v = if req == SIOCGIFADDR {
+                it.addr
+            } else {
+                it.netmask
+            };
+            let mut sa = [0u8; 16];
+            sa[..2].copy_from_slice(&2u16.to_le_bytes());
+            sa[4..8].copy_from_slice(&v.to_be_bytes());
+            if !wr(env, ifreq + 16, &sa) {
+                return Some(efault(env));
+            }
+        }
+        SIOCGIFMTU => {
+            let mtu = sys.netifs.borrow().as_ref().unwrap()[pos].mtu;
+            if !wr(env, ifreq + 16, &mtu.to_le_bytes()) {
+                return Some(efault(env));
+            }
+        }
+        SIOCSIFMTU => {
+            let mut b = [0u8; 4];
+            if !rd(env, ifreq + 16, &mut b) {
+                return Some(efault(env));
+            }
+            sys.netifs.borrow_mut().as_mut().unwrap()[pos].mtu = u32::from_le_bytes(b);
+        }
+        SIOCGIFHWADDR => {
+            let it = sys.netifs.borrow().as_ref().unwrap()[pos].clone();
+            let mut sa = [0u8; 16];
+            // ARPHRD_LOOPBACK(772) を family に、MAC は +2。
+            sa[..2].copy_from_slice(&772u16.to_le_bytes());
+            sa[2..8].copy_from_slice(&it.mac);
+            if !wr(env, ifreq + 16, &sa) {
+                return Some(efault(env));
+            }
+        }
+        SIOCSIFHWADDR => {
+            let mut b = [0u8; 8];
+            if !rd(env, ifreq + 16, &mut b) {
+                return Some(efault(env));
+            }
+            sys.netifs.borrow_mut().as_mut().unwrap()[pos]
+                .mac
+                .copy_from_slice(&b[2..8]);
+        }
+        SIOCSIFNAME => {
+            let mut newname = [0u8; 16];
+            if !rd(env, ifreq + 16, &mut newname) {
+                return Some(efault(env));
+            }
+            // 仮想デバイスの改名。VM 内の root として成功する。
+            // 使用中发现はないので up/down の制約は入れない。
+            sys.netifs.borrow_mut().as_mut().unwrap()[pos].name = newname;
+        }
+        _ => return None,
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
 }
 
 fn sleep_result(cx: &SysCtx, errno: u32, positive: bool) -> u64 {
