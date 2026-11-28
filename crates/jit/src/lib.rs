@@ -112,6 +112,11 @@ pub struct Jit {
     threshold: u32,
     /// 機械語で走ったブロック数。
     ran: u64,
+    /// 連結可能性の計測（POLYISA_CHAIN_MEASURE）。送出元 pc ごとの
+    /// 前回遷移先。同一なら直接分岐相当で連結できる。
+    chain_src: std::collections::HashMap<u64, u64>,
+    chain_mono: u64,
+    chain_poly: u64,
     /// IR 解釈で走ったブロック数。
     interp: u64,
 }
@@ -132,7 +137,16 @@ impl Jit {
             threshold: 64,
             ran: 0,
             interp: 0,
+            chain_src: HashMap::new(),
+            chain_mono: 0,
+            chain_poly: 0,
         }
+    }
+
+    /// 連結可能性の集計（単形态・多形态の遷移回数）。
+    #[must_use]
+    pub fn chain_stats(&self) -> (u64, u64) {
+        (self.chain_mono, self.chain_poly)
     }
 
     /// コンパイル閾値を変える（試験が 1 にして即コンパイルさせるため）。
@@ -175,6 +189,15 @@ impl Jit {
         if let Some(c) = self.blocks.get(&key) {
             let (x, inv) = call_block(b, c);
             self.ran += 1;
+            if chain_measure_enabled()
+                && let BlockExit::Next(target) = x
+            {
+                match self.chain_src.insert(pc, target) {
+                    Some(prev) if prev == target => self.chain_mono += 1,
+                    Some(_) => self.chain_poly += 1,
+                    None => self.chain_mono += 1,
+                }
+            }
             if inv {
                 self.invalidate();
             }
@@ -340,4 +363,10 @@ mod tests {
             _ => panic!("Raise で抜けるはず: {x:?}"),
         }
     }
+}
+
+/// POLYISA_CHAIN_MEASURE の OnceLock キャッシュ。
+fn chain_measure_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_CHAIN_MEASURE").is_some())
 }

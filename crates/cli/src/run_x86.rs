@@ -21089,6 +21089,13 @@ fn run_image_x86_64_impl(
                 );
                 let (ran, ir) = jit.stats();
                 jit_stats = Some((jit.compiled(), ran, ir));
+                let (mono, poly) = jit.chain_stats();
+                if mono + poly > 0 {
+                    eprintln!(
+                        "stats: chain mono={mono} poly={poly} mono_ratio={:.3}",
+                        mono as f64 / (mono + poly) as f64
+                    );
+                }
                 o
             }
             None => run_mode_ex(
