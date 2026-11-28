@@ -3393,6 +3393,34 @@ fn sys_exit_group(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
                 .map(|task| task.linux.pid)
                 .collect()
         };
+        let mut orphan_targets = Vec::new();
+        {
+            // 兄弟スレッドの std_targets に残る端（パイプ write 端など）
+            // を回収する。閉じないと端数が残ったままで、親が待つ EOF が
+            // 永遠に来ない（cargo が rustc の出力を読む経路で詰まった）。
+            let mut queue = sys.queue.0.borrow_mut();
+            for task in queue.parked.iter_mut() {
+                if !tids.contains(&task.linux.pid) {
+                    continue;
+                }
+                for slot in task.linux.std_targets.iter_mut() {
+                    if let Some(target) = slot.take() {
+                        orphan_targets.push(target);
+                    }
+                }
+            }
+        }
+        for target in &orphan_targets {
+            let wakes = sys.fds.borrow().close_target(target);
+            for (id, wr, ww) in wakes {
+                if wr {
+                    sys.wake_pipe(id, true);
+                }
+                if ww {
+                    sys.wake_pipe(id, false);
+                }
+            }
+        }
         for tid in tids {
             sys.procs
                 .borrow_mut()
