@@ -241,6 +241,7 @@ fn run_x86_x32_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Re
 fn run_x86_64_elf(
     path: &str,
     argv: &[String],
+    envp: &[String],
     spec: Option<&CpuSpec>,
     root: Option<&str>,
 ) -> Result<u64, String> {
@@ -258,13 +259,14 @@ fn run_x86_64_elf(
         polyisa_guest_x86::FEAT_BITS,
         spec.unwrap_or(&default),
     )?;
-    run_x86::run_elf_x86_64_root(path, argv, Some(&sel), root)
+    run_x86::run_elf_x86_64_root_env(path, argv, envp, Some(&sel), root)
 }
 
 #[cfg(not(feature = "guest-x86"))]
 fn run_x86_64_elf(
     _path: &str,
     _argv: &[String],
+    _envp: &[String],
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
@@ -844,6 +846,19 @@ pub fn run_path_opts(
     root: Option<&str>,
     os: Option<&str>,
 ) -> Result<u64, String> {
+    run_path_opts_env(path, argv, &[], cpu, root, os)
+}
+
+/// `run_path_opts` に初期環境変数を添える形（`--env` の配線）。
+/// 現状は x86-64 の ELF のみが `envp` を解釈する。
+pub fn run_path_opts_env(
+    path: &str,
+    argv: &[String],
+    envp: &[String],
+    cpu: Option<&str>,
+    root: Option<&str>,
+    os: Option<&str>,
+) -> Result<u64, String> {
     use polyisa_loader::elf::{CLASS_32, CLASS_64, MAGIC};
     let spec = cpu.map(parse_cpu_spec).transpose()?;
     // `--os` は既定の linux と semihost のみ。semihost は
@@ -997,7 +1012,7 @@ pub fn run_path_opts(
             } else if ehdr.machine == 62 {
                 // EM_X86_64。Ref: SRC-LINUX (7.3)。
                 check("x86")?;
-                run_x86_64_elf(path, argv, spec.as_ref(), root)
+                run_x86_64_elf(path, argv, envp, spec.as_ref(), root)
             } else if ehdr.machine == 8 {
                 // EM_MIPS の 64 ビット（n64 ABI）。Ref: SRC-LINUX (7.3)。
                 check("mips")?;

@@ -22,7 +22,7 @@ fn cpus_line(family: &str, name: &str, timing: &[(&str, &str, &str, &str)]) -> S
 }
 
 /// `run` の使い方の 1 行。引数が足りないときに出す。
-const RUN_USAGE: &str = "usage: polyisa run [--cpu <ファミリ>:<モデル>] [--root <dir>] [--os <linux|semihost>] [-g <ポート>] <elf> [args...]";
+const RUN_USAGE: &str = "usage: polyisa run [--cpu <ファミリ>:<モデル>] [--root <dir>] [--os <linux|semihost>] [--env KEY=VALUE]... [--env-host] [-g <ポート>] <elf> [args...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +35,8 @@ fn main() {
             let mut root = None;
             let mut os = None;
             let mut gdb = None;
+            let mut env_host = false;
+            let mut env_extra: Vec<String> = Vec::new();
             loop {
                 if let Some(v) = rest.first().and_then(|a| a.strip_prefix("--cpu=")) {
                     cpu = Some(v.to_string());
@@ -48,6 +50,27 @@ fn main() {
                     rest = &rest[2..];
                 } else if let Some(v) = rest.first().and_then(|a| a.strip_prefix("--root=")) {
                     root = Some(v.to_string());
+                    rest = &rest[1..];
+                } else if let Some(v) = rest.first().and_then(|a| a.strip_prefix("--env=")) {
+                    if !v.contains('=') {
+                        eprintln!("--env は KEY=VALUE 形式: {v}");
+                        std::process::exit(2);
+                    }
+                    env_extra.push(v.to_string());
+                    rest = &rest[1..];
+                } else if rest.first().map(String::as_str) == Some("--env") {
+                    let Some(v) = rest.get(1) else {
+                        eprintln!("{RUN_USAGE}");
+                        std::process::exit(2);
+                    };
+                    if !v.contains('=') {
+                        eprintln!("--env は KEY=VALUE 形式: {v}");
+                        std::process::exit(2);
+                    }
+                    env_extra.push(v.clone());
+                    rest = &rest[2..];
+                } else if rest.first().map(String::as_str) == Some("--env-host") {
+                    env_host = true;
                     rest = &rest[1..];
                 } else if let Some(v) = rest.first().and_then(|a| a.strip_prefix("--os=")) {
                     os = Some(v.to_string());
@@ -95,6 +118,18 @@ fn main() {
                 eprintln!("{RUN_USAGE}");
                 std::process::exit(2);
             };
+            // ゲストの初期環境変数。`--env-host` はホストの環境を基底にし、
+            // `--env KEY=VALUE` がそれに重なる（後勝ち）。
+            let mut envp: Vec<String> = if env_host {
+                std::env::vars().map(|(k, v)| format!("{k}={v}")).collect()
+            } else {
+                Vec::new()
+            };
+            for extra in &env_extra {
+                let key = extra.split('=').next().unwrap_or("");
+                envp.retain(|e| e.split('=').next() != Some(key));
+                envp.push(extra.clone());
+            }
             let result = match gdb {
                 Some(port) => polyisa_cli::run_path_gdb(
                     path,
@@ -104,9 +139,10 @@ fn main() {
                     os.as_deref(),
                     port,
                 ),
-                None => polyisa_cli::run_path_opts(
+                None => polyisa_cli::run_path_opts_env(
                     path,
                     &rest[1..],
+                    &envp,
                     cpu.as_deref(),
                     root.as_deref(),
                     os.as_deref(),

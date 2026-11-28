@@ -7570,7 +7570,9 @@ fn read_cstr_array(env: &mut BareEnv, addr: u64, wide: bool) -> Result<Vec<Vec<u
     let acc = data_access();
     let step: usize = if wide { 8 } else { 4 };
     let mut out = Vec::new();
-    for i in 0..64u64 {
+    // Linux の ARG_MAX（2MiB）に対しポインタ 8 バイトで 25 万強が理論上限。
+    // 無限ループ防止の安全側として 4096 エントリまで読む。
+    for i in 0..4096u64 {
         let mut word = [0u8; 8];
         if env
             .backend

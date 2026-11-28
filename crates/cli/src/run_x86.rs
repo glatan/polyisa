@@ -20743,6 +20743,7 @@ pub fn run_image_x86_64_ex(
         bytes,
         prog,
         argv,
+        &[],
         sys,
         feats,
         &sel.features,
@@ -20763,6 +20764,21 @@ pub fn run_image_x86_64_sel(
     sel: Option<&polyisa_isadl::select::CpuSel>,
     jit: Option<&mut polyisa_jit::Jit>,
 ) -> Result<u64, String> {
+    run_image_x86_64_sel_env(bytes, prog, argv, &[], sys, sel, jit)
+}
+
+/// `run_image_x86_64_sel` に初期環境変数を添える形。
+/// `envp` は `KEY=VALUE` 形式の配列で、ゲストの初期スタックへ載る。
+#[allow(clippy::too_many_arguments)]
+pub fn run_image_x86_64_sel_env(
+    bytes: &[u8],
+    prog: &str,
+    argv: &[String],
+    envp: &[String],
+    sys: &mut Linux,
+    sel: Option<&polyisa_isadl::select::CpuSel>,
+    jit: Option<&mut polyisa_jit::Jit>,
+) -> Result<u64, String> {
     let owned;
     let sel = match sel {
         Some(s) => s,
@@ -20775,6 +20791,7 @@ pub fn run_image_x86_64_sel(
         bytes,
         prog,
         argv,
+        envp,
         sys,
         sel.feats,
         &sel.features,
@@ -20807,6 +20824,7 @@ pub fn run_image_x86_x32_sel(
         bytes,
         prog,
         argv,
+        &[],
         sys,
         sel.feats,
         &sel.features,
@@ -20846,6 +20864,7 @@ fn run_image_x86_64_impl(
     bytes: &[u8],
     prog: &str,
     argv: &[String],
+    envp: &[String],
     sys: &mut Linux,
     feats: u128,
     features: &std::collections::BTreeSet<String>,
@@ -20916,6 +20935,7 @@ fn run_image_x86_64_impl(
     for a in argv {
         arg_bytes.push(a.as_bytes().to_vec());
     }
+    let env_bytes: Vec<Vec<u8>> = envp.iter().map(|e| e.as_bytes().to_vec()).collect();
     // x32 のスタック項目は 32 ビット幅（ポインタが 4 バイトの ILP32）。
     let minsigstksz = polyisa_os_linux::x86::min_sigstksz_for_xfeatures(
         polyisa_guest_x86::cpuid::xcomp_supp(features),
@@ -21014,9 +21034,9 @@ fn run_image_x86_64_impl(
         auxv.push((7, interp_bias)); // AT_BASE
     }
     let (img, sp) = if x32 {
-        polyisa_os_linux::build_initial_stack32(top, &arg_bytes, &[], &auxv)
+        polyisa_os_linux::build_initial_stack32(top, &arg_bytes, &env_bytes, &auxv)
     } else {
-        polyisa_os_linux::build_initial_stack(top, &arg_bytes, &[], &auxv)
+        polyisa_os_linux::build_initial_stack(top, &arg_bytes, &env_bytes, &auxv)
     };
     // スタックは 8MB 確保する (Linux既定と同等)。sub $0x1000,%rsp等の拡張でPageFaultにならないため.
     const STACK_SIZE: u64 = 8 * 1024 * 1024;
@@ -21291,6 +21311,17 @@ pub fn run_elf_x86_64_root(
     sel: Option<&polyisa_isadl::select::CpuSel>,
     root: Option<&str>,
 ) -> Result<u64, String> {
+    run_elf_x86_64_root_env(path, argv, &[], sel, root)
+}
+
+/// `run_elf_x86_64_root` に初期環境変数を添える形（`--env` の配線）。
+pub fn run_elf_x86_64_root_env(
+    path: &str,
+    argv: &[String],
+    envp: &[String],
+    sel: Option<&polyisa_isadl::select::CpuSel>,
+    root: Option<&str>,
+) -> Result<u64, String> {
     let host = match root {
         Some(r) => polyisa_os_linux::guest_path::resolve_guest_path(r, "/", path)
             .ok_or_else(|| format!("{path} が root 外を指す"))?,
@@ -21304,7 +21335,7 @@ pub fn run_elf_x86_64_root(
     // JIT は `POLYISA_JIT` 指定時のみ opt-in。既定はインタプリタ。
     let mut jit_owned = polyisa_jit::Jit::new();
     let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
-    run_image_x86_64_sel(&bytes, path, argv, &mut sys, sel, jit)
+    run_image_x86_64_sel_env(&bytes, path, argv, envp, &mut sys, sel, jit)
 }
 
 /// ELF64 を実行し、終了コードと fd 1 の出力を返す。ホストの stdout には書かない。
@@ -21860,6 +21891,7 @@ pub fn run_image_x86_64_ex_jit(
         bytes,
         prog,
         argv,
+        &[],
         sys,
         feats,
         &sel.features,
