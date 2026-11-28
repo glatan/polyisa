@@ -1113,9 +1113,12 @@ impl Linux {
 
     /// ファイル記述子を複製した子の状態。プロセス表は共有し、止めた子は持たない。
     fn duplicate(&self) -> Self {
+        // 構造体リテラルの中で borrow() すると一時オブジェクトが文の終わりまで
+        // 生きて std_targets の borrow_mut() と衝突するので、先に複製を終わらせる。
+        let fds_clone = self.fds.borrow().try_clone();
         Self {
             reported: self.reported.clone(),
-            fds: std::rc::Rc::new(std::cell::RefCell::new(self.fds.borrow().try_clone())),
+            fds: std::rc::Rc::new(std::cell::RefCell::new(fds_clone)),
             std_targets: std::array::from_fn(|i| {
                 self.std_targets[i]
                     .as_ref()
@@ -1917,6 +1920,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("stat", sys_stat),
     ("lstat", sys_lstat),
     ("newfstatat", sys_newfstatat),
+    ("statx", sys_statx),
     ("sendfile", sys_sendfile),
     ("pread64", sys_pread64),
     ("pwrite64", sys_pwrite64),
@@ -3313,6 +3317,11 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         return Some(TrapOutcome::Handled);
     }
     let file_backed = flags & MAP_ANONYMOUS == 0;
+    if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
+        eprintln!(
+            "mmap addr={addr:#x} len={len:#x} prot={prot:#x} flags={flags:#x} fd={fd} off={offset:#x}"
+        );
+    }
     // ファイル裏付けは内容を先に読む。失敗時に写像を残さない。
     // pread ベースなので fd のファイル位置は動かない。
     let data: Option<Vec<u8>> = if file_backed {
@@ -3422,6 +3431,9 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         .map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
         .is_err()
     {
+        if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
+            eprintln!("  -> ENOMEM (map failed base={base:#x} count={count:#x})");
+        }
         set64(env, Gpr(0), cx.neg(ENOMEM));
         return Some(TrapOutcome::Handled);
     }
@@ -3439,6 +3451,9 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             .is_err()
     {
         return Some(TrapOutcome::Unimplemented);
+    }
+    if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
+        eprintln!("  -> {base:#x}");
     }
     set64(env, Gpr(0), base);
     Some(TrapOutcome::Handled)
@@ -5118,6 +5133,16 @@ fn sys_newfstatat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
     let cwd = sys.cwd.clone();
     let exe = sys.exe_path.clone();
     crate::x86::sys_newfstatat(&root, &cwd, &exe, env, cx)
+}
+
+fn sys_statx(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // statx(dirfd, path, flags, mask, buf)。glibc 2.28 以降の coreutils
+    // は stat 系の主経路として使う。実体は statx_buf に置く。
+    sys.ensure_cwd();
+    let root = sys.guest_root.clone();
+    let cwd = sys.cwd.clone();
+    let exe = sys.exe_path.clone();
+    crate::x86::sys_statx_impl(&root, &cwd, &exe, env, cx)
 }
 
 fn sys_sendfile(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

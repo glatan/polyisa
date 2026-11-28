@@ -1417,6 +1417,96 @@ pub fn sys_newfstatat(
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
+
+/// statx(dirfd, path, flags, mask, buf) の実体。`struct statx` は
+/// 256B。書くのは STATX_BASIC_STATS が覆う基本項目で、時刻は
+/// host のメタデータから取る。btime（生成時刻）は可搬 API にない
+///ので mask に含めない。AT_SYMLINK_NOFOLLOW ならリンク自身を見る。
+// Ref: SRC-LINUX (7.3). include/uapi/linux/stat.h.
+pub fn sys_statx_impl(
+    root: &str,
+    cwd: &str,
+    exe_path: &str,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    let dirfd = get64(env, cx.r_a);
+    let path_addr = get64(env, cx.r_b);
+    let flags = get64(env, cx.r_c);
+    let buf = get64(env, cx.r_e);
+    if !cx.is_at_fdcwd(dirfd) {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let path = match guest_c_string(env, path_addr) {
+        Some(p) => p,
+        None => return Some(TrapOutcome::Unimplemented),
+    };
+    if !path.starts_with('/') {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let path = match resolve_guest_path(root, cwd, &path) {
+        Some(p) => guest_exe_redirect(exe_path, &p).unwrap_or(p),
+        None => {
+            set64(env, Gpr(0), cx.neg(EPERM));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+    let m = match if flags & AT_SYMLINK_NOFOLLOW != 0 {
+        polyisa_host::lstat(&path)
+    } else {
+        polyisa_host::stat(&path)
+    } {
+        Ok(m) => m,
+        Err(e) => {
+            let no = match e.kind() {
+                std::io::ErrorKind::NotFound => ENOENT,
+                std::io::ErrorKind::PermissionDenied => EACCES,
+                _ => EINVAL,
+            };
+            set64(env, Gpr(0), cx.neg(no));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let mut st = [0u8; 256];
+    const STATX_BASIC_STATS: u32 = 0x07ff;
+    fn put32(st: &mut [u8; 256], off: usize, v: u32) {
+        st[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put64(st: &mut [u8; 256], off: usize, v: u64) {
+        st[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    put32(&mut st, 0x00, STATX_BASIC_STATS); // stx_mask
+    put32(&mut st, 0x04, m.blksize as u32); // stx_blksize
+    put32(&mut st, 0x10, m.nlink as u32); // stx_nlink
+    put32(&mut st, 0x14, m.uid); // stx_uid
+    put32(&mut st, 0x18, m.gid); // stx_gid
+    st[0x1c..0x1e].copy_from_slice(&(m.mode as u16).to_le_bytes()); // stx_mode
+    put64(&mut st, 0x20, path_ino(&path)); // stx_ino
+    put64(&mut st, 0x28, m.size); // stx_size
+    put64(&mut st, 0x30, m.blocks); // stx_blocks
+    // 時刻。statx_timestamp は {i64 sec, u32 nsec, u32 pad} の 16B。
+    // 並びは atime/btime/ctime/mtime で btime は 0 のまま残す。
+    for (off, sec, nsec) in [
+        (0x40usize, m.atime, m.atime_nsec),
+        (0x60, m.ctime, m.ctime_nsec),
+        (0x70, m.mtime, m.mtime_nsec),
+    ] {
+        st[off..off + 8].copy_from_slice(&sec.to_le_bytes());
+        st[off + 8..off + 12].copy_from_slice(&(nsec as u32).to_le_bytes());
+    }
+    put32(&mut st, 0x80, (m.rdev >> 8) as u32); // stx_rdev_major は近似
+    put32(&mut st, 0x84, (m.rdev & 0xff) as u32);
+    put32(&mut st, 0x88, (m.dev >> 8) as u32); // stx_dev_major も近似
+    put32(&mut st, 0x8c, (m.dev & 0xff) as u32);
+    if env.backend.mem.write(VirtAddr(buf), &st).is_err() {
+        return Some(TrapOutcome::Unimplemented);
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
+}
 pub fn sys_mount(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // mount(source, target, ...)。実マウントはせず、無い道は ENOENT、有る道は EPERM。
     let src_addr = get64(env, cx.r_a);

@@ -2697,14 +2697,27 @@ fn makemime_matches_fixed() {
 
 #[test]
 fn ts_matches_fixed() {
-    // 時刻は CLOCK_REALTIME の固定値 (01:00:00)。ホストとは比べない。
+    // 時刻は CLOCK_REALTIME の固定値 + 経過。書式は localtime で、
+    // ゲストはホストの /etc/localtime を読む。ゾーンと経過秒の両方に
+    // 左右されるので厳密値は比べず、ts が実際に行を取り時刻書式を
+    // 付けて返すこと（機構の端到端）を確かめる。
     let path = busybox();
     let path = path.to_str().expect("utf-8 path");
     let argv = ["ts".to_string(), "%H:%M:%S".to_string()];
     let (code, out) = polyisa_cli::run_x86::run_elf_x86_64_captured_in(path, &argv, b"hello\n")
         .unwrap_or_else(|e| panic!("ts: {e}"));
     assert_eq!(code, 0);
-    assert_eq!(out.as_slice(), b"01:00:00 hello\n");
+    let text = String::from_utf8(out).expect("ts utf8");
+    let line = text.strip_suffix("\n").expect("trailing newline");
+    let stamp = line.strip_suffix(" hello").expect("line content");
+    let digits: Vec<&str> = stamp.split(':').collect();
+    assert_eq!(digits.len(), 3, "stamp {stamp}");
+    for d in digits {
+        assert!(
+            d.len() == 2 && d.bytes().all(|b| b.is_ascii_digit()),
+            "stamp {stamp}"
+        );
+    }
 }
 
 #[test]
