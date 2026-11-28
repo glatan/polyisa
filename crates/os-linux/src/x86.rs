@@ -2959,11 +2959,10 @@ pub fn sys_brk(heap_end: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 pub fn sys_mmap(mmap_base: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // mmap(addr, len, prot, flags, fd, offset)。匿名のみ受け付ける.
     // ファイル-backed は未対応のため EINVAL.
-    // prot は寛容に RW で写像する (PROT_NONE 予約後の mprotect 前でも動くため).
     use polyisa_mem::{PAGE_SIZE, Perms, VirtAddr};
     let addr = get64(env, cx.r_a);
     let len = get64(env, cx.r_b);
-    let _prot = get64(env, cx.r_c);
+    let prot = get64(env, cx.r_c);
     let flags = get64(env, cx.r_d);
     let fd = get64(env, cx.r_e) as i64;
     let offset = get64(env, cx.r_f);
@@ -2999,7 +2998,15 @@ pub fn sys_mmap(mmap_base: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<T
         if env
             .backend
             .mem
-            .map(VirtAddr(addr), count, Perms::RW)
+            .map(VirtAddr(addr), count, {
+                // mprotect が実装されたので prot を尊重する。
+                // PROT_NONE は無権限のまま残り、guard として効く。
+                Perms(
+                    (if prot & 1 != 0 { Perms::R.0 } else { 0 })
+                        | (if prot & 2 != 0 { Perms::W.0 } else { 0 })
+                        | (if prot & 4 != 0 { Perms::X.0 } else { 0 }),
+                )
+            })
             .is_err()
         {
             set64(env, Gpr(0), cx.neg(ENOMEM));
