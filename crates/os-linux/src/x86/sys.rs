@@ -2402,6 +2402,26 @@ fn open_at_cwd_run(
         set64(env, Gpr(0), cx.neg(EPERM));
         return Some(TrapOutcome::Handled);
     };
+    // /dev/fd/N ・ /proc/self/fd/N はゲスト fd N の複製を開く。
+    // ホストのパスとして開くとエミュレータ自身の記述子を誤って開く。
+    // jobserver crate が token 読み取り fd の複製に使う。
+    let fd_rest = path
+        .strip_prefix("/dev/fd/")
+        .or_else(|| path.strip_prefix("/proc/self/fd/"));
+    if let Some(rest) = fd_rest
+        && let Ok(target_fd) = rest.parse::<u32>()
+    {
+        if let Some((dup, p)) = sys.dup_open(target_fd) {
+            let fd = sys.alloc_target(dup);
+            if let Some(p) = p {
+                sys.remember_path(fd, p);
+            }
+            set64(env, Gpr(0), fd as u64);
+        } else {
+            set64(env, Gpr(0), cx.neg(ENOENT));
+        }
+        return Some(TrapOutcome::Handled);
+    }
     // ホストの /proc を見せると free/iostat の数値が揺らぐ。固定の合成ファイルを開く。
     if path == "/proc/meminfo" {
         return open_synth_meminfo(sys, env, cx);
