@@ -2041,6 +2041,8 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("access", sys_access),
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
+    ("statfs", sys_statfs),
+    ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
     ("utimensat", sys_utimensat),
     ("chmod", sys_chmod),
@@ -2111,6 +2113,8 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("access", sys_access),
     ("faccessat", sys_faccessat),
     ("faccessat2", sys_faccessat),
+    ("statfs", sys_statfs),
+    ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
     ("utimensat", sys_utimensat),
     ("chmod", sys_chmod),
@@ -6672,6 +6676,47 @@ fn sys_getrusage(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
     }
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
+}
+
+/// statfs/fstatfs。ファイルシステムの統計。cargo が一時領域の
+/// 空きを確かめる程度の用途なので、健全な固定値を返す。
+/// struct statfs は i64 十五個（120 バイト）。
+fn write_statfs(env: &mut BareEnv, ptr: u64) -> bool {
+    let mut buf = [0u8; 120];
+    let vals: [i64; 11] = [
+        0xEF53,    // f_type: ext 系
+        4096,      // f_bsize
+        0x1000000, // f_blocks
+        0x800000,  // f_bfree
+        0x800000,  // f_bavail
+        0x100000,  // f_files
+        0x80000,   // f_ffree
+        0,         // f_fsid
+        255,       // f_namelen
+        4096,      // f_frsize
+        0,         // f_flags
+    ];
+    for (i, v) in vals.iter().enumerate() {
+        buf[i * 8..i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    env.backend
+        .mem
+        .write(polyisa_mem::VirtAddr(ptr), &buf)
+        .is_ok()
+}
+
+fn sys_statfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let ptr = get64(env, cx.r_b);
+    if !write_statfs(env, ptr) {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
+}
+
+fn sys_fstatfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    sys_statfs(_sys, env, cx)
 }
 
 /// madvise(addr, len, advice)。助言は性能ヒントなので正しさに
