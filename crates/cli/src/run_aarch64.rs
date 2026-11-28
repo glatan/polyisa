@@ -988,12 +988,12 @@ pub fn step_a64_jit(
     let pc = env.pc;
     let tx = A64Tx { feats, endian };
     match jit.exec_block(&mut env.backend, &tx, pc) {
-        Some(polyisa_jit::BlockExit::Next(next)) => {
+        Some((polyisa_jit::BlockExit::Next(next), n)) => {
             env.pc = next;
-            env.steps += 1;
+            env.steps += n;
             Ok(())
         }
-        Some(polyisa_jit::BlockExit::Raise { e, pc, next: _ }) => {
+        Some((polyisa_jit::BlockExit::Raise { e, pc, next: _ }, _)) => {
             env.pc = pc;
             // インタプリタと同じく、スタック窓内のフォルトは写像を伸ばす。
             if stack_grow(env, stack, &e).is_some() {
@@ -1001,7 +1001,7 @@ pub fn step_a64_jit(
             }
             Err(unimpl_at(env, pc))
         }
-        Some(polyisa_jit::BlockExit::Unimpl { pc }) => {
+        Some((polyisa_jit::BlockExit::Unimpl { pc }, _)) => {
             env.pc = pc;
             Err(unimpl_at(env, pc))
         }

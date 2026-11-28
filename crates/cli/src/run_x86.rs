@@ -21089,6 +21089,11 @@ fn run_image_x86_64_impl(
                 );
                 let (ran, ir) = jit.stats();
                 jit_stats = Some((jit.compiled(), ran, ir));
+                eprintln!(
+                    "stats: chains={} avg_len={:.2}",
+                    jit.chains(),
+                    jit.stats().0 as f64 / jit.chains().max(1) as f64
+                );
                 let (mono, poly) = jit.chain_stats();
                 if mono + poly > 0 {
                     eprintln!(
@@ -21745,14 +21750,14 @@ fn step_x86_jit(
         feats,
         params: *params,
     };
-    let Some(exit) = jit.exec_block(&mut env.backend, &tx, pc) else {
+    let Some((exit, nrun)) = jit.exec_block(&mut env.backend, &tx, pc) else {
         return step_x86(env, sys, if is64 { 64 } else { 32 }, feats, hist);
     };
     let r = match exit {
         polyisa_jit::BlockExit::Next(next) => {
             env.backend.set(sem::eip_ref(), next as u32);
             env.pc = next;
-            env.steps += 1;
+            env.steps += nrun;
             Ok(())
         }
         polyisa_jit::BlockExit::Raise { e, pc, next } => {

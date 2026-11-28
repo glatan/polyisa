@@ -59,6 +59,35 @@ mod backend {
 
 use std::collections::{HashMap, HashSet};
 
+/// u64 キー用の軽量ハッシュ。std の SipHash はブロック検索の
+/// ホットパスで大きな固定費になるため、乗算 1 回で済ませる。
+/// キーは pc ベースで無害（ adversarial な入力は来ない）。
+#[derive(Clone, Default)]
+struct FastHasher(u64);
+
+impl core::hash::Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0 ^ v).wrapping_mul(0x0100_0000_01b3);
+    }
+}
+
+impl core::hash::BuildHasher for FastHasher {
+    type Hasher = FastHasher;
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(0)
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, FastHasher>;
+
 use polyisa_engine::interp::InterpBackend;
 use polyisa_ir::{IrOutcome, Recorded};
 use polyisa_sem::GuestException;
@@ -103,9 +132,9 @@ pub trait Translate {
 
 /// JIT 実行器。ブロックのキャッシュと呼び出し回数を持つ。
 pub struct Jit {
-    blocks: HashMap<u64, backend::Compiled>,
+    blocks: FastMap<u64, backend::Compiled>,
     /// まだコンパイルしていない入口の呼び出し数。
-    hot: HashMap<u64, u32>,
+    hot: FastMap<u64, u32>,
     /// 記録できない入口（機械語にしないまま IR 解釈で走る）。
     cold: HashSet<u64>,
     /// コンパイルする閾値。
@@ -119,6 +148,8 @@ pub struct Jit {
     chain_poly: u64,
     /// IR 解釈で走ったブロック数。
     interp: u64,
+    /// exec_block の呼び出し数（連鎖の先頭）。ran との比で平均連鎖長が出る。
+    chains: u64,
 }
 
 impl Default for Jit {
@@ -131,12 +162,13 @@ impl Jit {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            blocks: HashMap::new(),
-            hot: HashMap::new(),
+            blocks: FastMap::default(),
+            hot: FastMap::default(),
             cold: HashSet::new(),
             threshold: 64,
             ran: 0,
             interp: 0,
+            chains: 0,
             chain_src: HashMap::new(),
             chain_mono: 0,
             chain_poly: 0,
@@ -166,6 +198,12 @@ impl Jit {
         (self.ran, self.interp)
     }
 
+    /// exec_block 呼び出し数。ran/chains が平均連鎖長。
+    #[must_use]
+    pub fn chains(&self) -> u64 {
+        self.chains
+    }
+
     /// ブロックを全部捨てる（コードの書き込み・フォーク）。
     pub fn invalidate(&mut self) {
         self.blocks.clear();
@@ -173,10 +211,49 @@ impl Jit {
         self.cold.clear();
     }
 
-    /// `env.backend` の上で `pc` のブロックを 1 つ実行する。
+    /// `env.backend` の上で `pc` のブロックを 1 つ実行し、さらに
+    /// 出口のターゲットがコンパイル済みなら連結して続ける。
+    /// 返り値は最後のブロックの出口と、実行したブロックの総数
+    /// （連結分を含む。呼び出し側は steps にその数を足す）。
     /// 入口の命令が記録できないときは `None`（呼び出し側はインタプリタ
     /// で 1 命令進める）。
+    ///
+    /// 連結は lookup ベースのソフトウェア連結で、ターゲットごとに
+    /// key を計算し直すので fs/gs ベースの変化にも正しい。上限は
+    /// preemption と step 予算の粒度を保つためのもので、スピンする
+    /// ブロック（自己ループ）でも連結が永久に回らないようにする。
     pub fn exec_block<T: Translate>(
+        &mut self,
+        b: &mut InterpBackend,
+        t: &T,
+        pc: u64,
+    ) -> Option<(BlockExit, u64)> {
+        self.chains += 1;
+        let first = self.exec_one(b, t, pc)?;
+        let mut total = 1u64;
+        let mut exit = first;
+        const CHAIN_CAP: u64 = 512;
+        while total < CHAIN_CAP {
+            let BlockExit::Next(target) = exit else {
+                break;
+            };
+            let key = t.key(b, target);
+            let Some(c) = self.blocks.get(&key) else {
+                break;
+            };
+            let (x, inv) = call_block(b, c);
+            self.ran += 1;
+            total += 1;
+            if inv {
+                self.invalidate();
+            }
+            exit = x;
+        }
+        Some((exit, total))
+    }
+
+    /// 1 ブロックだけ実行する従来の経路（compile/hot/cold の処理）。
+    fn exec_one<T: Translate>(
         &mut self,
         b: &mut InterpBackend,
         t: &T,

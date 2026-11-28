@@ -737,12 +737,12 @@ fn step_a32_jit(
     let pc = env.pc;
     let tx = ArmTx { feats: model.feats };
     match jit.exec_block(&mut env.backend, &tx, pc) {
-        Some(polyisa_jit::BlockExit::Next(next)) => {
+        Some((polyisa_jit::BlockExit::Next(next), n)) => {
             env.pc = next;
-            env.steps += 1;
+            env.steps += n;
             Ok(())
         }
-        Some(polyisa_jit::BlockExit::Raise { e, pc, next: _ }) => {
+        Some((polyisa_jit::BlockExit::Raise { e, pc, next: _ }, _)) => {
             env.pc = pc;
             // インタプリタと同じく、スタック窓内のフォルトは写像を伸ばす。
             if stack_grow(env, stack, &e).is_some() {
@@ -753,7 +753,7 @@ fn step_a32_jit(
                 word: 0xffff_ffff,
             })
         }
-        Some(polyisa_jit::BlockExit::Unimpl { pc }) => {
+        Some((polyisa_jit::BlockExit::Unimpl { pc }, _)) => {
             env.pc = pc;
             Err(Outcome::Unimplemented {
                 pc,
