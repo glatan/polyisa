@@ -1881,6 +1881,19 @@ struct DecodedX86 {
     has_gs: bool,
 }
 
+/// デバッグ系環境変数のキャッシュ。命令ごとに env::var_os を呼ぶと
+/// 環境変数表の走査がホットパスに乗るので、プロセスで一度だけ読む。
+/// いずれも起動前に設定する診断用で、実行中に変える用途はない。
+fn flag_hist() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_HIST").is_some())
+}
+
+fn flag_no_map() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_NO_MAP").is_some())
+}
+
 /// `pc` の命令をデコードする。接頭辞・長さ・モデルゲートの失敗は
 /// `Outcome::Unimplemented`（`step_x86` と同じ報告）で返す。
 /// `B: Backend` に依存しないので実行・記録の両方から呼べる。
@@ -12423,14 +12436,14 @@ fn step_x86(
 ) -> Result<(), Outcome> {
     let is64 = mode == 64;
     let pc = eip_of(env) as u64;
-    if std::env::var_os("POLYISA_HIST").is_some() {
+    if flag_hist() {
         if hist.len() == 32 {
             hist.pop_front();
         }
         hist.push_back((pc as u32, String::new()));
     }
     // オペコード表経路を先に試す。未移行の命令は従来のパターンデコードへ。
-    if std::env::var_os("POLYISA_NO_MAP").is_none()
+    if !flag_no_map()
         && let Some(r) = step_x86_map(env, sys, mode, feats, hist)
     {
         return r;
@@ -12562,7 +12575,7 @@ fn x86_post_step(
             }
         },
         Err(ex) => {
-            if std::env::var_os("POLYISA_HIST").is_some() {
+            if flag_hist() {
                 for (e, i) in hist.iter() {
                     eprintln!("hist {e:#x} {i}");
                 }
@@ -21045,21 +21058,28 @@ fn run_image_x86_64_impl(
     env.backend
         .set(polyisa_guest_x86::sem::xcomp_perm_ref(), static_supp);
     install_cpuid(&mut env, features, ident);
+    let wall_start = std::time::Instant::now();
+    let mut jit_stats: Option<(usize, u64, u64)> = None;
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
         run_mode_x32_ex(&mut env, entry as u32, sys, x86_step_limit(), feats, params)
     } else {
         match jit {
-            Some(jit) => run_mode_ex_jit(
-                &mut env,
-                entry as u32,
-                sys,
-                x86_step_limit(),
-                true,
-                feats,
-                params,
-                jit,
-            ),
+            Some(jit) => {
+                let o = run_mode_ex_jit(
+                    &mut env,
+                    entry as u32,
+                    sys,
+                    x86_step_limit(),
+                    true,
+                    feats,
+                    params,
+                    jit,
+                );
+                let (ran, ir) = jit.stats();
+                jit_stats = Some((jit.compiled(), ran, ir));
+                o
+            }
             None => run_mode_ex(
                 &mut env,
                 entry as u32,
@@ -21071,6 +21091,42 @@ fn run_image_x86_64_impl(
             ),
         }
     };
+    if std::env::var_os("POLYISA_STATS").is_some() {
+        let wall = wall_start.elapsed();
+        // JIT 経路の steps はブロック数（1 ブロック = 1 カウント）。
+        // インタプリタ経路は命令数。同一バイナリの命令数は決定的なので
+        // スループット比較はインタプリタの計数を基準にできる。
+        let unit = if jit_stats.is_some() {
+            "blocks"
+        } else {
+            "insns"
+        };
+        eprintln!(
+            "stats: {unit}={} wall={wall:.3?} rate={:.1}M/s",
+            env.steps,
+            env.steps as f64 / wall.as_secs_f64() / 1e6,
+        );
+        if let Some(j) = &jit_stats {
+            eprintln!("stats: jit compiled={} ran={} ir_interp={}", j.0, j.1, j.2);
+        }
+        if let Some(counts) = &sys.syscall_counts {
+            let total: u64 = counts.values().sum();
+            eprintln!("stats: syscalls total={total}");
+            let mut v: Vec<(u64, u64)> = counts.iter().map(|(k, n)| (*k, *n)).collect();
+            v.sort_by_key(|(_, n)| core::cmp::Reverse(*n));
+            for (nr, n) in v.iter().take(12) {
+                let nm = polyisa_os_linux::syscall_name(
+                    if x32 {
+                        polyisa_os_linux::GuestAbi::X32Linux
+                    } else {
+                        polyisa_os_linux::GuestAbi::X86_64Linux
+                    },
+                    *nr,
+                );
+                eprintln!("stats:   {nr}({}) x{n}", nm.unwrap_or("?"));
+            }
+        }
+    }
     match out {
         Outcome::Exit(code) => Ok(code),
         Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
@@ -21326,16 +21382,31 @@ fn decode_map_user(
     is64: bool,
     feats: u128,
 ) -> Option<polyisa_guest_x86::MapDec> {
+    // 命令バイトは最大 15B。1 バイトずつ読むと mem.read（ページ表の
+    // 検索を伴う）が 15 回走るので、ページ内の分を 1 回で読み、
+    // 境界を跨ぐときだけ次ページをもう 1 回読む。次ページが未写像
+    // なら手元のバイトだけでデコードする（従来のバイト読みと同じ
+    // 縁処理。命令がページ末で終わるときに誤って失敗しないため）。
     let mut buf = [0u8; 15];
+    let in_page = (polyisa_mem::PAGE_SIZE - (pc & (polyisa_mem::PAGE_SIZE - 1))) as usize;
+    let first = in_page.min(15);
     let mut n = 0usize;
-    while n < 15 {
-        if mem
-            .read(VirtAddr(pc + n as u64), &mut buf[n..n + 1], acc_fetch())
-            .is_err()
+    if mem
+        .read(VirtAddr(pc), &mut buf[..first], acc_fetch())
+        .is_ok()
+    {
+        n = first;
+        if first < 15
+            && mem
+                .read(
+                    VirtAddr(pc + first as u64),
+                    &mut buf[first..15],
+                    acc_fetch(),
+                )
+                .is_ok()
         {
-            break;
+            n = 15;
         }
-        n += 1;
     }
     let adr = if is64 {
         polyisa_guest_x86::MODE_ADR_A64

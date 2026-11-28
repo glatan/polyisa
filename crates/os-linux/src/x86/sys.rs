@@ -22,6 +22,9 @@ use polyisa_mem::VirtAddr;
 #[derive(Default)]
 pub struct Linux {
     reported: Vec<u64>,
+    /// POLYISA_STATS 用の syscall 回数（番号 → 回数）。
+    /// None なら計数しない。`POLYISA_STATS` 指定時だけ作る。
+    pub syscall_counts: Option<std::collections::BTreeMap<u64, u64>>,
     /// 開いたファイルの表（ゲスト fd 3 以降）。仮想カーネルの fd 管理を使う.
     /// CLONE_FILES のスレッドグループで Rc 共有する。fork の子は複製を持つ。
     fds: std::rc::Rc<std::cell::RefCell<polyisa_kernel::FdTable>>,
@@ -288,6 +291,8 @@ impl Linux {
         Self {
             is64: true,
             umask: 0o22,
+            syscall_counts: std::env::var_os("POLYISA_STATS")
+                .map(|_| std::collections::BTreeMap::new()),
             ..Self::default()
         }
     }
@@ -1118,6 +1123,7 @@ impl Linux {
         let fds_clone = self.fds.borrow().try_clone();
         Self {
             reported: self.reported.clone(),
+            syscall_counts: self.syscall_counts.clone(),
             fds: std::rc::Rc::new(std::cell::RefCell::new(fds_clone)),
             std_targets: std::array::from_fn(|i| {
                 self.std_targets[i]
@@ -7203,6 +7209,9 @@ impl TrapHandler for Linux {
             at_fdcwd,
         };
         let nr = get64(env, Gpr(0));
+        if let Some(c) = &mut self.syscall_counts {
+            *c.entry(nr).or_insert(0) += 1;
+        }
         let name = crate::syscall_name(guest_abi, nr);
         let table = if self.is64 {
             X86_64_SYSCALLS
