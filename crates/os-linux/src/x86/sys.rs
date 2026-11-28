@@ -1888,6 +1888,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("exit", sys_exit),
     ("exit_group", sys_exit_group),
     ("clone", sys_clone),
+    ("clone3", sys_clone3),
     ("fork", sys_fork),
     ("vfork", sys_vfork),
     ("execve", sys_execve),
@@ -7191,6 +7192,74 @@ fn sys_vfork(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     sys_fork(sys, env, cx)
 }
 
+/// clone3(args_ptr, size)。`clone_args` から flags/stack/tls/ctid/ptid を読み、
+/// clone と同じ生成機械に渡す。exit_signal は SIGCHLD 以外を区別しない
+/// 近似（posix_spawn は常に SIGCHLD）。CLONE_VM 単独（CLONE_THREAD なし）の
+/// vfork 型生成はフォークのコピー意味論で近似する。
+fn sys_clone3(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let ptr = get64(env, cx.r_a);
+    let size = get64(env, cx.r_b);
+    // clone_args は少なくとも flags までの 8 フィールドを要求する。
+    if size < 64 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let mut buf = [0u8; 64];
+    if env
+        .backend
+        .mem
+        .read(VirtAddr(ptr), &mut buf, data_access())
+        .is_err()
+    {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    let read64 = |off: usize| u64::from_le_bytes(buf[off..off + 8].try_into().unwrap());
+    let flags = read64(0);
+    // clone3 の stack は clone と違いスタックの底（最小番地）で、
+    // サイズは stack_size。子の初期 RSP は両者の和（x86 は下へ伸びる）。
+    // Ref: SRC-LINUX (7.3) clone3(2)。
+    let stack_base = read64(40);
+    let stack_top = if stack_base != 0 {
+        stack_base.saturating_add(read64(48))
+    } else {
+        0
+    };
+    let child_tid = read64(16);
+    let parent_tid = read64(24);
+    let tls = read64(56);
+    let have = flags & (crate::clone_flag::VM | crate::clone_flag::THREAD);
+    if have == crate::clone_flag::VM || have == 0 {
+        // posix_spawn の vfork 型・通常の fork 型。フォーク近似の子生成へ。
+        return spawn_child(sys, env, stack_top, flags);
+    }
+    if have != (crate::clone_flag::VM | crate::clone_flag::THREAD) {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if flags & crate::clone_flag::SETTID != 0 {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    }
+    let set_tls = flags & crate::clone_flag::SETTLS != 0;
+    let clear_tid = flags & crate::clone_flag::CHILD_CLEARTID != 0;
+    let parent_settid = flags & crate::clone_flag::PARENT_SETTID != 0;
+    let child_settid = flags & crate::clone_flag::CHILD_SETTID != 0;
+    spawn_thread(
+        sys,
+        env,
+        stack_top,
+        tls,
+        set_tls,
+        child_tid,
+        clear_tid,
+        parent_tid,
+        parent_settid,
+        child_settid,
+        flags,
+    )
+}
+
 fn sys_clone(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     let flags = get64(env, cx.r_a);
     let stack = get64(env, cx.r_b);
@@ -7743,6 +7812,12 @@ impl TrapHandler for Linux {
             ExceptionKind::Break => (5, 1, ip), // SIGTRAP, TRAP_BRKPT
             ExceptionKind::Trap => return TrapOutcome::Unimplemented,
         };
+        if std::env::var_os("POLYISA_FAULT_DEBUG").is_some() {
+            eprintln!(
+                "fault pid={} ip={ip:#x} sig={sig} addr={si_addr:#x} kind={:?}",
+                self.pid, e.kind
+            );
+        }
         self.deliver_exception(env, sig, si_code, si_addr)
     }
 

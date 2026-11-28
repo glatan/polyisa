@@ -93,6 +93,7 @@ pub const SYNC: u64 = 162;
 pub const CLONE: u64 = 56;
 pub const FORK: u64 = 57;
 pub const VFORK: u64 = 58;
+pub const CLONE3: u64 = 435;
 pub const EXECVE: u64 = 59;
 pub const WAIT4: u64 = 61;
 pub const KILL: u64 = 62;
