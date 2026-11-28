@@ -20687,6 +20687,15 @@ pub fn run_elf_x86_32_captured(path: &str, argv: &[String]) -> Result<(u64, Vec<
 /// ELF64 イメージを実行する。EM_X86_64 の静的実行を受け持つ。
 /// 番号表は x86-64 Linux のものを使う。4GB 未満の配置を想定し、
 /// RIP 上位と 64ビットスタックは扱わない（静的・非PIE のみ）。
+/// ゲスト実行のステップ上限。libtest 級のプログラムは 30M を容易に
+/// 超えるため POLYISA_X86_STEPS で引き上げられるようにする。
+fn x86_step_limit() -> u64 {
+    std::env::var("POLYISA_X86_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30_000_000)
+}
+
 pub fn run_image_x86_64(
     bytes: &[u8],
     prog: &str,
@@ -20953,14 +20962,21 @@ fn run_image_x86_64_impl(
     install_cpuid(&mut env, features, ident);
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
-        run_mode_x32_ex(&mut env, ehdr.entry as u32, sys, 30_000_000, feats, params)
+        run_mode_x32_ex(
+            &mut env,
+            ehdr.entry as u32,
+            sys,
+            x86_step_limit(),
+            feats,
+            params,
+        )
     } else {
         match jit {
             Some(jit) => run_mode_ex_jit(
                 &mut env,
                 ehdr.entry as u32,
                 sys,
-                30_000_000,
+                x86_step_limit(),
                 true,
                 feats,
                 params,
@@ -20970,7 +20986,7 @@ fn run_image_x86_64_impl(
                 &mut env,
                 ehdr.entry as u32,
                 sys,
-                30_000_000,
+                x86_step_limit(),
                 true,
                 feats,
                 params,
