@@ -12447,6 +12447,7 @@ fn step_x86(
 ) -> Result<(), Outcome> {
     let is64 = mode == 64;
     let pc = eip_of(env) as u64;
+    trace_insn(pc);
     if flag_hist() {
         if hist.len() == 32 {
             hist.pop_front();
@@ -21438,6 +21439,42 @@ pub fn run_elf_x86_64_root_captured(
 /// 重いので a64/arm より小さく取る。
 const MAX_BLOCK_INSNS: usize = 16;
 
+/// 診断用に block 長を環境変数で潰せるようにする（POLYISA_JIT_MAX_INSNS=1 で
+/// 全 block が単一命令になり、block 境界＝命令境界のトレースが取れる）。
+fn max_block_insns() -> usize {
+    use std::sync::OnceLock;
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("POLYISA_JIT_MAX_INSNS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(MAX_BLOCK_INSNS)
+    })
+}
+
+/// 命令トレース（POLYISA_INSN_TRACE=path）。pc を u64 LE で連続して書く。
+/// legacy インタプリタと JIT（MAX_INSNS=1）で同じ系列を吐かせ、
+/// divergence の最初点を diff で特定する診断基盤。
+fn trace_insn(pc: u64) {
+    use std::cell::RefCell;
+    use std::io::Write;
+    thread_local! {
+        static F: RefCell<Option<Option<std::fs::File>>> = const { RefCell::new(None) };
+    }
+    F.with(|f| {
+        let mut g = f.borrow_mut();
+        if g.is_none() {
+            *g = Some(
+                std::env::var_os("POLYISA_INSN_TRACE")
+                    .map(|p| std::fs::File::create(p).expect("trace file")),
+            );
+        }
+        if let Some(Some(file)) = g.as_mut() {
+            let _ = file.write_all(&pc.to_le_bytes());
+        }
+    });
+}
+
 /// x86/x86-64 の翻訳器。`is64`/`feats`/`params` は実行と同じ
 /// 設定で固定する。
 pub struct X86Tx {
@@ -21707,7 +21744,7 @@ impl polyisa_jit::Translate for X86Tx {
         polyisa_guest_x86::install_params(&mut irb, &self.params);
         let mut pc = entry;
         let mode = if self.is64 { 64 } else { 32 };
-        for _ in 0..MAX_BLOCK_INSNS {
+        for _ in 0..max_block_insns() {
             let Some(md) = decode_map_user(&b.mem, pc, self.is64, self.feats) else {
                 break;
             };
@@ -21768,7 +21805,9 @@ impl polyisa_jit::Translate for X86Tx {
         if irb.ir.ops.is_empty() {
             return None;
         }
-        polyisa_ir::optimize(&mut irb.ir);
+        if std::env::var_os("POLYISA_JIT_NOOPT").is_none() {
+            polyisa_ir::optimize(&mut irb.ir);
+        }
         Some(polyisa_ir::Recorded {
             entry,
             fall: pc,
@@ -21794,9 +21833,17 @@ fn step_x86_jit(
         feats,
         params: *params,
     };
-    let Some((exit, nrun)) = jit.exec_block(&mut env.backend, &tx, pc) else {
+    let flush_each = std::env::var_os("POLYISA_JIT_FLUSH_EACH").is_some();
+    let r0 = jit.exec_block(&mut env.backend, &tx, pc);
+    if flush_each {
+        jit.invalidate();
+    }
+    let Some((exit, nrun)) = r0 else {
         return step_x86(env, sys, if is64 { 64 } else { 32 }, feats, hist);
     };
+    // block が実際に実行された場合だけここで trace する。fallback は
+    // step_x86 側で trace されるので二重にはならない。
+    trace_insn(pc);
     let r = match exit {
         polyisa_jit::BlockExit::Next(next) => {
             env.backend.set(sem::eip_ref(), next as u32);
@@ -21815,6 +21862,11 @@ fn step_x86_jit(
                         if u64::from(eip_of(env)) == pc {
                             env.backend.set(sem::eip_ref(), next as u32);
                             env.pc = next;
+                        }
+                        // 診断: syscall はメモリ構造を変えうるので全 block を
+                        // 捨てる。invalidation 欠落の切り分け用。
+                        if std::env::var_os("POLYISA_JIT_FLUSH_ALL").is_some() {
+                            jit.invalidate();
                         }
                         Ok(())
                     }

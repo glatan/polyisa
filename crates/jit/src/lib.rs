@@ -165,7 +165,10 @@ impl Jit {
             blocks: FastMap::default(),
             hot: FastMap::default(),
             cold: HashSet::new(),
-            threshold: 64,
+            threshold: std::env::var("POLYISA_JIT_THRESHOLD")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(64),
             ran: 0,
             interp: 0,
             chains: 0,
