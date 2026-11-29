@@ -573,6 +573,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     /// ログを取るか。verify 時だけ立てる。
     pub static MEMLOG_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static MEMLOG_PRE: std::cell::RefCell<Vec<(u64, u32, u128)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn memlog(op: u8, addr: u64, w: Wid, v: u128) {
@@ -610,6 +612,15 @@ pub fn store_w<B: Concrete>(
 ) -> Result<(), ExitClass> {
     let a = B::v_from_u128::<W64>(u128::from(addr));
     memlog(1, addr, w, v);
+    if MEMLOG_ON.with(std::cell::Cell::get) {
+        // rollback 用に事前値を取る。b.load を直接呼ぶので memlog の
+        // load エントリは増えない。読めない番地は 0 として進める
+        // （store 自体が失敗するなら比較もそこで終わる）。
+        let prior = with_w!(w, W, {
+            b.load::<W>(a, acc).map(B::v_to_u128::<W>).unwrap_or(0)
+        });
+        MEMLOG_PRE.with(|l| l.borrow_mut().push((addr, w.bits(), prior)));
+    }
     with_w!(w, W, {
         b.store::<W>(a, B::v_from_u128::<W>(v), acc)
             .map_err(B::exit_class)
@@ -625,6 +636,14 @@ pub fn cmpx_w<B: Concrete>(
     acc: polyisa_mem::Access,
 ) -> Result<u128, ExitClass> {
     let a = B::v_from_u128::<W64>(u128::from(addr));
+    if MEMLOG_ON.with(std::cell::Cell::get) {
+        // cmpxchg は結果（メモリの事前値）を返すので memlog には
+        // load 相当として記録し、rollback の事前値も取る。
+        let prior = with_w!(w, W, {
+            b.load::<W>(a, acc).map(B::v_to_u128::<W>).unwrap_or(0)
+        });
+        MEMLOG_PRE.with(|l| l.borrow_mut().push((addr, w.bits(), prior)));
+    }
     with_w!(w, W, {
         b.cmpxchg::<W>(a, B::v_from_u128::<W>(old), B::v_from_u128::<W>(new), acc)
             .map(B::v_to_u128::<W>)

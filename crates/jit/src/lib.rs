@@ -148,6 +148,8 @@ pub struct Jit {
     chain_poly: u64,
     /// IR 解釈で走ったブロック数。
     interp: u64,
+    /// ironly モードの記録キャッシュ（compiled を使わない診断用）。
+    ircache: FastMap<u64, polyisa_ir::Recorded>,
     /// exec_block の呼び出し数（連鎖の先頭）。ran との比で平均連鎖長が出る。
     chains: u64,
 }
@@ -175,6 +177,7 @@ impl Jit {
             chain_src: HashMap::new(),
             chain_mono: 0,
             chain_poly: 0,
+            ircache: FastMap::default(),
         }
     }
 
@@ -212,6 +215,7 @@ impl Jit {
         self.blocks.clear();
         self.hot.clear();
         self.cold.clear();
+        self.ircache.clear();
     }
 
     /// `env.backend` の上で `pc` のブロックを 1 つ実行し、さらに
@@ -267,6 +271,22 @@ impl Jit {
         let key = t.key(b, pc);
         if self.cold.contains(&key) {
             return None;
+        }
+        if ironly_enabled() {
+            if let Some(r) = self.ircache.get(&key) {
+                let r = r.clone();
+                return Some(self.exec_ir(b, &r));
+            }
+            return match t.record(b, pc) {
+                Some(r) => {
+                    self.ircache.insert(key, r.clone());
+                    Some(self.exec_ir(b, &r))
+                }
+                None => {
+                    self.cold.insert(key);
+                    None
+                }
+            };
         }
         if let Some((c, keep)) = self.blocks.get(&key) {
             let (x, inv) = run_verified(b, c, keep.as_ref());
@@ -342,6 +362,12 @@ fn verify_enabled() -> bool {
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_VERIFY").is_some())
 }
 
+/// POLYISA_JIT_IRONLY: 全ブロックを IR 解釈だけで実行する診断。
+fn ironly_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_IRONLY").is_some())
+}
+
 fn run_verified(
     b: &mut InterpBackend,
     c: &backend::Compiled,
@@ -365,40 +391,56 @@ fn run_verified(
     let pre_ctrl = b.ctrl;
     polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(true));
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
-    // store を含むブロックは IR を先に走らせる。compiled が先だと
-    // IR が store 済みのメモリを読んで入力がずれる。IR 先行なら
-    // compiled が同じ値を上書きするだけで済む（block 内で同番地の
-    // load-after-store があると偽陽性になりうるが、照合なしよりまし）。
-    let ir_first = if stores {
-        let out = polyisa_ir::exec(&rec.ir, b, rec.fall);
-        let post = b.state.clone();
-        let log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
-        polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
-        b.state.clone_from(&pre);
-        b.ctrl = pre_ctrl;
-        Some((out, post, log))
-    } else {
-        None
-    };
+    // 常に IR を先に走らせ、memlog_pre でメモリを逆順復元してから
+    // compiled を pristine な入力で走らせる。これで store を含む
+    // ブロックも偽陽性なしに照合できる（二重実行問題の根本解決）。
+    let _ = stores;
+    polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
+    let ir_out0 = polyisa_ir::exec(&rec.ir, b, rec.fall);
+    let ir_post = b.state.clone();
+    let ir_log0 = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
+    polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
+    // メモリを逆順で復元する（後の store から先に戻す）。
+    let pres = polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow().clone());
+    polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
+    for (addr, bits, prior) in pres.iter().rev() {
+        let nbytes = usize::try_from(*bits / 8).unwrap_or(0).max(1);
+        let bytes = prior.to_le_bytes();
+        let _ = b
+            .mem
+            .write(polyisa_mem::VirtAddr(*addr), &bytes[..nbytes.min(16)]);
+    }
+    b.state.clone_from(&pre);
+    b.ctrl = pre_ctrl;
     let (x, inv) = call_block(b, c);
     let mc_log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
+    polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
     let BlockExit::Next(mc_pc) = x else {
         polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
+        // mc が non-Next で抜けた。IR が Next なら compiled だけが
+        // fault したことになり、これは divergence（faulting block の
+        // 誤ったアドレス計算は state 比較に出ないためここでしか
+        // 検出できない）。
+        if matches!(ir_out0, polyisa_ir::IrOutcome::Next(_)) {
+            eprintln!(
+                "JIT VERIFY divergence at {:#x}: mc exits non-Next ({x:?}) but IR continues",
+                rec.entry
+            );
+            // offline 再現用に入力 state を吐く。
+            let mut hex = String::new();
+            for (i, v) in pre.iter().enumerate() {
+                if *v != 0 {
+                    hex.push_str(&format!("{i:#x}:{v:#x} "));
+                }
+            }
+            eprintln!("  pre: {hex}");
+        }
         return (x, inv);
     };
     let mc_state = b.state.clone();
     let mc_ctrl = b.ctrl;
-    // IR 解釈で同じ入力を走らせる
-    b.state.clone_from(&pre);
-    let (ir_out, ir_state, ir_log) = match ir_first {
-        Some((o, post, log)) => (o, post, log),
-        None => {
-            let o = polyisa_ir::exec(&rec.ir, b, rec.fall);
-            let log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
-            (o, b.state.clone(), log)
-        }
-    };
+    let (ir_out, ir_state, ir_log) = (ir_out0, ir_post, ir_log0);
     polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
     let ir_pc = match ir_out {
         polyisa_ir::IrOutcome::Next(pc) => pc,
@@ -710,7 +752,7 @@ mod fuzz_tests {
             let mut next_id: u32 = 0;
             let mut ids: Vec<(u32, Wid)> = Vec::new();
             let offs = [0u32, 8, 16];
-            let ws = [Wid::W32, Wid::W64];
+            let ws = [Wid::W8, Wid::W16, Wid::W32, Wid::W64];
             // 初期値を state から読む
             for &o in &offs {
                 for &w in &ws {
@@ -840,7 +882,17 @@ mod fuzz_tests {
                         if wa == Wid::W1 {
                             continue;
                         }
-                        let to = if wa == Wid::W32 { Wid::W64 } else { Wid::W32 };
+                        let to = if wa == Wid::W64 {
+                            Wid::W32
+                        } else {
+                            // 狭い幅から W64 への拡大を優先（movsx8/16 + REX.W
+                            // の経路を直接打つ）。たまに W32 止まりも混ぜる。
+                            if wa != Wid::W32 && rnd() % 2 == 0 {
+                                Wid::W32
+                            } else {
+                                Wid::W64
+                            }
+                        };
                         let op = if to == Wid::W64 {
                             match rnd() % 3 {
                                 0 => polyisa_ir::Ext::Zext,

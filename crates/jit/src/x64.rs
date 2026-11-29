@@ -213,13 +213,17 @@ impl Em {
         self.rm_mem(r, base, off);
     }
     fn movsx8(&mut self, r: u8, base: u8, off: i32) {
-        self.rex(false, r, base);
+        // REX.W が要る: なしだと movsx r32,m8 になり上位 32 ビットが
+        // 0 で埋まる。値は 64 ビット正規化の契約なので符号拡張は
+        // 常に 64 ビットまで伸ばす。
+        self.rex(true, r, base);
         self.u8(0x0F);
         self.u8(0xBE);
         self.rm_mem(r, base, off);
     }
     fn movsx16(&mut self, r: u8, base: u8, off: i32) {
-        self.rex(false, r, base);
+        // movsx8 と同じく REX.W が要る。
+        self.rex(true, r, base);
         self.u8(0x0F);
         self.u8(0xBF);
         self.rm_mem(r, base, off);
@@ -574,7 +578,12 @@ impl Gen<'_> {
             match *a {
                 Arg::Imm(v) => self.e.mov_ri(REGS[i], v),
                 Arg::Ptr(id) => self.e.lea(REGS[i], RSP, slot(id)),
-                Arg::Val(id) => self.e.mov_rm(REGS[i], RSP, slot(id)),
+                Arg::Val(id) => {
+                    // スロット上位の stale ゴミを読まないよう id の幅で
+                    // zero-extend して読む。W64 なら従来どおり 8 バイト。
+                    let w = self.rec.ir.wids[id as usize];
+                    self.e.load(REGS[i], RSP, slot(id), w, false);
+                }
                 Arg::Val8(id) => self.e.movzx8(REGS[i], RSP, slot(id)),
                 Arg::Scratch => self.e.lea(REGS[i], RSP, SCRATCH),
             }
@@ -1006,7 +1015,9 @@ impl Gen<'_> {
                 self.e.patch(end);
             }
             Inst::Jump { v } => {
-                self.e.mov_rm(RAX, RSP, slot(v));
+                // スロット上位の stale ゴミを読まないよう幅で読む。
+                let w = self.rec.ir.wids[v as usize];
+                self.e.load(RAX, RSP, slot(v), w, false);
                 self.e.mov_mr(RSP, 0, RAX);
             }
             Inst::Branch { c, target } => {
