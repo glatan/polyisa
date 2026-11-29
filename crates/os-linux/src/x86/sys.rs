@@ -57,6 +57,27 @@ impl NetIf {
     }
 }
 
+/// 全プロセス共有の集計カウンタ（POLYISA_STATS）。fork/thread の
+/// duplicate では Rc を共有し、終了したタスクの分も失われないようにする。
+/// 命令数はタスク終了時に累積し、最終出力で生存タスク分を足す近似
+/// （終了時に残る parked タスク分は落ちるが、cargo 級では全タスクが
+/// 終了するため実用上十分）。
+#[derive(Default)]
+pub struct AggStats {
+    /// syscall 番号 → 回数。
+    pub syscalls: std::collections::BTreeMap<u64, u64>,
+    /// syscall 処理の累積時間。
+    pub syscall_time: std::time::Duration,
+    /// 終了したタスクの命令数の累積。
+    pub insn_exited: u64,
+    /// file-backed mmap の pread 総バイト数。
+    pub mmap_pread_bytes: u64,
+    /// mmap のメモリへの総 copy バイト数。
+    pub mmap_copy_bytes: u64,
+    /// mmap 処理の累積時間。
+    pub mmap_time: std::time::Duration,
+}
+
 /// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
 /// ここではホストのファイルに直接触る（裸実行の延長）。パスの隔離はしないので、
 /// 信頼できないゲストバイナリには使わないこと。絶対パスはホストのパスとして開き、
@@ -67,6 +88,8 @@ pub struct Linux {
     /// POLYISA_STATS 用の syscall 回数（番号 → 回数）。
     /// None なら計数しない。`POLYISA_STATS` 指定時だけ作る。
     pub syscall_counts: Option<std::collections::BTreeMap<u64, u64>>,
+    /// 全プロセス共有の集計。POLYISA_STATS 指定時だけ作る。
+    pub agg: Option<std::rc::Rc<std::cell::RefCell<AggStats>>>,
     /// prctl PR_SET_NAME で設定されるスレッド名（16B、NUL 終端）。
     /// スレッドごとの区別はしない近似（命名は診断用途なので実害はない）。
     thread_name: [u8; 16],
@@ -352,6 +375,8 @@ impl Linux {
             umask: 0o22,
             syscall_counts: std::env::var_os("POLYISA_STATS")
                 .map(|_| std::collections::BTreeMap::new()),
+            agg: std::env::var_os("POLYISA_STATS")
+                .map(|_| std::rc::Rc::new(std::cell::RefCell::new(AggStats::default()))),
             ..Self::default()
         }
     }
@@ -1197,6 +1222,7 @@ impl Linux {
         Self {
             reported: self.reported.clone(),
             syscall_counts: self.syscall_counts.clone(),
+            agg: self.agg.clone(),
             thread_name: self.thread_name,
             syscall_time: self.syscall_time,
             fds: std::rc::Rc::new(std::cell::RefCell::new(fds_clone)),
@@ -1632,6 +1658,11 @@ impl Linux {
     /// 子の終了を記録し、親か残りの実行可能なスレッドへ戻る。
     /// 戻る相手がいるときだけ真。初期プロセスの終了は偽で、呼び出し側へ渡す。
     fn yield_on_exit(&mut self, env: &mut BareEnv, code: u32) -> bool {
+        if let Some(agg) = &self.agg {
+            let mut a = agg.borrow_mut();
+            a.insn_exited += env.steps;
+            env.steps = 0;
+        }
         let me = self.ensure_self();
         // clear_child_tid へ 0 を書き、そのアドレスで眠る futex waiter
         // （pthread の join）を起こす。メモリはまだ終了中スレッドの
@@ -3514,6 +3545,7 @@ fn sys_exit_group(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let mmap_timing = sys.agg.is_some().then(std::time::Instant::now);
     // mmap(addr, len, prot, flags, fd, offset)。
     // ファイル裏付けは fd の offset から内容を読んで置く（COW の代わりに
     // 全写し。MAP_SHARED の書き戻しはなく、プライベート写像として扱う。
@@ -3588,7 +3620,12 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
                 offset + filled as u64,
             ) {
                 Ok(0) => break,
-                Ok(n) => filled += n,
+                Ok(n) => {
+                    filled += n;
+                    if let Some(agg) = &sys.agg {
+                        agg.borrow_mut().mmap_pread_bytes += n as u64;
+                    }
+                }
                 Err(e) => {
                     set64(
                         env,
@@ -3600,6 +3637,13 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             }
         }
         data.truncate(filled);
+        if let Some(agg) = &sys.agg {
+            let mut a = agg.borrow_mut();
+            a.mmap_copy_bytes += filled as u64;
+            if let Some(t) = mmap_timing {
+                a.mmap_time += t.elapsed();
+            }
+        }
         Some(data)
     } else {
         None
@@ -8215,7 +8259,11 @@ impl TrapHandler for Linux {
         let timing = self.syscall_counts.is_some().then(std::time::Instant::now);
         let out = self.handle_trap_inner(env, code);
         if let Some(t) = timing {
-            self.syscall_time += t.elapsed();
+            let e = t.elapsed();
+            self.syscall_time += e;
+            if let Some(agg) = &self.agg {
+                agg.borrow_mut().syscall_time += e;
+            }
         }
         out
     }
@@ -8261,6 +8309,9 @@ impl Linux {
         let nr = get64(env, Gpr(0));
         if let Some(c) = &mut self.syscall_counts {
             *c.entry(nr).or_insert(0) += 1;
+        }
+        if let Some(agg) = &self.agg {
+            *agg.borrow_mut().syscalls.entry(nr).or_insert(0) += 1;
         }
         let name = crate::syscall_name(guest_abi, nr);
         let table = if self.is64 {

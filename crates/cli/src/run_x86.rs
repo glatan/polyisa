@@ -21157,6 +21157,19 @@ fn run_image_x86_64_impl(
             eprintln!("stats: mem reads={r} writes={w}");
             eprintln!("stats: syscall_time={:?}", sys.syscall_time);
         }
+        if let Some(agg) = &sys.agg {
+            let a = agg.borrow();
+            eprintln!(
+                "stats: agg insns={} syscall_time={:?} mmap_pread={} mmap_copy={} mmap_time={:?}",
+                a.insn_exited + env.steps,
+                a.syscall_time,
+                a.mmap_pread_bytes,
+                a.mmap_copy_bytes,
+                a.mmap_time
+            );
+            let total: u64 = a.syscalls.values().sum();
+            eprintln!("stats: agg syscalls total={total}");
+        }
         if let Some(counts) = &sys.syscall_counts {
             let total: u64 = counts.values().sum();
             eprintln!("stats: syscalls total={total}");
@@ -21822,7 +21835,26 @@ fn step_x86_jit(
                     TrapOutcome::Unimplemented => Err(Outcome::Unimplemented { pc, word: 0 }),
                 }
             } else {
-                Err(Outcome::Unimplemented { pc, word: 0 })
+                // 非 Trap の CPU 例外はインタプリタと同様 OS パーソナリティへ
+                // 渡し、Linux シグナルへ変換する。処理できなければ VM 境界。
+                match sys.handle_exception(env, e) {
+                    TrapOutcome::Handled => Ok(()),
+                    TrapOutcome::Exit(code) => {
+                        if sys.take_exit(env, code) {
+                            Ok(())
+                        } else {
+                            Err(Outcome::Exit(u64::from(sys.final_exit_code(code))))
+                        }
+                    }
+                    TrapOutcome::Blocked => {
+                        if sys.on_block(env) {
+                            Ok(())
+                        } else {
+                            Err(Outcome::Deadlock)
+                        }
+                    }
+                    TrapOutcome::Unimplemented => Err(Outcome::Unimplemented { pc, word: 0 }),
+                }
             }
         }
         polyisa_jit::BlockExit::Unimpl { pc } => {
