@@ -317,6 +317,23 @@ pub fn sys_socket(
     let cloexec = ty & abi.sock_cloexec != 0;
     let nonblock = ty & abi.sock_nonblock != 0;
     let base = ty & !(abi.sock_nonblock | abi.sock_cloexec);
+    // AF_NETLINK(16): ホストへは素通しせずカーネル内の器を作る。
+    // type は SOCK_DGRAM(2) または SOCK_RAW(3)。
+    if domain == 16 {
+        if base != 2 && base != 3 {
+            return Err(ESOCKTNOSUPPORT);
+        }
+        let target = fds.netlink_sock(proto as u32);
+        if nonblock && let FdTarget::NetlinkSock(nl) = &target {
+            nl.borrow_mut().nonblock = true;
+        }
+        let fd = fds.alloc_ent(FdEnt {
+            target,
+            path: None,
+            cloexec,
+        });
+        return Ok(fd as u64);
+    }
     if base != 1 && base != 2 {
         return Err(ESOCKTNOSUPPORT);
     }
@@ -397,6 +414,7 @@ fn want_sock(fds: &FdTable, fd: u32) -> Result<(), u32> {
     match fds.target(fd) {
         None => Err(errno::EBADF),
         Some(FdTarget::PairSock { .. }) => Ok(()),
+        Some(FdTarget::NetlinkSock(_)) => Ok(()),
         #[cfg(unix)]
         Some(FdTarget::HostSock(_)) => Ok(()),
         Some(_) => Err(errno::ENOTSOCK),
@@ -419,6 +437,20 @@ pub fn sys_bind(
 ) -> Result<u64, u32> {
     let fd = fd as u32;
     want_sock(fds, fd)?;
+    // netlink: sockaddr_nl(family u16, pad u16, pid u32, groups u32)を記録する。
+    if let Some(nl) = fds.netlink_of(fd) {
+        let mut b = [0u8; 12];
+        if addrlen < 12 || !rd(env, addr, &mut b) {
+            return Err(errno::EFAULT);
+        }
+        let pid = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        let groups = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+        let mut n = nl.borrow_mut();
+        n.pid = pid;
+        n.groups = groups;
+        n.bound = true;
+        return Ok(0);
+    }
     let Some(s) = fds.host_sock_of(fd) else {
         return Err(errno::EOPNOTSUPP);
     };
@@ -560,6 +592,24 @@ pub fn sys_getname(
 ) -> Result<u64, u32> {
     let fd = fd as u32;
     want_sock(fds, fd)?;
+    if !peer && let Some(nl) = fds.netlink_of(fd) {
+        let n = nl.borrow();
+        let mut b = [0u8; 12];
+        b[0..2].copy_from_slice(&16u16.to_le_bytes());
+        b[4..8].copy_from_slice(&n.pid.to_le_bytes());
+        b[8..12].copy_from_slice(&n.groups.to_le_bytes());
+        drop(n);
+        let sa = polyisa_host::SockAddr {
+            bytes: {
+                let mut bb = [0u8; 128];
+                bb[..12].copy_from_slice(&b);
+                bb
+            },
+            len: 12,
+        };
+        sockaddr_out(env, abi, &sa, addr, addrlen)?;
+        return Ok(0);
+    }
     match fds.host_sock_of(fd) {
         Some(s) => match s.sock.sockname(peer) {
             Ok(sa) => {

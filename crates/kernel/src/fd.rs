@@ -273,6 +273,61 @@ enum SockBox {
     Dgram(VecDeque<Vec<u8>>),
 }
 
+/// カーネル内 netlink ソケット（AF_NETLINK）。ホストへは素通しせず、
+/// 仮想カーネルが応答を生成する器。メッセージ境界を保つ受信列を持ち、
+/// 要求は ABI 側（os-linux）が解釈して応答を積む。
+#[derive(Debug)]
+pub struct NetlinkSock {
+    /// カーネルが生成した応答メッセージの列。
+    pub rx: std::collections::VecDeque<Vec<u8>>,
+    /// bind した port id。0 はカーネル自動割り当て。
+    pub pid: u32,
+    /// bind したマルチキャストグループのビットマスク。
+    pub groups: u32,
+    /// bind 済みか。
+    pub bound: bool,
+    pub nonblock: bool,
+    /// このソケットを指す記述子の数。dup で増え、close で減る。
+    pub open: u32,
+    /// netlink プロトコル番号（NETLINK_ROUTE=0 など）。
+    pub protocol: u32,
+}
+
+impl NetlinkSock {
+    #[must_use]
+    pub fn new(protocol: u32) -> Self {
+        Self {
+            rx: std::collections::VecDeque::new(),
+            pid: 0,
+            groups: 0,
+            bound: false,
+            nonblock: false,
+            open: 1,
+            protocol,
+        }
+    }
+
+    /// 受信列から 1 メッセージ取り出す。空なら None。
+    pub fn recv(&mut self) -> Option<Vec<u8>> {
+        self.rx.pop_front()
+    }
+
+    /// 応答を積む（ABI 側が要求を解釈して呼ぶ）。
+    pub fn push_rx(&mut self, msg: Vec<u8>) {
+        self.rx.push_back(msg);
+    }
+
+    /// poll/epoll の準備状態。
+    #[must_use]
+    pub fn ready(&self) -> Ready {
+        Ready {
+            read: !self.rx.is_empty(),
+            write: true,
+            ..Ready::default()
+        }
+    }
+}
+
 /// ソケット対のどちらの端か。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PairEnd {
@@ -627,6 +682,8 @@ pub enum FdTarget {
     /// 記述の規約）。
     #[cfg(unix)]
     HostSock(Rc<HostSockEnt>),
+    /// カーネル内 netlink ソケット。
+    NetlinkSock(Rc<RefCell<NetlinkSock>>),
     /// eventfd の共有カウンタ。
     EventFd(Rc<EventState>),
     /// timerfd の共有状態。
@@ -671,6 +728,7 @@ impl FdTarget {
             }
             Self::PipeEnd { .. } => FdKind::Fifo,
             Self::PairSock { .. } => FdKind::Socket,
+            Self::NetlinkSock { .. } => FdKind::Socket,
             #[cfg(unix)]
             Self::HostSock(_) => FdKind::Socket,
             Self::EventFd(_) | Self::TimerFd(_) | Self::SignalFd(_) | Self::Epoll(_) => {
@@ -705,6 +763,7 @@ impl FdTarget {
             }
             #[cfg(unix)]
             Self::HostSock(s) => TAG_HOST | s.sock.raw() as u64,
+            Self::NetlinkSock(s) => TAG_PTR | Rc::as_ptr(s) as usize as u64 & PTR_MASK,
             Self::EventFd(s) => TAG_PTR | Rc::as_ptr(s) as usize as u64 & PTR_MASK,
             Self::TimerFd(s) => TAG_PTR | Rc::as_ptr(s) as usize as u64 & PTR_MASK,
             Self::SignalFd(s) => TAG_PTR | Rc::as_ptr(s) as usize as u64 & PTR_MASK,
@@ -1081,6 +1140,10 @@ impl FdTable {
             FdTarget::PairSock { pair, end } => {
                 pair.borrow_mut().close(*end);
             }
+            FdTarget::NetlinkSock(nl) => {
+                let mut n = nl.borrow_mut();
+                n.open = n.open.saturating_sub(1);
+            }
             FdTarget::Epoll(set) if depth < Self::EPOLL_MAX_DEPTH && Rc::strong_count(set) == 1 => {
                 // 集合の解体は最後の参照が閉じるときだけ行う。dup・
                 // fork・他 epoll への登録で生きている間は保持する。
@@ -1150,6 +1213,11 @@ impl FdTable {
             FdTarget::PipeEnd { id, read: true },
             FdTarget::PipeEnd { id, read: false },
         )
+    }
+
+    /// カーネル内 netlink ソケットを作る。呼び出し側が `alloc` する。
+    pub fn netlink_sock(&mut self, protocol: u32) -> FdTarget {
+        FdTarget::NetlinkSock(Rc::new(RefCell::new(NetlinkSock::new(protocol))))
     }
 
     /// カーネル内ソケット対（socketpair(AF_UNIX)）の両端。
@@ -1236,6 +1304,15 @@ impl FdTable {
     pub fn pair_of(&self, fd: u32) -> Option<(Rc<RefCell<PairSock>>, PairEnd)> {
         match self.target(fd) {
             Some(FdTarget::PairSock { pair, end }) => Some((Rc::clone(pair), *end)),
+            _ => None,
+        }
+    }
+
+    /// fd が指すカーネル内 netlink ソケット。
+    #[must_use]
+    pub fn netlink_of(&self, fd: u32) -> Option<Rc<RefCell<NetlinkSock>>> {
+        match self.target(fd) {
+            Some(FdTarget::NetlinkSock(nl)) => Some(Rc::clone(nl)),
             _ => None,
         }
     }
@@ -1400,6 +1477,7 @@ impl FdTable {
         match self.target(fd) {
             Some(FdTarget::PipeEnd { id, read }) => self.pipes.borrow().nonblock(*id, *read),
             Some(FdTarget::PairSock { pair, end }) => pair.borrow().is_nonblock(*end),
+            Some(FdTarget::NetlinkSock(nl)) => nl.borrow().nonblock,
             #[cfg(unix)]
             Some(FdTarget::HostSock(s)) => s.nonblock.get(),
             Some(FdTarget::EventFd(s)) => s.nonblock.get(),
@@ -1421,6 +1499,10 @@ impl FdTable {
             }
             Some(FdTarget::PairSock { pair, end }) => {
                 pair.borrow_mut().set_nonblock(*end, on);
+                true
+            }
+            Some(FdTarget::NetlinkSock(nl)) => {
+                nl.borrow_mut().nonblock = on;
                 true
             }
             #[cfg(unix)]
@@ -1472,6 +1554,7 @@ impl FdTable {
             },
             Some(FdTarget::PipeEnd { id, read }) => self.pipes.borrow().ready(*id, *read),
             Some(FdTarget::PairSock { pair, end }) => pair.borrow().ready(*end),
+            Some(FdTarget::NetlinkSock(nl)) => nl.borrow().ready(),
             #[cfg(unix)]
             Some(FdTarget::HostSock(s)) => sock_ready(s.sock.ready()),
             Some(FdTarget::EventFd(s)) => {
@@ -1531,6 +1614,13 @@ impl FdTable {
                     PipeRead::Bytes(b) => FdRead::Bytes(b),
                     PipeRead::Eof => FdRead::Eof,
                     PipeRead::Empty => FdRead::Empty,
+                }
+            }
+            FdTarget::NetlinkSock(nl) => {
+                let nl = Rc::clone(nl);
+                match nl.borrow_mut().recv() {
+                    Some(b) => FdRead::Bytes(b),
+                    None => FdRead::Empty,
                 }
             }
             #[cfg(unix)]
@@ -1653,6 +1743,11 @@ impl FdTable {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => FdWrite::Full,
                 Err(e) => FdWrite::Host(e),
             },
+            FdTarget::NetlinkSock(_) => {
+                // 要求の解釈は ABI 側が sendmsg 経路で行う。素の write
+                // は受理だけして捨てる。
+                FdWrite::Done(bytes.len())
+            }
             FdTarget::EventFd(_) => {
                 // カウンタの復元はゲストのエンディアンを知る
                 // 呼び出し側の仕事。`write_eventfd` を使う。
@@ -1771,6 +1866,10 @@ fn dup_target(target: &FdTarget, pipes: &Rc<RefCell<PipeTable>>) -> Option<FdTar
                 read: *read,
             })
         }
+        FdTarget::NetlinkSock(nl) => {
+            nl.borrow_mut().open += 1;
+            Some(FdTarget::NetlinkSock(Rc::clone(nl)))
+        }
         FdTarget::PairSock { pair, end } => {
             pair.borrow_mut().dup(*end);
             Some(FdTarget::PairSock {
@@ -1812,6 +1911,7 @@ fn target_ready(
         },
         FdTarget::PipeEnd { id, read } => pipes.borrow().ready(*id, *read),
         FdTarget::PairSock { pair, end } => pair.borrow().ready(*end),
+        FdTarget::NetlinkSock(nl) => nl.borrow().ready(),
         #[cfg(unix)]
         FdTarget::HostSock(s) => sock_ready(s.sock.ready()),
         FdTarget::EventFd(s) => {

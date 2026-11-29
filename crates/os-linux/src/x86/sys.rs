@@ -34,7 +34,7 @@ struct NetIf {
     name: [u8; 16],
     index: u32,
     mac: [u8; 6],
-    flags: u16,
+    flags: u32,
     mtu: u32,
     addr: u32,
     netmask: u32,
@@ -49,7 +49,7 @@ impl NetIf {
             name,
             index: 1,
             mac: [0; 6],
-            flags: 0x1 | 0x8 | 0x40,
+            flags: 0x1 | 0x8 | 0x40 | 0x10000,
             mtu: 65536,
             addr: u32::from_be_bytes([127, 0, 0, 1]),
             netmask: u32::from_be_bytes([255, 0, 0, 0]),
@@ -4250,6 +4250,16 @@ fn sys_sendto(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         get64(env, cx.r_e),
         get64(env, cx.r_f),
     );
+    // netlink: sendto は生の nlmsg 列をそのまま解釈する
+    let nl = sys.fds.borrow().netlink_of(a as u32);
+    if let Some(nl) = nl {
+        let mut data = vec![0u8; c.min(65536) as usize];
+        if c > 0 && !crate::sock::rd(env, b, &mut data) {
+            return sys.sock_finish(env, Err(EFAULT));
+        }
+        nl_process(sys, &nl, &data);
+        return sys.sock_finish(env, Ok(crate::sock::Out::Done(c)));
+    }
     let r = crate::sock::sys_sendto(&mut sys.fds.borrow_mut(), &abi, env, a, b, c, d, e, f, &map);
     sys.sock_finish(env, r)
 }
@@ -4264,14 +4274,312 @@ fn sys_recvfrom(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
         get64(env, cx.r_e),
         get64(env, cx.r_f),
     );
+    let nl = sys.fds.borrow().netlink_of(a as u32);
+    if let Some(nl) = nl {
+        let r = nl_recvfrom(sys, env, nl, a as u32, b, c, d, e, f);
+        return sys.sock_finish(env, r);
+    }
     let r = crate::sock::sys_recvfrom(&mut sys.fds.borrow_mut(), &abi, env, a, b, c, d, e, f);
     sys.sock_finish(env, r)
+}
+
+/// netlink の recvfrom。rx から 1 メッセージ取り出してバッファへ
+/// 写し、出所アドレス（カーネル: pid=0）を書く。
+#[allow(clippy::too_many_arguments)]
+fn nl_recvfrom(
+    sys: &mut Linux,
+    env: &mut BareEnv,
+    nl: std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    fd: u32,
+    buf: u64,
+    buflen: u64,
+    flags: u64,
+    src: u64,
+    addrlen: u64,
+) -> Result<crate::sock::Out, u32> {
+    let b = match nl.borrow_mut().recv() {
+        Some(b) => b,
+        None => {
+            let dontwait = flags & 0x40 != 0;
+            if dontwait || nl.borrow().nonblock {
+                return Err(EAGAIN);
+            }
+            return Ok(crate::sock::Out::Wait(crate::sock::Wait {
+                fds: vec![(fd, crate::sock::WANT_READ)],
+                deadline: None,
+            }));
+        }
+    };
+    let n = (buflen as usize).min(b.len());
+    if n > 0 && !crate::sock::wr(env, buf, &b[..n]) {
+        return Err(EFAULT);
+    }
+    if src != 0 {
+        let mut sa = [0u8; 12];
+        sa[0..2].copy_from_slice(&16u16.to_le_bytes());
+        if !crate::sock::wr(env, src, &sa) {
+            return Err(EFAULT);
+        }
+        if addrlen != 0 && !crate::sock::wr_u(env, Endian::Le, addrlen, 12, 4) {
+            return Err(EFAULT);
+        }
+    }
+    let _ = sys;
+    Ok(crate::sock::Out::Done(n as u64))
+}
+
+// ---- rtnetlink（AF_NETLINK のプロトコル本体）----
+// 器はカーネル内の NetlinkSock。要求の解釈と応答の生成はここで行い、
+// 応答は rx キューに積む。ホストの netlink には素通ししない（仮想
+// NetIf と整合させるため）。
+
+/// nlmsghdr の先頭を書く。返りはヘッダ込みのメッセージ長（アライン前）。
+fn nlmsg_put(buf: &mut Vec<u8>, ty: u16, flags: u16, seq: u32, pid: u32, payload: &[u8]) -> usize {
+    let len = 16 + payload.len();
+    buf.extend_from_slice(&(len as u32).to_le_bytes());
+    buf.extend_from_slice(&ty.to_le_bytes());
+    buf.extend_from_slice(&flags.to_le_bytes());
+    buf.extend_from_slice(&seq.to_le_bytes());
+    buf.extend_from_slice(&pid.to_le_bytes());
+    buf.extend_from_slice(payload);
+    len
+}
+
+/// 4 バイトアラインのパディング。
+fn nl_align(buf: &mut Vec<u8>) {
+    while !buf.len().is_multiple_of(4) {
+        buf.push(0);
+    }
+}
+
+/// rtattr を書く（len u16, type u16, payload, 4 アライン）。
+fn rtattr_put(buf: &mut Vec<u8>, ty: u16, payload: &[u8]) {
+    let len = 4 + payload.len();
+    buf.extend_from_slice(&(len as u16).to_le_bytes());
+    buf.extend_from_slice(&ty.to_le_bytes());
+    buf.extend_from_slice(payload);
+    nl_align(buf);
+}
+
+/// RTM_GETLINK の dump。各インターフェースにつき RTM_NEWLINK(16) を
+/// 一つずつ、最後に NLMSG_DONE(3) を積む。
+fn nl_dump_links(
+    nl: &std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    ifs: &[NetIf],
+    seq: u32,
+    req_pid: u32,
+) {
+    let mut out = Vec::new();
+    for iface in ifs {
+        let mut payload = Vec::new();
+        // ifinfomsg: family(1) pad(1) type(2) index(4) flags(4) change(4)
+        payload.push(0); // AF_UNSPEC
+        payload.push(0);
+        let arphrd: u16 = if iface.index == 1 { 772 } else { 1 }; // LOOPBACK / ETHER
+        payload.extend_from_slice(&arphrd.to_le_bytes());
+        payload.extend_from_slice(&iface.index.to_le_bytes());
+        payload.extend_from_slice(&iface.flags.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes()); // change
+        // IFLA_IFNAME=3（NUL 終端）
+        let name_end = iface.name.iter().position(|&c| c == 0).unwrap_or(16);
+        let mut name = iface.name[..name_end].to_vec();
+        name.push(0);
+        rtattr_put(&mut payload, 3, &name);
+        // IFLA_MTU=4
+        rtattr_put(&mut payload, 4, &iface.mtu.to_le_bytes());
+        // IFLA_ADDRESS=11（MAC）
+        rtattr_put(&mut payload, 11, &iface.mac);
+        // NLM_F_MULTI=2
+        nlmsg_put(&mut out, 16, 2, seq, req_pid, &payload);
+        nl_align(&mut out);
+    }
+    // NLMSG_DONE
+    nlmsg_put(&mut out, 3, 2, seq, req_pid, &[]);
+    nl.borrow_mut().push_rx(out);
+}
+
+/// RTM_GETADDR の dump。各インターフェースの IPv4 アドレスを
+/// RTM_NEWADDR(20) で返し、NLMSG_DONE で終える。
+fn nl_dump_addrs(
+    nl: &std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    ifs: &[NetIf],
+    seq: u32,
+    req_pid: u32,
+) {
+    let mut out = Vec::new();
+    for iface in ifs {
+        if iface.addr == 0 {
+            continue;
+        }
+        let mut payload = Vec::new();
+        // ifaddrmsg: family(1) prefixlen(1) flags(1) scope(1) index(4)
+        payload.push(2); // AF_INET
+        // prefixlen は netmask から数える
+        let prefix = iface.netmask.count_ones() as u8;
+        payload.push(prefix);
+        payload.push(0); // flags
+        // scope: loopback は RT_SCOPE_HOST(254)、他は RT_SCOPE_UNIVERSE(0)
+        payload.push(if iface.index == 1 { 254 } else { 0 });
+        payload.extend_from_slice(&iface.index.to_le_bytes());
+        // IFA_ADDRESS=1 / IFA_LOCAL=2（loopback は同値）
+        rtattr_put(&mut payload, 1, &iface.addr.to_be_bytes());
+        rtattr_put(&mut payload, 2, &iface.addr.to_be_bytes());
+        // IFA_LABEL=3
+        let name_end = iface.name.iter().position(|&c| c == 0).unwrap_or(16);
+        let mut name = iface.name[..name_end].to_vec();
+        name.push(0);
+        rtattr_put(&mut payload, 3, &name);
+        nlmsg_put(&mut out, 20, 2, seq, req_pid, &payload);
+        nl_align(&mut out);
+    }
+    nlmsg_put(&mut out, 3, 2, seq, req_pid, &[]);
+    nl.borrow_mut().push_rx(out);
+}
+
+/// NLMSG_ERROR(2) の応答。error は負の errno（0 なら ack）。
+fn nl_error(
+    nl: &std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    seq: u32,
+    req_pid: u32,
+    err: i32,
+) {
+    let mut out = Vec::new();
+    // nlmsgerr: error(4) + 元メッセージのヘッダ（近似でゼロ）
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&err.to_le_bytes());
+    payload.extend_from_slice(&[0u8; 16]);
+    nlmsg_put(&mut out, 2, 0, seq, req_pid, &payload);
+    nl.borrow_mut().push_rx(out);
+}
+
+/// netlink ソケットへの sendmsg。要求列を解釈して応答を rx に積む。
+/// 返り値は sock_finish に渡す形。
+fn nl_sendmsg(
+    sys: &mut Linux,
+    env: &mut BareEnv,
+    nl: std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    msg: u64,
+) -> Result<crate::sock::Out, u32> {
+    let p = 8u64;
+    let iov = crate::sock::rd_u(env, Endian::Le, msg + p * 2, 8).ok_or(EFAULT)?;
+    let iovlen = crate::sock::rd_u(env, Endian::Le, msg + p * 3, 8).ok_or(EFAULT)?;
+    // iov を辿って要求バイト列を連結する
+    let mut data = Vec::new();
+    for i in 0..iovlen.min(64) {
+        let ent = iov + i * 16;
+        let base = crate::sock::rd_u(env, Endian::Le, ent, 8).ok_or(EFAULT)?;
+        let len = crate::sock::rd_u(env, Endian::Le, ent + 8, 8).ok_or(EFAULT)?;
+        if len > 0 {
+            let mut b = vec![0u8; len.min(65536) as usize];
+            if !crate::sock::rd(env, base, &mut b) {
+                return Err(EFAULT);
+            }
+            data.extend_from_slice(&b);
+        }
+    }
+    let total = data.len() as u64;
+    nl_process(sys, &nl, &data);
+    Ok(crate::sock::Out::Done(total))
+}
+
+/// netlink 要求バイト列（nlmsg の連結）を解釈して応答を rx に積む。
+fn nl_process(
+    sys: &mut Linux,
+    nl: &std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    data: &[u8],
+) {
+    if sys.netifs.borrow().is_none() {
+        *sys.netifs.borrow_mut() = Some(vec![NetIf::lo()]);
+    }
+    let ifs = sys.netifs.borrow().clone().unwrap_or_default();
+    let mut off = 0usize;
+    while off + 16 <= data.len() {
+        let len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
+        let ty = u16::from_le_bytes([data[off + 4], data[off + 5]]);
+        let seq = u32::from_le_bytes(data[off + 8..off + 12].try_into().unwrap());
+        let pid = u32::from_le_bytes(data[off + 12..off + 16].try_into().unwrap());
+        if len < 16 {
+            break;
+        }
+        match ty {
+            18 => nl_dump_links(nl, &ifs, seq, pid), // RTM_GETLINK
+            22 => nl_dump_addrs(nl, &ifs, seq, pid), // RTM_GETADDR
+            20 | 16 => {}                            // NEWLINK/NEWADDR の通知は無視
+            _ => nl_error(nl, seq, pid, -(EOPNOTSUPP as i32)),
+        }
+        off += (len + 3) & !3;
+    }
+}
+
+/// netlink ソケットからの recvmsg。rx から 1 メッセージ取り出して
+/// iov へ散らし、出所（カーネル: pid=0）を msg_name へ書く。
+fn nl_recvmsg(
+    _sys: &mut Linux,
+    env: &mut BareEnv,
+    nl: std::rc::Rc<std::cell::RefCell<polyisa_kernel::fd::NetlinkSock>>,
+    fd: u32,
+    msg: u64,
+    flags: u64,
+) -> Result<crate::sock::Out, u32> {
+    let p = 8u64;
+    let name = crate::sock::rd_u(env, Endian::Le, msg, 8).ok_or(EFAULT)?;
+    let iov = crate::sock::rd_u(env, Endian::Le, msg + p * 2, 8).ok_or(EFAULT)?;
+    let iovlen = crate::sock::rd_u(env, Endian::Le, msg + p * 3, 8).ok_or(EFAULT)?;
+    let b = match nl.borrow_mut().recv() {
+        Some(b) => b,
+        None => {
+            let dontwait = flags & 0x40 != 0; // MSG_DONTWAIT
+            if dontwait || nl.borrow().nonblock {
+                return Err(EAGAIN);
+            }
+            return Ok(crate::sock::Out::Wait(crate::sock::Wait {
+                fds: vec![(fd, crate::sock::WANT_READ)],
+                deadline: None,
+            }));
+        }
+    };
+    // iov へ散らす
+    let mut off = 0usize;
+    for i in 0..iovlen.min(64) {
+        if off >= b.len() {
+            break;
+        }
+        let ent = iov + i * 16;
+        let base = crate::sock::rd_u(env, Endian::Le, ent, 8).ok_or(EFAULT)?;
+        let len = crate::sock::rd_u(env, Endian::Le, ent + 8, 8).ok_or(EFAULT)? as usize;
+        let take = len.min(b.len() - off);
+        if take > 0 && !crate::sock::wr(env, base, &b[off..off + take]) {
+            return Err(EFAULT);
+        }
+        off += take;
+    }
+    // msg_name に sockaddr_nl（family=16, pid=0=カーネル, groups=0）
+    if name != 0 {
+        let mut sa = [0u8; 12];
+        sa[0..2].copy_from_slice(&16u16.to_le_bytes());
+        if !crate::sock::wr(env, name, &sa) {
+            return Err(EFAULT);
+        }
+        // namelen を書き戻す
+        if !crate::sock::wr_u(env, Endian::Le, msg + p, 12, 4) {
+            return Err(EFAULT);
+        }
+    }
+    // msg_flags を 0 に
+    let _ = crate::sock::wr_u(env, Endian::Le, msg + p * 6, 0, 4);
+    Ok(crate::sock::Out::Done(b.len() as u64))
 }
 
 fn sys_sendmsg(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     let abi = sys.sock_abi();
     let map = sys.unix_path_map();
     let (a, b, c) = (get64(env, cx.r_a), get64(env, cx.r_b), get64(env, cx.r_c));
+    // netlink はプロトコル処理をここで行う
+    let nl = sys.fds.borrow().netlink_of(a as u32);
+    if let Some(nl) = nl {
+        let r = nl_sendmsg(sys, env, nl, b);
+        return sys.sock_finish(env, r);
+    }
     let r = crate::sock::sys_sendmsg(&mut sys.fds.borrow_mut(), &abi, env, a, b, c, &map);
     sys.sock_finish(env, r)
 }
@@ -4279,6 +4587,11 @@ fn sys_sendmsg(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
 fn sys_recvmsg(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     let abi = sys.sock_abi();
     let (a, b, c) = (get64(env, cx.r_a), get64(env, cx.r_b), get64(env, cx.r_c));
+    let nl = sys.fds.borrow().netlink_of(a as u32);
+    if let Some(nl) = nl {
+        let r = nl_recvmsg(sys, env, nl, a as u32, b, c);
+        return sys.sock_finish(env, r);
+    }
     let r = crate::sock::sys_recvmsg(&mut sys.fds.borrow_mut(), &abi, env, a, b, c);
     sys.sock_finish(env, r)
 }
@@ -6544,7 +6857,7 @@ fn sys_if_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx, req: u32) -> Op
         }
         SIOCGIFFLAGS => {
             let fl = sys.netifs.borrow().as_ref().unwrap()[pos].flags;
-            if !wr(env, ifreq + 16, &fl.to_le_bytes()) {
+            if !wr(env, ifreq + 16, &(fl as u16).to_le_bytes()) {
                 return Some(efault(env));
             }
         }
@@ -6553,7 +6866,9 @@ fn sys_if_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx, req: u32) -> Op
             if !rd(env, ifreq + 16, &mut b) {
                 return Some(efault(env));
             }
-            sys.netifs.borrow_mut().as_mut().unwrap()[pos].flags = u16::from_le_bytes(b);
+            let cur = sys.netifs.borrow().as_ref().unwrap()[pos].flags;
+            sys.netifs.borrow_mut().as_mut().unwrap()[pos].flags =
+                (cur & 0xffff_0000) | u32::from(u16::from_le_bytes(b));
         }
         SIOCGIFADDR | SIOCGIFNETMASK => {
             let it = sys.netifs.borrow().as_ref().unwrap()[pos].clone();
