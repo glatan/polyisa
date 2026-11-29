@@ -20,7 +20,10 @@ pub fn optimize(ir: &mut Ir) {
     let mask = std::env::var("POLYISA_OPT_MASK")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0xf);
+        .unwrap_or(0x1f);
+    if mask & 16 != 0 {
+        flags_chain(&mut ir.ops);
+    }
     if mask & 1 != 0 {
         simplify(&mut ir.ops, &mut FoldCx::default());
     }
@@ -33,6 +36,238 @@ pub fn optimize(ir: &mut Ir) {
     }
     if mask & 8 != 0 {
         dce(&mut ir.ops);
+    }
+}
+
+// ---- flags 連鎖の切断 ----
+//
+// x86 の旗更新は `f = (old & !MASK) | bits` の形で eflags を読み直し
+// する。MASK が変わらない更新が連鎖すると、MASK 内のビット（非算術
+// ビット）は連鎖のどのリンクでも不変なので、途中リンクの読みを
+// 連鎖先頭の読みに付け替えても結果は変わらない。付け替えると途中の
+// 書き込みが読まれなくなり、dse/dce が旗の計算ごと消せる。
+// 旗に限らず任意のフィールドで成り立つビット列の推論である。
+
+/// `id` の値のセットビットがすべて `mask` 内に収まることの証明。
+/// 証明できないものは false（最適化を諦めるだけで正しさは保つ）。
+fn confined(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, mask: u128, depth: u32) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Some(&pos) = defs.get(&id) else {
+        return false;
+    };
+    match ops[pos] {
+        Inst::Const { v, .. } => v & !mask == 0,
+        Inst::Sel { t, f, .. } => {
+            confined(ops, defs, t, mask, depth + 1) && confined(ops, defs, f, mask, depth + 1)
+        }
+        // And は片側が収まっていれば結果も収まる（ビットは消えるだけ）。
+        // Or/Xor は両側が必要。
+        Inst::Bin {
+            op: BinOp::And,
+            a,
+            b,
+            ..
+        } => confined(ops, defs, a, mask, depth + 1) || confined(ops, defs, b, mask, depth + 1),
+        Inst::Bin {
+            op: BinOp::Or | BinOp::Xor,
+            a,
+            b,
+            ..
+        } => confined(ops, defs, a, mask, depth + 1) && confined(ops, defs, b, mask, depth + 1),
+        Inst::Ext {
+            op: Ext::Zext | Ext::Trunc,
+            a,
+            ..
+        } => confined(ops, defs, a, mask, depth + 1),
+        _ => false,
+    }
+}
+
+/// Or の木から `And(Get{off}, Const)` の葉を 1 つだけ探す。
+/// 帰りは (Get の Id, And の位置, マスク)。葉が 1 つでなければ None。
+fn find_merge_leaf(
+    ops: &[Inst],
+    defs: &HashMap<Id, usize>,
+    id: Id,
+    off: u32,
+    depth: u32,
+) -> Option<(Id, usize, u128)> {
+    if depth > 64 {
+        return None;
+    }
+    let &pos = defs.get(&id)?;
+    match ops[pos] {
+        Inst::Bin {
+            op: BinOp::Or,
+            a,
+            b,
+            ..
+        } => {
+            let la = find_merge_leaf(ops, defs, a, off, depth + 1);
+            let lb = find_merge_leaf(ops, defs, b, off, depth + 1);
+            match (la, lb) {
+                (Some(x), None) => Some(x),
+                (None, Some(x)) => Some(x),
+                _ => None,
+            }
+        }
+        Inst::Bin {
+            op: BinOp::And,
+            a,
+            b,
+            ..
+        } => {
+            let (g, c) = if let (Some(&ga), Some(&cb)) = (defs.get(&a), defs.get(&b)) {
+                (ga, cb)
+            } else {
+                return None;
+            };
+            // 片側が Get{off}、もう片側が Const の葉。
+            let (get_pos, kon) = match (&ops[g], &ops[c]) {
+                (Inst::Get { off: o2, .. }, Inst::Const { v, .. }) if *o2 == off => (g, *v),
+                _ => match (&ops[c], &ops[g]) {
+                    (Inst::Get { off: o2, .. }, Inst::Const { v, .. }) if *o2 == off => (c, *v),
+                    _ => return None,
+                },
+            };
+            let gid = match ops[get_pos] {
+                Inst::Get { d, .. } => d,
+                _ => return None,
+            };
+            Some((gid, pos, kon))
+        }
+        _ => None,
+    }
+}
+
+/// `id` の木のうち `except`（の位置）以外が `mask` に収まるか。
+fn confined_except(
+    ops: &[Inst],
+    defs: &HashMap<Id, usize>,
+    id: Id,
+    mask: u128,
+    except: usize,
+    depth: u32,
+) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Some(&pos) = defs.get(&id) else {
+        return false;
+    };
+    if pos == except {
+        return true;
+    }
+    match ops[pos] {
+        Inst::Bin {
+            op: BinOp::Or,
+            a,
+            b,
+            ..
+        } => {
+            // Or の枝は「葉に至る側」と「収まっている側」に分かれる。
+            let ca = confined_except(ops, defs, a, mask, except, depth + 1);
+            let cb = confined_except(ops, defs, b, mask, except, depth + 1);
+            (ca && cb)
+                || (contains_pos(ops, defs, a, except) && cb)
+                || (contains_pos(ops, defs, b, except) && ca)
+        }
+        _ => confined(ops, defs, id, mask, depth),
+    }
+}
+
+/// `id` の木に位置 `pos` のノードが含まれるか。
+fn contains_pos(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, pos: usize) -> bool {
+    let mut stack = vec![id];
+    let mut steps = 0;
+    while let Some(x) = stack.pop() {
+        steps += 1;
+        if steps > 4096 {
+            return false;
+        }
+        let Some(&p) = defs.get(&x) else { continue };
+        if p == pos {
+            return true;
+        }
+        match ops[p] {
+            Inst::Bin { a, b, .. } => {
+                stack.push(a);
+                stack.push(b);
+            }
+            Inst::Un { a, .. } | Inst::Ext { a, .. } => stack.push(a),
+            Inst::Sel { c, t, f, .. } => {
+                stack.push(c);
+                stack.push(t);
+                stack.push(f);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// 連鎖するマージ書き込みの読みを連鎖先頭に付け替える。
+fn flags_chain(ops: &mut [Inst]) {
+    // 値 Id → 定義位置。
+    let mut defs: HashMap<Id, usize> = HashMap::new();
+    for (i, op) in ops.iter().enumerate() {
+        for d in outs(op) {
+            defs.insert(d, i);
+        }
+    }
+    // フィールド → (マスク, 連鎖先頭の Get の Id)。
+    let mut chain: HashMap<u32, (u128, Id)> = HashMap::new();
+    let mut rewrite: Vec<(usize, Id, Id)> = Vec::new();
+    for i in 0..ops.len() {
+        match ops[i] {
+            Inst::Set {
+                off,
+                w: Wid::W32,
+                v,
+            } => {
+                let leaf = find_merge_leaf(ops, &defs, v, off, 0);
+                let mut ok = false;
+                if let Some((gid, and_pos, k)) = leaf
+                    && confined_except(ops, &defs, v, !k, and_pos, 0)
+                {
+                    match chain.get(&off) {
+                        Some(&(k2, head)) if k2 == k => {
+                            rewrite.push((and_pos, gid, head));
+                        }
+                        _ => {
+                            chain.insert(off, (k, gid));
+                        }
+                    }
+                    ok = true;
+                }
+                if !ok {
+                    chain.remove(&off);
+                }
+            }
+            Inst::Set { off, .. } => {
+                chain.remove(&off);
+            }
+            Inst::If { .. } | Inst::GetIx { .. } | Inst::SetIx { .. } => chain.clear(),
+            _ => {}
+        }
+    }
+    // And(Get, K) の Get を連鎖先頭に付け替える。
+    for (pos, oldg, head) in rewrite {
+        if let Inst::Bin {
+            op: BinOp::And,
+            a,
+            b,
+            ..
+        } = &mut ops[pos]
+        {
+            if *a == oldg {
+                *a = head;
+            } else if *b == oldg {
+                *b = head;
+            }
+        }
     }
 }
 

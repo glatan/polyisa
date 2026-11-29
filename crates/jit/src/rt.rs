@@ -270,11 +270,38 @@ fn code_write(ctx: *mut RtCtx, addr: u64) {
     }
 }
 
+/// rt 関数の呼び出し頻度（計装。POLYISA_RT_COUNT で有効化）。
+/// 頻度測定専用で、時間計測ではないので mutex のコストは問題にしない。
+static RT_COUNTS: std::sync::Mutex<Option<std::collections::HashMap<&'static str, u64>>> =
+    std::sync::Mutex::new(None);
+
+fn rt_count(name: &'static str) {
+    if std::env::var_os("POLYISA_RT_COUNT").is_none() {
+        return;
+    }
+    let mut g = RT_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    *g.get_or_insert_with(std::collections::HashMap::new)
+        .entry(name)
+        .or_insert(0) += 1;
+}
+
+/// 計装の読み出し。実行終了時に表示する。
+pub fn rt_counts_dump() -> Vec<(String, u64)> {
+    let g = RT_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<(String, u64)> = g
+        .as_ref()
+        .map(|m| m.iter().map(|(k, v)| ((*k).to_string(), *v)).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    v
+}
+
 /// 各実行時関数を書く。`$c` は `RtCtx` ポインタ、`$b` は
 /// `&mut InterpBackend` に束縛する名前（マクロ衛生のため呼び側が渡す）。
 macro_rules! rt {
     ($name:ident($c:ident, $b:ident, $($arg:ident : $ty:ty),* $(,)?) -> u64, $body:expr) => {
         pub unsafe extern "sysv64" fn $name($c: *mut RtCtx $(, $arg: $ty)*) -> u64 {
+            rt_count(stringify!($name));
             let $b = unsafe { b($c) };
             $body
         }

@@ -24,6 +24,7 @@ pub mod ctx;
 // の関数を呼ぶので、x86-64 の Unix 系ホストだけが機械語を持てる。
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod rt;
+pub use rt::rt_counts_dump;
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod x64;
 
