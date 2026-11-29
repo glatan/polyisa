@@ -7312,22 +7312,25 @@ fn sys_linkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         env: &mut BareEnv,
         root: &str,
         sys: &Linux,
+        cx: &SysCtx,
         dirfd: u64,
         addr: u64,
     ) -> Option<String> {
         let p = crate::x86::guest_c_string(env, addr)?;
-        let base = if (dirfd as i64) == -100 {
+        // AT_FDCWD はゲストが int として渡すので上位の拡張が揺れる。
+        // is_at_fdcwd の 32 ビット比較で判定する。
+        let base = if cx.is_at_fdcwd(dirfd) {
             sys.cwd.clone()
         } else {
             sys.fds.borrow().path_of(dirfd as u32)?.to_string()
         };
         crate::x86::resolve_guest_path(root, &base, &p)
     }
-    let Some(oldp) = resolve(env, &root, sys, olddirfd, oldpath) else {
+    let Some(oldp) = resolve(env, &root, sys, cx, olddirfd, oldpath) else {
         set64(env, Gpr(0), cx.neg(ENOENT));
         return Some(TrapOutcome::Handled);
     };
-    let Some(newp) = resolve(env, &root, sys, newdirfd, newpath) else {
+    let Some(newp) = resolve(env, &root, sys, cx, newdirfd, newpath) else {
         set64(env, Gpr(0), cx.neg(ENOENT));
         return Some(TrapOutcome::Handled);
     };
