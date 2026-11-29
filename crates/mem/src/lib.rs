@@ -8,6 +8,7 @@
 // TLB 高速経路でページフレームのホストポインタを直接読み書きするため。
 #![allow(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +17,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// 計測のためだけの診断で、Relaxed の 1 加算だけがコスト。
 static MEM_READS: AtomicU64 = AtomicU64::new(0);
 static MEM_WRITES: AtomicU64 = AtomicU64::new(0);
+static TLB_HITS: AtomicU64 = AtomicU64::new(0);
+static TLB_MISSES: AtomicU64 = AtomicU64::new(0);
+
+/// TLB の命中・不命中の累計を返す（診断用）。
+#[must_use]
+pub fn tlb_counts() -> (u64, u64) {
+    (
+        TLB_HITS.load(Ordering::Relaxed),
+        TLB_MISSES.load(Ordering::Relaxed),
+    )
+}
+
+/// アドレス空間ごとの直接写像 TLB の段数。2 冪とする。
+const TLB_ENTRIES: usize = 4096;
 
 /// 読み出し・書き込みの累計回数を返す（診断用）。
 #[must_use]
@@ -170,17 +185,73 @@ struct Entry {
 }
 
 /// 疎なアドレス空間。ページ番号から項目への写像を持つ。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct AddressSpace {
     pages: BTreeMap<PageNo, Entry>,
     /// 確保済みフレーム総量の上限。`None` は無制限。
     pub frame_limit: Option<u64>,
+    /// 読み出しの変換キャッシュ。書き込み・構造変更で無効化する。
+    ///
+    /// 項目はページフレームの `Arc` を共有するため、書き込み側は
+    /// `make_mut` の前に必ず項目を落とす。そうしないと参照数が
+    /// 増えて毎回複製が起きるうえ、COW で分かれたあとに古い
+    /// フレームを読み続ける。
+    tlb: RefCell<Vec<Option<TlbEntry>>>,
+    /// 実行可能な内容が変わった回数。JIT のブロック鍵に混ぜる。
+    ///
+    /// コードになりうるページへの書き込みと構造変更で進む。
+    /// execve のようにページ表ごと差し替えるときは差し替え側が
+    /// 古い値を引き継いで進める。
+    generation: std::cell::Cell<u64>,
+}
+
+impl AddressSpace {
+    /// 実行可能な内容の世代。JIT がブロックの鍵に混ぜる。
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    /// 世代を進める。ページ表ごとの差し替え（execve）で使う。
+    pub fn bump_generation(&self) {
+        self.generation.set(self.generation.get() + 1);
+    }
+
+    /// 世代を設定する。差し替え前の空間の世代を引き継ぐときに使う。
+    pub fn set_generation(&self, g: u64) {
+        self.generation.set(g);
+    }
+}
+
+impl Default for AddressSpace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn new_tlb() -> RefCell<Vec<Option<TlbEntry>>> {
+    RefCell::new(vec![None; TLB_ENTRIES])
+}
+
+fn tlb_disabled() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
+}
+
+fn tlb_index(no: PageNo) -> usize {
+    (no.0 as usize) & (TLB_ENTRIES - 1)
 }
 
 impl AddressSpace {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            pages: BTreeMap::new(),
+            frame_limit: None,
+            tlb: new_tlb(),
+            generation: std::cell::Cell::new(0),
+        }
     }
 
     /// ページ数を数える。
@@ -217,6 +288,7 @@ impl AddressSpace {
                 },
             );
         }
+        self.invalidate_tlb();
         Ok(())
     }
 
@@ -225,6 +297,7 @@ impl AddressSpace {
         for i in 0..count {
             self.pages.remove(&PageNo(base.0 / PAGE_SIZE + i));
         }
+        self.invalidate_tlb();
     }
 
     /// 写像済み範囲の許可を変える（mprotect 相当）。範囲はページ境界に
@@ -242,7 +315,16 @@ impl AddressSpace {
                 .ok_or(MemError::PageFault)?;
             entry.perms = perms;
         }
+        self.invalidate_tlb();
         Ok(())
+    }
+
+    /// TLB の全項目を落とし世代を進める。構造変更で呼ぶ。
+    fn invalidate_tlb(&self) {
+        for e in self.tlb.borrow_mut().iter_mut() {
+            *e = None;
+        }
+        self.bump_generation();
     }
 
     /// バイト列を読む。未写像や許可不足ではエラーを返す。
@@ -259,13 +341,36 @@ impl AddressSpace {
         let mut off = 0;
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();
-            let entry = self.pages.get(&no).ok_or(MemError::PageFault)?;
-            if !entry.perms.contains(kind_perm) {
-                return Err(MemError::PageFault);
-            }
+            let idx = tlb_index(no);
             let n = ((PAGE_SIZE as usize) - (page_off as usize)).min(buf.len() - off);
-            buf[off..off + n]
-                .copy_from_slice(&entry.frame.as_slice()[page_off as usize..page_off as usize + n]);
+            let hit = !tlb_disabled() && {
+                let tlb = self.tlb.borrow();
+                match &tlb[idx] {
+                    Some(e) if e.tag == no && e.perms.contains(kind_perm) => {
+                        TLB_HITS.fetch_add(1, Ordering::Relaxed);
+                        buf[off..off + n].copy_from_slice(
+                            &e.frame.as_slice()[page_off as usize..page_off as usize + n],
+                        );
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if !hit {
+                let entry = self.pages.get(&no).ok_or(MemError::PageFault)?;
+                if !entry.perms.contains(kind_perm) {
+                    return Err(MemError::PageFault);
+                }
+                TLB_MISSES.fetch_add(1, Ordering::Relaxed);
+                buf[off..off + n].copy_from_slice(
+                    &entry.frame.as_slice()[page_off as usize..page_off as usize + n],
+                );
+                self.tlb.borrow_mut()[idx] = Some(TlbEntry {
+                    tag: no,
+                    frame: entry.frame.clone(),
+                    perms: entry.perms,
+                });
+            }
             off += n;
         }
         Ok(())
@@ -277,14 +382,21 @@ impl AddressSpace {
         let mut off = 0;
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();
+            // `make_mut` の参照数判定の前に TLB の共有を外す。
+            self.tlb.borrow_mut()[tlb_index(no)] = None;
             let entry = self.pages.get_mut(&no).ok_or(MemError::PageFault)?;
             if !entry.perms.contains(Perms::W) {
                 return Err(MemError::PageFault);
             }
+            let is_code = entry.perms.contains(Perms::X) || entry.frame.has_code;
             let n = ((PAGE_SIZE as usize) - (page_off as usize)).min(buf.len() - off);
             let frame = entry.frame.make_mut();
             frame[page_off as usize..page_off as usize + n].copy_from_slice(&buf[off..off + n]);
             entry.cow = false;
+            // 借用が終わってから世代を進める。
+            if is_code {
+                self.bump_generation();
+            }
             off += n;
         }
         Ok(())
@@ -347,6 +459,8 @@ impl AddressSpace {
         let mut child = Self {
             pages: BTreeMap::new(),
             frame_limit: self.frame_limit,
+            tlb: new_tlb(),
+            generation: std::cell::Cell::new(0),
         };
         for (no, e) in &self.pages {
             let cow = e.perms.contains(Perms::W);

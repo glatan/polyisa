@@ -21155,7 +21155,8 @@ fn run_image_x86_64_impl(
         }
         {
             let (r, w) = polyisa_mem::access_counts();
-            eprintln!("stats: mem reads={r} writes={w}");
+            let (th, tm) = polyisa_mem::tlb_counts();
+            eprintln!("stats: mem reads={r} writes={w} tlb_hits={th} tlb_misses={tm}");
             eprintln!("stats: syscall_time={:?}", sys.syscall_time);
         }
         if let Some(agg) = &sys.agg {
@@ -21727,8 +21728,12 @@ impl polyisa_jit::Translate for X86Tx {
         let gs = u64::from_le_bytes(b.state[at..at + 8].try_into().unwrap_or([0; 8]));
         // 同じ Jit インスタンスを別設定で使い回してもブロックが混ざらない
         // ように、翻訳に影響する設定を全部畳む。
+        // メモリ世代を混ぜる。コード領域への書き込みや execve での
+        // 空間差し替えで世代が進み、古い内容から記録したブロックは
+        // 二度と hit しない。
         pc ^ fs.rotate_left(19)
             ^ gs.rotate_left(41)
+            ^ b.mem.generation().rotate_left(29)
             ^ polyisa_guest_x86::params_key(&self.params)
             ^ (self.feats as u64 ^ (self.feats >> 64) as u64).rotate_left(7)
             ^ u64::from(self.is64)

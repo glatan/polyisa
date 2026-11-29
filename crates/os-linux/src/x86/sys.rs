@@ -8438,7 +8438,11 @@ fn install_exec(
     let sp = img.sp;
     let image_end = img.image_end;
     let entry = img.entry;
+    // 空間ごとの差し替えでも JIT のブロック鍵が衝突しないよう、
+    // 世代は古い空間から引き継いでさらに進める。
+    let prev_generation = env.backend.mem.generation();
     env.backend.mem = mem;
+    env.backend.mem.set_generation(prev_generation + 1);
     env.backend.reservation = polyisa_mem::Reservation::empty();
     polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), sp);
     set64(env, Gpr(0), 0);
