@@ -16,7 +16,7 @@
 
 use polyisa_engine::interp::InterpBackend;
 use polyisa_ir::exec::{self, ExitClass};
-use polyisa_ir::{BinOp, Cvt, Ext, FpCmp, TriOp, UnOp, Wid};
+use polyisa_ir::{BinOp, Cvt, FpCmp, TriOp, UnOp, Wid};
 use polyisa_mem::{Access, AccessKind, Align, Endian, VirtAddr};
 use polyisa_sem::{Backend as _, Cmp};
 
@@ -214,22 +214,6 @@ pub fn cvt_code(op: Cvt) -> u64 {
     }
 }
 
-fn ext_op(op: u64) -> Ext {
-    match op {
-        0 => Ext::Zext,
-        1 => Ext::Sext,
-        _ => Ext::Trunc,
-    }
-}
-
-pub fn ext_code(op: Ext) -> u64 {
-    match op {
-        Ext::Zext => 0,
-        Ext::Sext => 1,
-        Ext::Trunc => 2,
-    }
-}
-
 fn cmp_op(op: u64) -> Cmp {
     match op {
         0 => Cmp::Eq,
@@ -388,6 +372,36 @@ rt!(
 rt!(
     rt_alu(_ctx, bb, op: u64, w: u64, a: *const u128, b2: *const u128, out: *mut u128) -> u64,
     {
+        if std::env::var_os("POLYISA_RT_COUNT").is_some() {
+            // op 別の内訳。文字列を使い回すため静止表で引く。
+            static NAMES: [&str; 24] = [
+                "alu_add",
+                "alu_sub",
+                "alu_and",
+                "alu_or",
+                "alu_xor",
+                "alu_shl",
+                "alu_shrl",
+                "alu_shra",
+                "alu_udiv",
+                "alu_urem",
+                "alu_mul",
+                "alu_mulh",
+                "alu_mulhsu",
+                "alu_mulhu",
+                "alu_sdiv",
+                "alu_srem",
+                "alu_fadd",
+                "alu_fsub",
+                "alu_fmul",
+                "alu_fdiv",
+                "alu_fmin",
+                "alu_fmax",
+                "alu_fsgn",
+                "alu_x",
+            ];
+            rt_count(NAMES[(op as usize) & 23]);
+        }
         unsafe { *out = exec::alu(bb, bin_op(op), wid(w), *a, *b2) };
         0
     }
@@ -451,16 +465,6 @@ rt!(
             unsafe { *a },
             unsafe { *b2 },
         ))
-    }
-);
-
-// `of` は `op|from<<8|to<<16` に詰めた変換指定。
-rt!(
-    rt_ext(_ctx, bb, of: u64, a: *const u128, out: *mut u128) -> u64,
-    {
-        let (op, from, to) = (of & 0xff, (of >> 8) & 0xff, (of >> 16) & 0xff);
-        unsafe { *out = exec::ext_w(bb, ext_op(op), wid(from), wid(to), *a) };
-        0
     }
 );
 

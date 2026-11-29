@@ -841,12 +841,31 @@ impl Gen<'_> {
             }
             Inst::Ext { d, op, a, from, to } => {
                 if to == Wid::W128 {
-                    let of =
-                        rt::ext_code(op) | u64::from(from.bits()) << 8 | u64::from(to.bits()) << 16;
-                    self.rt_call(
-                        rt::rt_ext as *const (),
-                        &[Arg::Imm(of), Arg::Ptr(a), Arg::Ptr(d)],
-                    );
+                    // 下位はソースの幅で読んで置き、上位は Zext なら 0、
+                    // Sext なら符号の複製で埋める。
+                    match op {
+                        Ext::Zext => {
+                            self.e.vload(RAX, a, from);
+                            self.e.store(RSP, slot(d), RAX, Wid::W64);
+                            self.e.xor_rr(RAX, RAX);
+                            self.e.store(RSP, slot(d) + 8, RAX, Wid::W64);
+                        }
+                        Ext::Sext => {
+                            self.e.vsload(RAX, a, from);
+                            self.e.store(RSP, slot(d), RAX, Wid::W64);
+                            self.e.mov_rr(RCX, RAX);
+                            self.e.sar_ri(RCX, 63);
+                            self.e.store(RSP, slot(d) + 8, RCX, Wid::W64);
+                        }
+                        // Trunc で W128 行きはない（窄まない）が、
+                        // 念のため下位を写して上位を 0 にする。
+                        Ext::Trunc => {
+                            self.e.vload(RAX, a, from);
+                            self.e.store(RSP, slot(d), RAX, Wid::W64);
+                            self.e.xor_rr(RAX, RAX);
+                            self.e.store(RSP, slot(d) + 8, RAX, Wid::W64);
+                        }
+                    }
                 } else {
                     match op {
                         // 0 拡張は from 幅で読めば上位は 0。
@@ -1035,6 +1054,22 @@ impl Gen<'_> {
 
     /// `Bin` のコード生成。
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
+        // ビット単位の演算は幅に無関係なので、W128 は上下 64 ビットの
+        // 2 回に分けて inline できる。
+        if matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) && w == Wid::W128 {
+            let opcode = match op {
+                BinOp::And => 0x23,
+                BinOp::Or => 0x0B,
+                _ => 0x33,
+            };
+            for half in 0..2i32 {
+                let off = half * 8;
+                self.e.load(RAX, RSP, slot(a) + off, Wid::W64, false);
+                self.e.alu_rm(opcode, RAX, RSP, slot(b) + off);
+                self.e.store(RSP, slot(d) + off, RAX, Wid::W64);
+            }
+            return;
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor if w != Wid::W128 => {
                 self.e.vload(RAX, a, w);
