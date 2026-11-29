@@ -226,7 +226,8 @@ pub fn sys_clock_nanosleep(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome
 }
 
 pub fn sys_flock(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // flock(fd, op)。単一ゲストでは競合がないので常に成功。
+    // flock(fd, op) の 32bit アーキ用適合層。x86-64 は sys.rs が host
+    // pass-through で実装する。fd 表に触れないこちらは従来どおり成功を返す。
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }

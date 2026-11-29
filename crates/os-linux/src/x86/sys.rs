@@ -3893,9 +3893,40 @@ fn sys_umount2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
     crate::x86::sys_umount2(&root, &cwd, env, cx)
 }
 
-fn sys_flock(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    crate::x86::sys_flock(env, cx)
+fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // flock(fd, op)。host の open file description に透過し、multiprocess
+    // の競合（cargo の package cache 等）は host kernel に裁かせる。
+    // blocking 指定はエミュレータ内の協調スレッドと素朴な待ちが衝突して
+    // デッドロックしうるため、host では常に LOCK_NB に落とす。競合時は
+    // POSIX 経路（F_SETLKW）と同じく EAGAIN を返す近似で、無競合なら
+    // blocking 指定でも正しく成功する。
+    let fd = get64(env, cx.r_a) as u32;
+    let op = get64(env, cx.r_b) as i32;
+    const LOCK_SH: i32 = 1;
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+    const LOCK_UN: i32 = 8;
+    // 操作は SH/EX/UN のどれか 1 つだけ。他のビットは EINVAL。
+    let kind = op & (LOCK_SH | LOCK_EX | LOCK_UN);
+    let bad_kind = kind != LOCK_SH && kind != LOCK_EX && kind != LOCK_UN;
+    let bad_bits = op & !(LOCK_SH | LOCK_EX | LOCK_NB | LOCK_UN) != 0;
+    if bad_kind || bad_bits {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let r = {
+        let fds = sys.fds.borrow();
+        fds.file(fd).map(|f| polyisa_host::flock(f, op | LOCK_NB))
+    };
+    match r {
+        Some(Ok(())) => set64(env, Gpr(0), 0),
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN))
+        }
+        Some(Err(_)) => set64(env, Gpr(0), cx.neg(EBADF)),
+        None => set64(env, Gpr(0), cx.neg(EBADF)),
+    }
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_shmget(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

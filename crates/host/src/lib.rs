@@ -13,6 +13,26 @@ pub mod sock;
 
 pub use sock::{RawFd, SockAddr, SockFd, SockReady};
 
+/// ホストの flock(2)。open file description 単位の競合を host kernel
+/// が裁く。エミュレータをまたぐ multiprocess で共有されるファイル
+/// （cargo の package cache 等）のロックに使う。呼び出し側で op を
+/// 調整する（エミュレータ内デッドロックを避けるため LOCK_NB 強制は
+/// 呼び出し側の責務）。
+#[cfg(unix)]
+pub fn flock(file: &std::fs::File, op: i32) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    unsafe extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    // safety: flock は fd を消費しない。file は借用で生きている。
+    let rc = unsafe { flock(file.as_raw_fd(), op) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// 利用可能な並列数。作業スレッドの数の目安に使う。
 #[must_use]
 pub fn parallelism() -> usize {
