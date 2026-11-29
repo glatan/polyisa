@@ -1054,6 +1054,22 @@ impl Gen<'_> {
 
     /// `Bin` のコード生成。
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
+        // W128 の加減算は add/adc（sub/sbb）の連鎖。下位の CF を
+        // 上位にそのまま繋げる。途中で host の旗を壊す命令を挟まない。
+        if matches!(op, BinOp::Add | BinOp::Sub) && w == Wid::W128 {
+            let (opcode, cfc) = match op {
+                BinOp::Add => (0x03, 0x13), // add / adc
+                _ => (0x2B, 0x1B),          // sub / sbb
+            };
+            self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+            self.e.alu_rm(opcode, RAX, RSP, slot(b));
+            self.e.load(RCX, RSP, slot(a) + 8, Wid::W64, false);
+            // load は旗を壊さないので adc/sbb に CF が届く。
+            self.e.alu_rm(cfc, RCX, RSP, slot(b) + 8);
+            self.e.store(RSP, slot(d), RAX, Wid::W64);
+            self.e.store(RSP, slot(d) + 8, RCX, Wid::W64);
+            return;
+        }
         // ビット単位の演算は幅に無関係なので、W128 は上下 64 ビットの
         // 2 回に分けて inline できる。
         if matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) && w == Wid::W128 {
