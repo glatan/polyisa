@@ -447,6 +447,318 @@ mod tests {
     }
 }
 
+#[cfg(all(test, unix, target_arch = "x86_64"))]
+mod shift_tests {
+    use super::*;
+    use polyisa_ir::IrBackend;
+    use polyisa_sem::{Backend, StateRef, W32, W64};
+
+    /// variable shift の codegen 検証。count を state から読む
+    /// （定数だと畳まれるため）。data >> count / << count を計算し、
+    /// IR 解釈と生成コードで比較する。
+    fn rec_shift(w32: bool, op: u8) -> polyisa_ir::Recorded {
+        fn prog<B: Backend>(b: &mut B, w32: bool, op: u8) -> Result<(), B::Exit> {
+            if w32 {
+                let x64 = b.get(StateRef::<W64>::from_offset(0));
+                let x = b.trunc::<W64, W32>(x64);
+                let c64 = b.get(StateRef::<W64>::from_offset(8));
+                let c = b.trunc::<W64, W32>(c64);
+                let v = match op {
+                    0 => b.shl::<W32>(x, c),
+                    1 => b.shr_l::<W32>(x, c),
+                    _ => b.shr_a::<W32>(x, c),
+                };
+                let v64 = b.zext::<W32, W64>(v);
+                b.set(StateRef::<W64>::from_offset(16), v64);
+            } else {
+                let x = b.get(StateRef::<W64>::from_offset(0));
+                let c = b.get(StateRef::<W64>::from_offset(8));
+                let v = match op {
+                    0 => b.shl::<W64>(x, c),
+                    1 => b.shr_l::<W64>(x, c),
+                    _ => b.shr_a::<W64>(x, c),
+                };
+                b.set(StateRef::<W64>::from_offset(16), v);
+            }
+            Ok(())
+        }
+        let mut irb = IrBackend::new();
+        irb.cur_pc = 0x100;
+        irb.cur_next = 0x104;
+        if let Err(e) = prog(&mut irb, w32, op) {
+            irb.abort(e);
+        }
+        polyisa_ir::optimize(&mut irb.ir);
+        polyisa_ir::Recorded {
+            entry: 0x100,
+            fall: 0x104,
+            ir: irb.ir,
+        }
+    }
+
+    fn run_case(w32: bool, op: u8, data: u64, count: u64) {
+        let rec = rec_shift(w32, op);
+        let mut want = InterpBackend::new(64);
+        want.set(StateRef::<W64>::from_offset(0), data);
+        want.set(StateRef::<W64>::from_offset(8), count);
+        polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
+        let c = backend::compile(&rec).expect("コンパイルできる");
+        let mut got = InterpBackend::new(64);
+        got.set(StateRef::<W64>::from_offset(0), data);
+        got.set(StateRef::<W64>::from_offset(8), count);
+        call_block(&mut got, &c);
+        let wv = want.get(StateRef::<W64>::from_offset(16));
+        let gv = got.get(StateRef::<W64>::from_offset(16));
+        assert_eq!(
+            wv, gv,
+            "w32={w32} op={op} data={data:#x} count={count}: ir={wv:#x} mc={gv:#x}"
+        );
+    }
+
+    #[test]
+    fn shift_codegen_matches_ir() {
+        let datas = [
+            1u64,
+            0x8000_0000_0000_0000,
+            0xdead_beef_1234_5678,
+            0xffff_ffff,
+            0x1_0000_0000,
+        ];
+        for w32 in [true, false] {
+            for op in 0..3u8 {
+                for &data in &datas {
+                    for count in 0..70u64 {
+                        run_case(w32, op, data, count);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix, target_arch = "x86_64"))]
+mod fuzz_tests {
+    use super::*;
+    use polyisa_ir::{Inst, Ir, Wid};
+    use polyisa_sem::{Backend, Cmp, StateRef, W64};
+
+    /// 乱択した命令列で IR 解釈と生成コードを比較する。
+    /// state field は少数に絞り（cache が働くように）、width を混ぜる。
+    #[test]
+    fn fuzz_ops_match_ir() {
+        let mut seed = std::env::var("FUZZ_SEED")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(1);
+        let niter = std::env::var("FUZZ_ITER")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(200);
+        for it in 0..niter {
+            // xorshift
+            let mut rnd = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let mut ops: Vec<Inst> = Vec::new();
+            let mut next_id: u32 = 0;
+            let mut ids: Vec<(u32, Wid)> = Vec::new();
+            let offs = [0u32, 8, 16];
+            let ws = [Wid::W32, Wid::W64];
+            // 初期値を state から読む
+            for &o in &offs {
+                for &w in &ws {
+                    let d = next_id;
+                    next_id += 1;
+                    ops.push(Inst::Get { d, off: o, w });
+                    ids.push((d, w));
+                }
+            }
+            let nops = 20 + rnd() % 30;
+            for _ in 0..nops {
+                let kind = rnd() % 6;
+                match kind {
+                    0..=2 => {
+                        // bin op
+                        let (a, wa) = ids[(rnd() as usize) % ids.len()];
+                        let (b, wb) = ids[(rnd() as usize) % ids.len()];
+                        if wa != wb || wa == Wid::W1 {
+                            continue;
+                        }
+                        let op = match rnd() % 8 {
+                            0 => polyisa_ir::BinOp::Add,
+                            1 => polyisa_ir::BinOp::Sub,
+                            2 => polyisa_ir::BinOp::And,
+                            3 => polyisa_ir::BinOp::Or,
+                            4 => polyisa_ir::BinOp::Xor,
+                            5 => polyisa_ir::BinOp::Shl,
+                            6 => polyisa_ir::BinOp::ShrL,
+                            _ => polyisa_ir::BinOp::Mul,
+                        };
+                        let d = next_id;
+                        next_id += 1;
+                        ops.push(Inst::Bin { d, op, a, b, w: wa });
+                        ids.push((d, wa));
+                    }
+                    3 => {
+                        // select
+                        let cands: Vec<_> =
+                            ids.iter().filter(|(_, w)| *w != Wid::W1).copied().collect();
+                        if cands.is_empty() {
+                            continue;
+                        }
+                        let (t, wt) = cands[(rnd() as usize) % cands.len()];
+                        let matching: Vec<_> =
+                            cands.iter().filter(|(_, w)| *w == wt).copied().collect();
+                        let (f, _) = matching[(rnd() as usize) % matching.len()];
+                        // 条件は cmp から作る
+                        let (ca, wa) = ids[(rnd() as usize) % ids.len()];
+                        let (cb, wb) = ids[(rnd() as usize) % ids.len()];
+                        if wa != wb || wa == Wid::W1 {
+                            continue;
+                        }
+                        let cd = next_id;
+                        next_id += 1;
+                        ops.push(Inst::Cmp {
+                            d: cd,
+                            op: Cmp::Ne,
+                            a: ca,
+                            b: cb,
+                            w: wa,
+                        });
+                        let d = next_id;
+                        next_id += 1;
+                        ops.push(Inst::Sel {
+                            d,
+                            c: cd,
+                            t,
+                            f,
+                            w: wt,
+                        });
+                        ids.push((d, wt));
+                    }
+                    4 => {
+                        // state への Set
+                        let matching: Vec<_> = ids.clone();
+                        let (v, wv) = matching[(rnd() as usize) % matching.len()];
+                        if wv == Wid::W1 {
+                            continue;
+                        }
+                        let off = offs[(rnd() as usize) % offs.len()];
+                        let w = if wv == Wid::W64 { Wid::W64 } else { Wid::W32 };
+                        // width を合わせるため同幅の値だけ使う
+                        let vv = if wv == w {
+                            v
+                        } else if w == Wid::W64 {
+                            // zext
+                            let d = next_id;
+                            next_id += 1;
+                            ops.push(Inst::Ext {
+                                d,
+                                op: polyisa_ir::Ext::Zext,
+                                a: v,
+                                from: wv,
+                                to: w,
+                            });
+                            d
+                        } else {
+                            let d = next_id;
+                            next_id += 1;
+                            ops.push(Inst::Ext {
+                                d,
+                                op: polyisa_ir::Ext::Trunc,
+                                a: v,
+                                from: wv,
+                                to: w,
+                            });
+                            d
+                        };
+                        ops.push(Inst::Set { off, w, v: vv });
+                    }
+                    _ => {
+                        // ext
+                        let (a, wa) = ids[(rnd() as usize) % ids.len()];
+                        if wa == Wid::W1 {
+                            continue;
+                        }
+                        let to = if wa == Wid::W32 { Wid::W64 } else { Wid::W32 };
+                        let op = if to == Wid::W64 {
+                            if rnd() % 2 == 0 {
+                                polyisa_ir::Ext::Zext
+                            } else {
+                                polyisa_ir::Ext::Sext
+                            }
+                        } else {
+                            polyisa_ir::Ext::Trunc
+                        };
+                        let d = next_id;
+                        next_id += 1;
+                        ops.push(Inst::Ext {
+                            d,
+                            op,
+                            a,
+                            from: wa,
+                            to,
+                        });
+                        ids.push((d, to));
+                    }
+                }
+            }
+            let nw = next_id as usize;
+            #[allow(clippy::needless_update)]
+            let mut ir = Ir {
+                ops,
+                wids: {
+                    // wids は id ごとの幅。id 順に並べる
+                    let mut v = vec![Wid::W64; nw];
+                    for &(id, w) in &ids {
+                        v[id as usize] = w;
+                    }
+                    v
+                },
+                ..Default::default()
+            };
+            polyisa_ir::optimize(&mut ir);
+            let rec = polyisa_ir::Recorded {
+                entry: 0x100,
+                fall: 0x104,
+                ir,
+            };
+            let data = [
+                0xdead_beef_1234_5678u64,
+                0xffff_ffff_0000_0001,
+                0x8000_0000_ffff_ffff,
+            ];
+            let mut want = InterpBackend::new(64);
+            let mut got = InterpBackend::new(64);
+            for (i, &x) in data.iter().enumerate() {
+                want.set(StateRef::<W64>::from_offset(i * 8), x);
+                got.set(StateRef::<W64>::from_offset(i * 8), x);
+            }
+            polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
+            let Some(c) = backend::compile(&rec) else {
+                continue;
+            };
+            call_block(&mut got, &c);
+            for (i, _) in data.iter().enumerate() {
+                for bits in [32u32, 64] {
+                    let mask = if bits == 32 { 0xffff_ffffu64 } else { u64::MAX };
+                    let wv = want.get(StateRef::<W64>::from_offset(i * 8)) & mask;
+                    let gv = got.get(StateRef::<W64>::from_offset(i * 8)) & mask;
+                    assert_eq!(
+                        wv,
+                        gv,
+                        "iter={it} off={} bits={bits}: ir={wv:#x} mc={gv:#x}",
+                        i * 8
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// POLYISA_CHAIN_MEASURE の OnceLock キャッシュ。
 fn chain_measure_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

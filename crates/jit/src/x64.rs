@@ -1098,7 +1098,7 @@ fn pick_cache(ir: &polyisa_ir::Ir) -> Vec<((u32, Wid), u8)> {
         }
     }
     walk(&ir.ops, &mut count, &mut has_ix);
-    if has_ix {
+    if has_ix || std::env::var_os("POLYISA_JIT_NOCACHE").is_some() {
         return Vec::new();
     }
     // 重なり合う範囲の読み書きが別幅であるフィールドは外す。
