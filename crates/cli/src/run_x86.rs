@@ -21734,6 +21734,7 @@ impl polyisa_jit::Translate for X86Tx {
         pc ^ fs.rotate_left(19)
             ^ gs.rotate_left(41)
             ^ b.mem.generation().rotate_left(29)
+            ^ b.mem.space_id().rotate_left(53)
             ^ polyisa_guest_x86::params_key(&self.params)
             ^ (self.feats as u64 ^ (self.feats >> 64) as u64).rotate_left(7)
             ^ u64::from(self.is64)

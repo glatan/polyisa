@@ -197,6 +197,9 @@ pub struct AddressSpace {
     /// 増えて毎回複製が起きるうえ、COW で分かれたあとに古い
     /// フレームを読み続ける。
     tlb: RefCell<Vec<Option<TlbEntry>>>,
+    /// この空間の一意 id。fork や execve の差し替えで別空間の
+    /// ブロックと鍵が衝突しないように、JIT の鍵に混ぜる。
+    space_id: u64,
     /// 実行可能な内容が変わった回数。JIT のブロック鍵に混ぜる。
     ///
     /// コードになりうるページへの書き込みと構造変更で進む。
@@ -205,7 +208,18 @@ pub struct AddressSpace {
     generation: std::cell::Cell<u64>,
 }
 
+fn next_space_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl AddressSpace {
+    /// この空間の一意 id。JIT がブロックの鍵に混ぜる。
+    #[must_use]
+    pub fn space_id(&self) -> u64 {
+        self.space_id
+    }
+
     /// 実行可能な内容の世代。JIT がブロックの鍵に混ぜる。
     #[must_use]
     pub fn generation(&self) -> u64 {
@@ -250,6 +264,7 @@ impl AddressSpace {
             pages: BTreeMap::new(),
             frame_limit: None,
             tlb: new_tlb(),
+            space_id: next_space_id(),
             generation: std::cell::Cell::new(0),
         }
     }
@@ -460,6 +475,9 @@ impl AddressSpace {
             pages: BTreeMap::new(),
             frame_limit: self.frame_limit,
             tlb: new_tlb(),
+            // 子は別空間として扱う。写りは一致していても、独立に
+            // 進む世代では親のブロックと衝突しうるため。
+            space_id: next_space_id(),
             generation: std::cell::Cell::new(0),
         };
         for (no, e) in &self.pages {
