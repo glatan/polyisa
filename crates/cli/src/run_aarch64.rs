@@ -918,6 +918,7 @@ impl polyisa_jit::Translate for A64Tx {
     ) -> Option<polyisa_ir::Recorded> {
         let mut irb = polyisa_ir::IrBackend::new();
         let mut pc = entry;
+        let mut insns = 0u32;
         for _ in 0..MAX_BLOCK_INSNS {
             let mut b4 = [0u8; 4];
             if b.mem.read(VirtAddr(pc), &mut b4, acc_fetch()).is_err() {
@@ -937,10 +938,13 @@ impl polyisa_jit::Translate for A64Tx {
             irb.cur_pc = pc;
             irb.cur_next = pc + 4;
             match dispatch_a64(&mut irb, insn, word, pc, self.endian) {
-                Ok(true) => {}
+                Ok(true) => {
+                    insns += 1;
+                }
                 Ok(false) => break,
                 Err(e) => {
                     irb.abort(e);
+                    insns += 1;
                     break;
                 }
             }
@@ -960,6 +964,7 @@ impl polyisa_jit::Translate for A64Tx {
             entry,
             fall: pc,
             ir: irb.ir,
+            insns: insns.max(1),
         })
     }
 }

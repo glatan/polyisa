@@ -21750,6 +21750,7 @@ impl polyisa_jit::Translate for X86Tx {
         polyisa_guest_x86::install_params(&mut irb, &self.params);
         let mut pc = entry;
         let mode = if self.is64 { 64 } else { 32 };
+        let mut insns = 0u32;
         for _ in 0..max_block_insns() {
             let Some(md) = decode_map_user(&b.mem, pc, self.is64, self.feats) else {
                 break;
@@ -21762,6 +21763,7 @@ impl polyisa_jit::Translate for X86Tx {
                 if let Err(e) = polyisa_guest_x86::sem_ea::undefined(&mut irb, pc as u32) {
                     irb.abort(e);
                 }
+                insns += 1;
                 break;
             }
             // concrete hook の命令は IR に写さず、ブロックの手前で切る。
@@ -21790,7 +21792,9 @@ impl polyisa_jit::Translate for X86Tx {
                 self.feats,
             );
             match r {
-                Ok(true) => {}
+                Ok(true) => {
+                    insns += 1;
+                }
                 Ok(false) | Err(polyisa_ir::IrExit::Unimpl) => {
                     // 未対応形や IR に写せない操作はブロックの手前で切り、
                     // その 1 命令はインタプリタへ任せる。
@@ -21799,6 +21803,7 @@ impl polyisa_jit::Translate for X86Tx {
                 }
                 Err(e) => {
                     irb.abort(e);
+                    insns += 1;
                     break;
                 }
             }
@@ -21828,6 +21833,7 @@ impl polyisa_jit::Translate for X86Tx {
             entry,
             fall: pc,
             ir: irb.ir,
+            insns: insns.max(1),
         })
     }
 }
@@ -21932,7 +21938,8 @@ fn step_x86_jit(
         }
     };
     if r.is_ok() {
-        sys.after_step(env);
+        // 連鎖で実行した実命令数をスケジューラの量子に還元する。
+        sys.after_step_n(env, nrun);
         if let Some(code) = sys.take_async_exit()
             && !sys.take_exit(env, code)
         {

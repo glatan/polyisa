@@ -1580,13 +1580,24 @@ impl Linux {
 
     /// 1 命令を数え、区切りでより短いスレッドへ切り替える。
     fn step_and_maybe_preempt(&mut self, env: &mut BareEnv) {
+        self.step_and_maybe_preempt_n(env, 1);
+    }
+
+    /// `n` guest 命令ぶんのステップを計上し、量子境界をまたいだら
+    /// preempt する。一度に複数足すと境界をちょうどに踏まないことが
+    /// あるので、足す前後で境界をまたいだかで判定する。
+    fn step_and_maybe_preempt_n(&mut self, env: &mut BareEnv, n: u64) {
         let id = self.ensure_self();
-        let steps = {
+        let (before, steps) = {
             let mut queue = self.queue.0.borrow_mut();
-            queue.meta.add_step(polyisa_kernel::ThreadId(id.0))
+            let tid = polyisa_kernel::ThreadId(id.0);
+            // add_step_n は insert しうるので先に現在値を取る。
+            let before = queue.meta.steps_of(tid);
+            let after = queue.meta.add_step_n(tid, n.max(1));
+            (before, after)
         };
         self.steps = steps;
-        if steps.is_multiple_of(SCHED_SLICE) {
+        if before / SCHED_SLICE != steps / SCHED_SLICE || steps.is_multiple_of(SCHED_SLICE) {
             let _ = self.preempt(env);
         }
     }
@@ -8489,6 +8500,13 @@ impl TrapHandler for Linux {
     fn after_step(&mut self, env: &mut BareEnv) {
         self.deliver_pending(env);
         self.step_and_maybe_preempt(env);
+    }
+
+    fn after_step_n(&mut self, env: &mut BareEnv, n: u64) {
+        // JIT の連鎖では 1 回の実行が複数 guest 命令ぶん進む。
+        // シグナル配送は 1 回でよいが、量子の計算は実命令数に比例させる。
+        self.deliver_pending(env);
+        self.step_and_maybe_preempt_n(env, n);
     }
 
     fn take_async_exit(&mut self) -> Option<u32> {

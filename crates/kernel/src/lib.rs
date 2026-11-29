@@ -447,11 +447,17 @@ impl GuestScheduler {
 
     /// 1 ステップ足して、足したあとの値を返す。
     pub fn add_step(&mut self, id: ThreadId) -> u64 {
+        self.add_step_n(id, 1)
+    }
+
+    /// `n` ステップ足して、足したあとの値を返す。JIT の連鎖が一度に
+    /// 複数の guest 命令を実行するので、量子の計算を実命令数に比例させる。
+    pub fn add_step_n(&mut self, id: ThreadId, n: u64) -> u64 {
         self.insert(id);
         let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) else {
             return 0;
         };
-        thread.steps += 1;
+        thread.steps += n;
         thread.steps
     }
 
@@ -636,7 +642,7 @@ impl GuestScheduler {
             .map(|thread| thread.id)
     }
 
-    fn steps_of(&self, id: ThreadId) -> u64 {
+    pub fn steps_of(&self, id: ThreadId) -> u64 {
         self.threads
             .iter()
             .find(|thread| thread.id == id)

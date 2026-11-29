@@ -55,6 +55,14 @@ pub trait TrapHandler {
     /// 1 命令を実行したあと。既定では何もしない。
     fn after_step(&mut self, _env: &mut BareEnv) {}
 
+    /// `n` guest 命令ぶん実行したあとの処理。JIT の連鎖は一度に複数
+    /// 命令を進めるので、スケジューラの量子を実命令数に比例させる
+    /// ために使う。既定は従来どおり 1 ぶんとして扱う。
+    fn after_step_n(&mut self, env: &mut BareEnv, n: u64) {
+        let _ = n;
+        self.after_step(env);
+    }
+
     /// `after_step` で発生した非同期終了を取り出す。シグナルの
     /// 既定動作のように trap 戻り値を通れない終了に使う。
     fn take_async_exit(&mut self) -> Option<u32> {

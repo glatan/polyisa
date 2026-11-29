@@ -393,4 +393,7 @@ pub struct Recorded {
     pub entry: u64,
     pub fall: u64,
     pub ir: Ir,
+    /// 記録に含まれる guest 命令の数。連鎖の量子還元に使う。
+    /// 翻訳側が数えて入れる。テスト等で未設定なら 1 として扱う。
+    pub insns: u32,
 }

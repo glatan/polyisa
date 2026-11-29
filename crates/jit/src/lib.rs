@@ -132,7 +132,9 @@ pub trait Translate {
 
 /// JIT 実行器。ブロックのキャッシュと呼び出し回数を持つ。
 pub struct Jit {
-    blocks: FastMap<u64, (backend::Compiled, Option<polyisa_ir::Recorded>)>,
+    blocks: FastMap<u64, (backend::Compiled, Option<polyisa_ir::Recorded>, u32)>,
+    /// 直近に実行したブロックの guest 命令数。連鎖の量子計算に使う。
+    cur_insns: u32,
     /// まだコンパイルしていない入口の呼び出し数。
     hot: FastMap<u64, u32>,
     /// 記録できない入口（機械語にしないまま IR 解釈で走る）。
@@ -165,6 +167,7 @@ impl Jit {
     pub fn new() -> Self {
         Self {
             blocks: FastMap::default(),
+            cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
             threshold: std::env::var("POLYISA_JIT_THRESHOLD")
@@ -237,22 +240,29 @@ impl Jit {
     ) -> Option<(BlockExit, u64)> {
         self.chains += 1;
         let first = self.exec_one(b, t, pc)?;
-        let mut total = 1u64;
         let mut exit = first;
-        const CHAIN_CAP: u64 = 512;
+        // 連鎖の予算は guest 命令数で計る。ブロック数だと最大 16 命令の
+        // ブロックが 512 連なって scheduler の量子を大きく破壊するので
+        // 実命令数に比例させる。既定は 512 命令。
+        let budget = std::env::var("POLYISA_JIT_CHAIN_INSNS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(512);
+        let mut total = u64::from(self.cur_insns.max(1));
         // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
         let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
-        while total < CHAIN_CAP && !nochain {
+        while total < budget && !nochain {
             let BlockExit::Next(target) = exit else {
                 break;
             };
             let key = t.key(b, target);
-            let Some((c, keep)) = self.blocks.get(&key) else {
+            let Some((c, keep, insns)) = self.blocks.get(&key) else {
                 break;
             };
+            let insns = *insns;
             let (x, inv) = run_verified(b, c, keep.as_ref());
             self.ran += 1;
-            total += 1;
+            total += u64::from(insns.max(1));
             if inv {
                 self.invalidate();
             }
@@ -288,7 +298,8 @@ impl Jit {
                 }
             };
         }
-        if let Some((c, keep)) = self.blocks.get(&key) {
+        if let Some((c, keep, insns)) = self.blocks.get(&key) {
+            self.cur_insns = *insns;
             let (x, inv) = run_verified(b, c, keep.as_ref());
             self.ran += 1;
             if chain_measure_enabled()
@@ -332,8 +343,9 @@ impl Jit {
                 } else {
                     None
                 };
-                self.blocks.insert(key, (c, keep));
-                let (_, keep) = self.blocks.get(&key).expect("直前に挿入");
+                self.cur_insns = r.insns;
+                self.blocks.insert(key, (c, keep, r.insns));
+                let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 let keep = keep.as_ref().cloned();
                 let c = &self.blocks.get(&key).expect("直前に挿入").0;
                 let (x, inv) = run_verified(b, c, keep.as_ref());
@@ -350,6 +362,7 @@ impl Jit {
     /// 記録したブロックを IR 解釈で走らせる。
     fn exec_ir(&mut self, b: &mut InterpBackend, r: &Recorded) -> BlockExit {
         self.interp += 1;
+        self.cur_insns = r.insns;
         polyisa_ir::exec(&r.ir, b, r.fall).into()
     }
 }
@@ -574,6 +587,7 @@ mod tests {
             entry: 0x100,
             fall: 0x104,
             ir: irb.ir,
+            insns: 1,
         }
     }
 
@@ -617,6 +631,7 @@ mod tests {
             entry: 0x100,
             fall: 0x104,
             ir: irb.ir,
+            insns: 1,
         };
         let c = backend::compile(&rec).expect("コンパイルできる");
         let mut b = InterpBackend::new(64);
@@ -679,6 +694,7 @@ mod shift_tests {
             entry: 0x100,
             fall: 0x104,
             ir: irb.ir,
+            insns: 1,
         }
     }
 
@@ -951,6 +967,7 @@ mod fuzz_tests {
                 entry: 0x100,
                 fall: 0x104,
                 ir,
+                insns: 1,
             };
             let data = [
                 0xdead_beef_1234_5678u64,

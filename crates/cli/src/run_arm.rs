@@ -673,6 +673,7 @@ impl polyisa_jit::Translate for ArmTx {
         };
         let mut irb = polyisa_ir::IrBackend::new();
         let mut pc = entry;
+        let mut insns = 0u32;
         for _ in 0..MAX_BLOCK_INSNS {
             if !pc.is_multiple_of(4) {
                 break;
@@ -702,9 +703,12 @@ impl polyisa_jit::Translate for ArmTx {
                 irb.if_then(c, |b| dispatch_a32(b, insn, word, pc))
             };
             match r {
-                Ok(()) => {}
+                Ok(()) => {
+                    insns += 1;
+                }
                 Err(e) => {
                     irb.abort(e);
+                    insns += 1;
                     break;
                 }
             }
@@ -722,6 +726,7 @@ impl polyisa_jit::Translate for ArmTx {
             entry,
             fall: pc,
             ir: irb.ir,
+            insns: insns.max(1),
         })
     }
 }
