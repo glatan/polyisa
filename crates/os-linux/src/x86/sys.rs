@@ -5785,11 +5785,79 @@ fn sys_newfstatat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 fn sys_statx(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // statx(dirfd, path, flags, mask, buf)。glibc 2.28 以降の coreutils
     // は stat 系の主経路として使う。実体は statx_buf に置く。
-    sys.ensure_cwd();
-    let root = sys.guest_root.clone();
-    let cwd = sys.cwd.clone();
-    let exe = sys.exe_path.clone();
-    crate::x86::sys_statx_impl(&root, &cwd, &exe, env, cx)
+    // AT_FDCWD かつ絶対パスは既存の正規経路。AT_EMPTY_PATH と dirfd
+    // 相対は fd 由来の解決が要るのでここで host 側に引き当てる。
+    // Rust std は fd のメタデータ取得に statx(fd, "", AT_EMPTY_PATH)
+    // を使い、これが通らないと fs::copy が EINVAL で死ぬ。
+    const AT_EMPTY_PATH: u64 = 0x1000;
+    let dirfd = get64(env, cx.r_a);
+    let flags = get64(env, cx.r_c);
+    let path_addr = get64(env, cx.r_b);
+    let path_bytes = crate::x86::guest_c_string(env, path_addr).unwrap_or_default();
+    let is_empty = path_bytes.is_empty();
+    let is_relative = !path_bytes.starts_with('/');
+    if cx.is_at_fdcwd(dirfd) && !is_relative {
+        sys.ensure_cwd();
+        let root = sys.guest_root.clone();
+        let cwd = sys.cwd.clone();
+        let exe = sys.exe_path.clone();
+        return crate::x86::sys_statx_impl(&root, &cwd, &exe, env, cx);
+    }
+    // fd 解決が必要な形。host の /proc/self/fd 経由で実パスを引く。
+    // 絶対パスは dirfd を無視するので既存の正規経路に流す。
+    let buf = get64(env, cx.r_e);
+    if !is_relative && !is_empty {
+        sys.ensure_cwd();
+        let root = sys.guest_root.clone();
+        let cwd = sys.cwd.clone();
+        let exe = sys.exe_path.clone();
+        return crate::x86::sys_statx_impl(&root, &cwd, &exe, env, cx);
+    }
+    let host_path: String = {
+        let fds = sys.fds.borrow();
+        let Some(file) = fds.file(dirfd as u32) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        let Some(base) = polyisa_host::fd_path(file) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        if is_empty && flags & AT_EMPTY_PATH != 0 {
+            // fd そのものを stat する。readlink の解決先は実パス。
+            base
+        } else {
+            // dirfd 相対。ディレクトリにゲストパスを継ぐ。
+            let rel = path_bytes.clone();
+            format!("{base}/{rel}")
+        }
+    };
+    // ゲストの root より外のホストパスを直接 stat する。/tmp 等の
+    // 通常の配置では root は / 相当なので実パスがそのまま使える。
+    const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+    let m = match if flags & AT_SYMLINK_NOFOLLOW != 0 {
+        polyisa_host::lstat(&host_path)
+    } else {
+        polyisa_host::stat(&host_path)
+    } {
+        Ok(m) => m,
+        Err(e) => {
+            let no = match e.kind() {
+                std::io::ErrorKind::NotFound => ENOENT,
+                std::io::ErrorKind::PermissionDenied => EACCES,
+                _ => EINVAL,
+            };
+            set64(env, Gpr(0), cx.neg(no));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let ino = crate::x86::path_ino(&host_path);
+    if !crate::x86::statx_fill_buf(env, buf, &m, ino) {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_sendfile(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

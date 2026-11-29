@@ -33,6 +33,25 @@ pub fn flock(file: &std::fs::File, op: i32) -> std::io::Result<()> {
     }
 }
 
+/// 開いているファイルの実パスを /proc/self/fd 経由で引く。
+/// fd 由来のパス解決（statx の AT_EMPTY_PATH や dirfd 相対）に使う。
+/// 削除済みファイルやパスを持たない fd（socket 等）では None。
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn fd_path(file: &std::fs::File) -> Option<String> {
+    use std::os::fd::AsRawFd as _;
+    let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let base = std::fs::read_link(link).ok()?;
+    Some(base.to_string_lossy().into_owned())
+}
+
+/// linux 以外ではパスを引けない。
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn fd_path(_file: &std::fs::File) -> Option<String> {
+    None
+}
+
 /// 利用可能な並列数。作業スレッドの数の目安に使う。
 #[must_use]
 pub fn parallelism() -> usize {
