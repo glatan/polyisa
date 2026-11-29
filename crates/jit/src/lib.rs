@@ -363,6 +363,8 @@ fn run_verified(
     let stores = has_store(&rec.ir.ops);
     let pre = b.state.clone();
     let pre_ctrl = b.ctrl;
+    polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(true));
+    polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     // store を含むブロックは IR を先に走らせる。compiled が先だと
     // IR が store 済みのメモリを読んで入力がずれる。IR 先行なら
     // compiled が同じ値を上書きするだけで済む（block 内で同番地の
@@ -370,27 +372,34 @@ fn run_verified(
     let ir_first = if stores {
         let out = polyisa_ir::exec(&rec.ir, b, rec.fall);
         let post = b.state.clone();
+        let log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
+        polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
         b.state.clone_from(&pre);
         b.ctrl = pre_ctrl;
-        Some((out, post))
+        Some((out, post, log))
     } else {
         None
     };
     let (x, inv) = call_block(b, c);
+    let mc_log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
+    polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     let BlockExit::Next(mc_pc) = x else {
+        polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
         return (x, inv);
     };
     let mc_state = b.state.clone();
     let mc_ctrl = b.ctrl;
     // IR 解釈で同じ入力を走らせる
     b.state.clone_from(&pre);
-    let (ir_out, ir_state) = match ir_first {
-        Some((o, post)) => (o, post),
+    let (ir_out, ir_state, ir_log) = match ir_first {
+        Some((o, post, log)) => (o, post, log),
         None => {
             let o = polyisa_ir::exec(&rec.ir, b, rec.fall);
-            (o, b.state.clone())
+            let log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
+            (o, b.state.clone(), log)
         }
     };
+    polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
     let ir_pc = match ir_out {
         polyisa_ir::IrOutcome::Next(pc) => pc,
         _ => {
@@ -405,6 +414,25 @@ fn run_verified(
     let mut diff = Vec::new();
     if ir_pc != mc_pc {
         diff.push(format!("ctrl: ir={ir_pc:#x} mc={mc_pc:#x}"));
+    }
+    if ir_log != mc_log {
+        let n = ir_log.len().min(mc_log.len());
+        let mut at = ir_log.len().min(mc_log.len());
+        for (i, (a, b)) in ir_log.iter().zip(mc_log.iter()).enumerate() {
+            if a != b {
+                at = i;
+                break;
+            }
+        }
+        let _ = n;
+        diff.push(format!(
+            "memlog: ir={} mc={} entries, first diff at {}: ir={:?} mc={:?}",
+            ir_log.len(),
+            mc_log.len(),
+            at,
+            ir_log.get(at),
+            mc_log.get(at)
+        ));
     }
     for (off, (iv, mv)) in b.state.iter().zip(mc_state.iter()).enumerate() {
         if iv != mv {
@@ -432,6 +460,12 @@ fn run_verified(
         eprintln!("  pre: {hex}");
     }
     // mc の結果を復元して続行する（IR の store は同じ値なので無害）
+    if std::env::var_os("POLYISA_JIT_IRCONT").is_some() {
+        // 診断: IR の結果で続行する。store は IR が先に済ませている
+        // ため、compiled の store が二度効くことはない（同じ値）。
+        b.state.clone_from(&ir_state);
+        return (BlockExit::Next(ir_pc), inv);
+    }
     b.state.clone_from(&mc_state);
     b.ctrl = mc_ctrl;
     (x, inv)

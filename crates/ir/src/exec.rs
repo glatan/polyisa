@@ -566,6 +566,23 @@ pub fn cvt_w<B: Concrete>(b: &mut B, op: Cvt, from: Wid, to: Wid, x: u128, rm: u
     }
 }
 
+thread_local! {
+    /// JIT verify 用のメモリ操作ログ。(op, addr, width_bits, value)。
+    /// op: 0=load, 1=store。
+    pub static MEMLOG: std::cell::RefCell<Vec<(u8, u64, u32, u128)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// ログを取るか。verify 時だけ立てる。
+    pub static MEMLOG_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn memlog(op: u8, addr: u64, w: Wid, v: u128) {
+    if MEMLOG_ON.with(std::cell::Cell::get) {
+        // rt 側はスロットを u128 で読むため上位にゴミが乗る。
+        // store 本体は幅で切るので、ログも幅でマスクして揃える。
+        MEMLOG.with(|l| l.borrow_mut().push((op, addr, w.bits(), v & w.mask())));
+    }
+}
+
 pub fn load_w<B: Concrete>(
     b: &mut B,
     w: Wid,
@@ -578,6 +595,10 @@ pub fn load_w<B: Concrete>(
             .map(B::v_to_u128::<W>)
             .map_err(B::exit_class)
     })
+    .map(|v| {
+        memlog(0, addr, w, v);
+        v
+    })
 }
 
 pub fn store_w<B: Concrete>(
@@ -588,6 +609,7 @@ pub fn store_w<B: Concrete>(
     acc: polyisa_mem::Access,
 ) -> Result<(), ExitClass> {
     let a = B::v_from_u128::<W64>(u128::from(addr));
+    memlog(1, addr, w, v);
     with_w!(w, W, {
         b.store::<W>(a, B::v_from_u128::<W>(v), acc)
             .map_err(B::exit_class)
