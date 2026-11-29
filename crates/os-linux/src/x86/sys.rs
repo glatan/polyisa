@@ -10925,7 +10925,7 @@ mod tests {
         let child = get64(&mut env, Gpr(0));
         let parent = sys.pid;
         // 子で chdir("/") する。
-        env.backend.mem.write(VirtAddr(0x2000), b"/ ").unwrap();
+        env.backend.mem.write(VirtAddr(0x2000), b"/\x00").unwrap();
         assert!(sys.swap_in(&mut env, child));
         set64(&mut env, Gpr(0), abi::CHDIR);
         set64(&mut env, Gpr(7), 0x2000);
@@ -10959,7 +10959,7 @@ mod tests {
         assert!(child > 1);
         let parent = sys.pid;
         assert!(sys.swap_in(&mut env, child));
-        env.backend.mem.write(VirtAddr(0x2000), b"/ ").unwrap();
+        env.backend.mem.write(VirtAddr(0x2000), b"/\x00").unwrap();
         set64(&mut env, Gpr(0), abi::CHDIR);
         set64(&mut env, Gpr(7), 0x2000);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
