@@ -132,7 +132,7 @@ pub trait Translate {
 
 /// JIT 実行器。ブロックのキャッシュと呼び出し回数を持つ。
 pub struct Jit {
-    blocks: FastMap<u64, backend::Compiled>,
+    blocks: FastMap<u64, (backend::Compiled, Option<polyisa_ir::Recorded>)>,
     /// まだコンパイルしていない入口の呼び出し数。
     hot: FastMap<u64, u32>,
     /// 記録できない入口（機械語にしないまま IR 解釈で走る）。
@@ -243,10 +243,10 @@ impl Jit {
                 break;
             };
             let key = t.key(b, target);
-            let Some(c) = self.blocks.get(&key) else {
+            let Some((c, keep)) = self.blocks.get(&key) else {
                 break;
             };
-            let (x, inv) = call_block(b, c);
+            let (x, inv) = run_verified(b, c, keep.as_ref());
             self.ran += 1;
             total += 1;
             if inv {
@@ -268,8 +268,8 @@ impl Jit {
         if self.cold.contains(&key) {
             return None;
         }
-        if let Some(c) = self.blocks.get(&key) {
-            let (x, inv) = call_block(b, c);
+        if let Some((c, keep)) = self.blocks.get(&key) {
+            let (x, inv) = run_verified(b, c, keep.as_ref());
             self.ran += 1;
             if chain_measure_enabled()
                 && let BlockExit::Next(target) = x
@@ -307,9 +307,16 @@ impl Jit {
         };
         match backend::compile(&r) {
             Some(c) => {
-                self.blocks.insert(key, c);
-                let c = self.blocks.get(&key).expect("直前に挿入");
-                let (x, inv) = call_block(b, c);
+                let keep = if verify_enabled() {
+                    Some(r.clone())
+                } else {
+                    None
+                };
+                self.blocks.insert(key, (c, keep));
+                let (_, keep) = self.blocks.get(&key).expect("直前に挿入");
+                let keep = keep.as_ref().cloned();
+                let c = &self.blocks.get(&key).expect("直前に挿入").0;
+                let (x, inv) = run_verified(b, c, keep.as_ref());
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -325,6 +332,89 @@ impl Jit {
         self.interp += 1;
         polyisa_ir::exec(&r.ir, b, r.fall).into()
     }
+}
+
+/// POLYISA_JIT_VERIFY: コンパイル済みブロックの実行を IR 解釈と照合する
+/// 診断。state を snapshot し、compiled のあとに復元して IR 解釈を走らせ、
+/// ctrl outcome と state を比較する。ずれたら entry と差分を報告する。
+fn verify_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_VERIFY").is_some())
+}
+
+fn run_verified(
+    b: &mut InterpBackend,
+    c: &backend::Compiled,
+    ir: Option<&polyisa_ir::Recorded>,
+) -> (BlockExit, bool) {
+    let Some(rec) = ir else {
+        return call_block(b, c);
+    };
+    // Store を含むブロックは照合できない: compiled の store がメモリを
+    // 変えたあと IR 解釈が同じ番地を読むと入力がずれる。load-only の
+    // ブロックだけを照合する。
+    fn has_store(ops: &[polyisa_ir::Inst]) -> bool {
+        ops.iter().any(|o| match o {
+            polyisa_ir::Inst::Store { .. } => true,
+            polyisa_ir::Inst::If { t, f, .. } => has_store(t) || has_store(f),
+            _ => false,
+        })
+    }
+    if has_store(&rec.ir.ops) {
+        return call_block(b, c);
+    }
+    let pre = b.state.clone();
+    let (x, inv) = call_block(b, c);
+    let BlockExit::Next(mc_pc) = x else {
+        return (x, inv);
+    };
+    let mc_state = b.state.clone();
+    let mc_ctrl = b.ctrl;
+    // IR 解釈で同じ入力を走らせる
+    b.state.clone_from(&pre);
+    let ir_out = polyisa_ir::exec(&rec.ir, b, rec.fall);
+    let ir_pc = match ir_out {
+        polyisa_ir::IrOutcome::Next(pc) => pc,
+        _ => {
+            // IR 側が例外など: mc の結果を復元して続行
+            b.state.clone_from(&mc_state);
+            b.ctrl = mc_ctrl;
+            return (x, inv);
+        }
+    };
+    let mut diff = Vec::new();
+    if ir_pc != mc_pc {
+        diff.push(format!("ctrl: ir={ir_pc:#x} mc={mc_pc:#x}"));
+    }
+    for (off, (iv, mv)) in b.state.iter().zip(mc_state.iter()).enumerate() {
+        if iv != mv {
+            diff.push(format!("state[{off:#x}]: ir={iv:#x} mc={mv:#x}"));
+            if diff.len() > 8 {
+                break;
+            }
+        }
+    }
+    if !diff.is_empty() {
+        eprintln!(
+            "JIT VERIFY divergence at {:#x} (fall {:#x}):",
+            rec.entry, rec.fall
+        );
+        for d in &diff {
+            eprintln!("  {d}");
+        }
+        // 入力 state のダンプ（offline 再現用）。
+        let mut hex = String::new();
+        for (i, v) in pre.iter().enumerate() {
+            if *v != 0 {
+                hex.push_str(&format!("{i:#x}:{v:#x} "));
+            }
+        }
+        eprintln!("  pre: {hex}");
+    }
+    // mc の結果を復元して続行する（IR の store は同じ値なので無害）
+    b.state.clone_from(&mc_state);
+    b.ctrl = mc_ctrl;
+    (x, inv)
 }
 
 /// コンパイル済みブロックを実行し、`RtCtx` の出口を `BlockExit` にする。
@@ -621,13 +711,26 @@ mod fuzz_tests {
                         }
                         let cd = next_id;
                         next_id += 1;
+                        let cop = match rnd() % 10 {
+                            0 => Cmp::Eq,
+                            1 => Cmp::Ne,
+                            2 => Cmp::LtU,
+                            3 => Cmp::LtS,
+                            4 => Cmp::GtU,
+                            5 => Cmp::GtS,
+                            6 => Cmp::LeU,
+                            7 => Cmp::LeS,
+                            8 => Cmp::GeU,
+                            _ => Cmp::GeS,
+                        };
                         ops.push(Inst::Cmp {
                             d: cd,
-                            op: Cmp::Ne,
+                            op: cop,
                             a: ca,
                             b: cb,
                             w: wa,
                         });
+                        ids.push((cd, Wid::W1));
                         let d = next_id;
                         next_id += 1;
                         ops.push(Inst::Sel {
@@ -685,10 +788,12 @@ mod fuzz_tests {
                         }
                         let to = if wa == Wid::W32 { Wid::W64 } else { Wid::W32 };
                         let op = if to == Wid::W64 {
-                            if rnd() % 2 == 0 {
-                                polyisa_ir::Ext::Zext
-                            } else {
-                                polyisa_ir::Ext::Sext
+                            match rnd() % 3 {
+                                0 => polyisa_ir::Ext::Zext,
+                                1 => polyisa_ir::Ext::Sext,
+                                // 拡大方向の Trunc: IR では意味を持ちうる
+                                // 形で、codegen が from 幅で読むべき箇所。
+                                _ => polyisa_ir::Ext::Trunc,
                             }
                         } else {
                             polyisa_ir::Ext::Trunc
@@ -705,6 +810,21 @@ mod fuzz_tests {
                         ids.push((d, to));
                     }
                 }
+            }
+            // 末尾に Branch を 1〜2 本入れる（flags を読む制御フロー）。
+            // target は fall とは別の値。W1 の id があるときだけ。
+            let w1s: Vec<u32> = ids
+                .iter()
+                .filter(|(_, w)| *w == Wid::W1)
+                .map(|(i, _)| *i)
+                .collect();
+            let nbranches = if w1s.is_empty() { 0 } else { 1 + (rnd() % 2) };
+            for bi in 0..nbranches {
+                let c = w1s[(rnd() as usize) % w1s.len()];
+                ops.push(Inst::Branch {
+                    c,
+                    target: 0x200 + bi * 0x10,
+                });
             }
             let nw = next_id as usize;
             #[allow(clippy::needless_update)]
@@ -737,11 +857,24 @@ mod fuzz_tests {
                 want.set(StateRef::<W64>::from_offset(i * 8), x);
                 got.set(StateRef::<W64>::from_offset(i * 8), x);
             }
-            polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
+            let want_out = polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
             let Some(c) = backend::compile(&rec) else {
                 continue;
             };
-            call_block(&mut got, &c);
+            let (got_out, _) = call_block(&mut got, &c);
+            // ctrl outcome の比較 — Branch の判定が一致するか
+            let want_pc = match want_out {
+                polyisa_ir::IrOutcome::Next(pc) => pc,
+                _ => continue,
+            };
+            let got_pc = match got_out {
+                BlockExit::Next(pc) => pc,
+                _ => u64::MAX,
+            };
+            assert_eq!(
+                want_pc, got_pc,
+                "iter={it} ctrl: ir={want_pc:#x} mc={got_pc:#x}"
+            );
             for (i, _) in data.iter().enumerate() {
                 for bits in [32u32, 64] {
                     let mask = if bits == 32 { 0xffff_ffffu64 } else { u64::MAX };

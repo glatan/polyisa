@@ -812,6 +812,16 @@ impl Gen<'_> {
                     self.e.test_cond(c);
                     self.e.cmovcc(0x5, RAX, RCX);
                     self.e.mov_mr(RSP, slot(d) + 8, RAX);
+                } else if std::env::var_os("POLYISA_JIT_NOSEL").is_some() {
+                    // 診断: cmov を使わず分岐で選ぶ。
+                    self.e.test_cond(c);
+                    let els = self.e.jcc(0x4); // jz -> f
+                    self.e.vload(RAX, t, w);
+                    let done = self.e.jmp();
+                    self.e.patch(els);
+                    self.e.vload(RAX, f, w);
+                    self.e.patch(done);
+                    self.e.vstore(d, RAX, w);
                 } else {
                     self.e.vload(RAX, f, w);
                     self.e.vload(RCX, t, w);
@@ -833,7 +843,7 @@ impl Gen<'_> {
                         // 0 拡張は from 幅で読めば上位は 0。
                         Ext::Zext => self.e.vload(RAX, a, from),
                         Ext::Sext => self.e.vsload(RAX, a, from),
-                        Ext::Trunc => self.e.vload(RAX, a, to),
+                        Ext::Trunc => self.e.vload(RAX, a, from),
                     }
                     self.e.vstore(d, RAX, to);
                 }
@@ -1032,7 +1042,9 @@ impl Gen<'_> {
                 self.e.imul_rm(RAX, RSP, slot(b));
                 self.e.vstore(d, RAX, w);
             }
-            BinOp::Shl | BinOp::ShrL | BinOp::ShrA if w != Wid::W128 => {
+            BinOp::Shl | BinOp::ShrL | BinOp::ShrA
+                if w != Wid::W128 && std::env::var_os("POLYISA_JIT_NOSHIFT").is_none() =>
+            {
                 match op {
                     BinOp::ShrA => self.e.vsload(RAX, a, w),
                     _ => self.e.vload(RAX, a, w),
