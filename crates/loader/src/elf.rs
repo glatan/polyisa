@@ -254,6 +254,9 @@ pub fn load_segments_bias(
     bias: u64,
 ) -> Result<(), Error> {
     use polyisa_mem::{PAGE_SIZE, Perms, VirtAddr};
+    // 第1パス: 書き込み可能な写像で配置して内容を写す。正しい権限は
+    // 第2パスで絞る。セグメントごとの (base, count, 正しい権限) を貯める。
+    let mut segs: Vec<(u64, u64, Perms)> = Vec::new();
     for ph in phdrs {
         if ph.seg_type != 1 {
             continue;
@@ -275,8 +278,8 @@ pub fn load_segments_bias(
         if ph.flags & 1 != 0 {
             perms = Perms(perms.0 | Perms::X.0);
         }
-        // ロード時の書き込みのため W を足す。権限の絞り込みは後の段階で足す。
-        perms = Perms(perms.0 | Perms::W.0);
+        // ロード時の書き込みのため W を足す。権限の絞り込みは第2パスで行う。
+        let map_perms = Perms(perms.0 | Perms::W.0);
         let vaddr = ph.vaddr.checked_add(bias).ok_or(Error::Truncated)?;
         let base = vaddr & !(PAGE_SIZE - 1);
         let end = vaddr.checked_add(ph.memsz).ok_or(Error::Truncated)?;
@@ -286,13 +289,50 @@ pub fn load_segments_bias(
         if count == 0 {
             continue;
         }
-        mem.map(VirtAddr(base), count, perms)
+        mem.map(VirtAddr(base), count, map_perms)
             .map_err(|_| Error::Truncated)?;
         if ph.filesz > 0 {
             let src = &bytes[ph.offset as usize..end_off as usize];
             mem.write(VirtAddr(vaddr), src)
                 .map_err(|_| Error::Truncated)?;
         }
+        segs.push((base, count, perms));
+    }
+    // 第2パス: ページごとに全セグメントの正しい権限の和を取って絞る。
+    // ページを共有するセグメントがある場合は和集合になる。
+    let mut page_perms: std::collections::BTreeMap<u64, u8> = std::collections::BTreeMap::new();
+    for &(base, count, perms) in &segs {
+        for i in 0..count {
+            let e = page_perms.entry(base + i * PAGE_SIZE).or_insert(0);
+            *e |= perms.0;
+        }
+    }
+    // 連続する同権限のページをまとめて protect する。
+    let mut run_start: Option<u64> = None;
+    let mut run_perm = 0u8;
+    let mut run_len = 0u64;
+    for (page, perm) in page_perms {
+        match run_start {
+            Some(s) if perm == run_perm && page == s + run_len * PAGE_SIZE => {
+                run_len += 1;
+            }
+            Some(s) => {
+                mem.protect(VirtAddr(s), run_len, Perms(run_perm))
+                    .map_err(|_| Error::Truncated)?;
+                run_start = Some(page);
+                run_perm = perm;
+                run_len = 1;
+            }
+            None => {
+                run_start = Some(page);
+                run_perm = perm;
+                run_len = 1;
+            }
+        }
+    }
+    if let Some(s) = run_start {
+        mem.protect(VirtAddr(s), run_len, Perms(run_perm))
+            .map_err(|_| Error::Truncated)?;
     }
     Ok(())
 }
