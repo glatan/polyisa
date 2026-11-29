@@ -5774,12 +5774,64 @@ fn sys_lstat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 
 fn sys_newfstatat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    // AT_FDCWD+絶対パスのみ受ける点も実体側に寄せる。
-    sys.ensure_cwd();
-    let root = sys.guest_root.clone();
-    let cwd = sys.cwd.clone();
-    let exe = sys.exe_path.clone();
-    crate::x86::sys_newfstatat(&root, &cwd, &exe, env, cx)
+    // AT_FDCWD+絶対パスは従来の正規経路。AT_EMPTY_PATH と dirfd 相対は
+    // statx と同じく fd 由来の解決が要るのでここで引き当てる。
+    // fts 系の実プログラムは dirfd 相対で stat する。
+    const AT_EMPTY_PATH: u64 = 0x1000;
+    const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+    let dirfd = get64(env, cx.r_a);
+    let path_addr = get64(env, cx.r_b);
+    let stat_addr = get64(env, cx.r_c);
+    let flags = get64(env, cx.r_d);
+    let path_bytes = crate::x86::guest_c_string(env, path_addr).unwrap_or_default();
+    let is_empty = path_bytes.is_empty();
+    let is_relative = !path_bytes.starts_with('/');
+    if cx.is_at_fdcwd(dirfd) || (!is_relative && !is_empty) {
+        sys.ensure_cwd();
+        let root = sys.guest_root.clone();
+        let cwd = sys.cwd.clone();
+        let exe = sys.exe_path.clone();
+        return crate::x86::sys_newfstatat(&root, &cwd, &exe, env, cx);
+    }
+    let host_path: String = {
+        let fds = sys.fds.borrow();
+        let Some(file) = fds.file(dirfd as u32) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        let Some(base) = polyisa_host::fd_path(file) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        if is_empty && flags & AT_EMPTY_PATH != 0 {
+            base
+        } else {
+            format!("{base}/{path_bytes}")
+        }
+    };
+    let m = match if flags & AT_SYMLINK_NOFOLLOW != 0 {
+        std::fs::symlink_metadata(&host_path)
+    } else {
+        std::fs::metadata(&host_path)
+    } {
+        Ok(m) => m,
+        Err(e) => {
+            let no = match e.kind() {
+                std::io::ErrorKind::NotFound => ENOENT,
+                std::io::ErrorKind::PermissionDenied => EACCES,
+                _ => EINVAL,
+            };
+            set64(env, Gpr(0), cx.neg(no));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let st = crate::x86::stat_buf(&m, crate::x86::path_ino(&host_path), cx.is64);
+    if env.backend.mem.write(VirtAddr(stat_addr), &st).is_err() {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_statx(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
