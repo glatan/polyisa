@@ -7357,10 +7357,34 @@ fn sys_fstatfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
     sys_statfs(_sys, env, cx)
 }
 
-/// madvise(addr, len, advice)。助言は性能ヒントなので正しさに
-/// 影響しない。範囲検査なしの成功で返す（glibc/rustc の利用は
-/// 失敗を問題にしない）。
-fn sys_madvise(_sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
+/// madvise(addr, len, advice)。MADV_DONTNEED だけは内容を捨てる
+/// 意味論があるのでネイティブにゼロ化する。エミュレートされた memset
+/// に比べて桁違いに速く、jemalloc の probes が通って decommit の
+/// memset フォールバックを避けられる（rustc のような割当て主体の
+/// 負荷で効く）。それ以外の助言は性能ヒントなので成功で返す。
+fn sys_madvise(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    const MADV_DONTNEED: u64 = 4;
+    let addr = get64(env, cx.r_a);
+    let len = get64(env, cx.r_b);
+    let advice = get64(env, cx.r_c);
+    if advice == MADV_DONTNEED && len > 0 {
+        // チャンクごとにゼロを書く。巨大な len でもホスト側の確保は
+        // 定数で済む。書けない範囲（未写像）は助言なので気にしない。
+        let zeros = [0u8; 65536];
+        let mut off = 0u64;
+        while off < len {
+            let n = (len - off).min(zeros.len() as u64) as usize;
+            if env
+                .backend
+                .mem
+                .write(VirtAddr(addr + off), &zeros[..n])
+                .is_err()
+            {
+                break;
+            }
+            off += n as u64;
+        }
+    }
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
