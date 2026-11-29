@@ -405,6 +405,10 @@ pub enum ThreadWait {
     /// アドレスがそのまま待ち合わせのキーになる。`bitset` は
     /// FUTEX_WAIT_BITSET の起床選別で、素の WAIT では全ビット。
     Futex { addr: u64, bitset: u32 },
+    /// POSIX バイトレンジロック（F_SETLKW）の競合待ち。待ちの中身は
+    /// ABI 側が syscall の再実行で評価するので、ここでは合図だけを持つ。
+    /// ロック表が変化するたびに全件を起こして再評価させる。
+    Lock,
 }
 
 #[derive(Debug)]
@@ -484,6 +488,16 @@ impl GuestScheduler {
                     read: waiting_read,
                 }) if waiting == id && waiting_read == read
             ) {
+                thread.wait = None;
+            }
+        }
+    }
+
+    /// ロック待ちの全スレッドを起こす。起こされた側は syscall を
+    /// 再実行して競合を評価し直す。まだ競合するものはまた眠る。
+    pub fn unblock_locks(&mut self) {
+        for thread in &mut self.threads {
+            if matches!(thread.wait, Some(ThreadWait::Lock)) {
                 thread.wait = None;
             }
         }

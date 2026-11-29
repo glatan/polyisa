@@ -514,6 +514,8 @@ impl Linux {
                 self.flocks
                     .borrow_mut()
                     .release_file((st.dev, st.ino), owner);
+                // ロックが外れたかもしれないので待ち側を起こす。
+                self.queue.0.borrow_mut().meta.unblock_locks();
             }
         }
         let closed_targets = self.fds.borrow_mut().close_target(&target);
@@ -1015,6 +1017,9 @@ impl Linux {
                 }
                 polyisa_kernel::ThreadWait::Futex { addr, .. } => {
                     eprintln!("run: pid {} waits for futex {addr:#x}", id.0);
+                }
+                polyisa_kernel::ThreadWait::Lock => {
+                    eprintln!("run: pid {} waits for byte-range lock", id.0);
                 }
             }
         }
@@ -7944,12 +7949,26 @@ fn sys_fcntl_lock(
             set64(env, Gpr(0), 0);
         }
         _ => {
-            // F_SETLK/F_SETLKW。競合は EAGAIN。SETLKW のブロックは未対応で
-            // 同じ失敗を返す（エミュレータ内の競合相手は協調スレッドなので
-            // 素朴な待ちはデッドロックしうる。要になった時点で wait 経路へ）。
+            // F_SETLK/F_SETLKW。F_SETLK の競合は EAGAIN。F_SETLKW は
+            // スレッドを Lock 待ちに停めて、ロック表の変化で起こされるまで
+            // 協調スレッドへ譲る。pc を進めないので起床時に syscall が
+            // 再実行され、競合を評価し直す（パイプと同じ仕組み）。
+            // F_SETLKW(7)。dispatcher 側の定数と同じ値。
+            const F_SETLKW: u64 = 7;
             if conflict.is_some() {
-                set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN));
-                return Some(TrapOutcome::Handled);
+                if cmd != F_SETLKW {
+                    set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN));
+                    return Some(TrapOutcome::Handled);
+                }
+                let id = sys.ensure_self();
+                if sys.interrupt_blocked_syscall(env, cx.neg(crate::x86::EINTR), true) {
+                    return Some(TrapOutcome::Handled);
+                }
+                sys.queue.0.borrow_mut().meta.block(
+                    polyisa_kernel::ThreadId(id.0),
+                    polyisa_kernel::ThreadWait::Lock,
+                );
+                return Some(TrapOutcome::Blocked);
             }
             let kind = match l_type {
                 F_RDLCK => Some(false),
@@ -7958,6 +7977,9 @@ fn sys_fcntl_lock(
                 _ => None,
             };
             sys.flocks.borrow_mut().apply(key, owner, start, end, kind);
+            // unlock・downgrade を含むあらゆる表の変化で待ち側を起こす。
+            // 起こされた側は競合を再評価し、まだだめならまた眠る。
+            sys.queue.0.borrow_mut().meta.unblock_locks();
             set64(env, Gpr(0), 0);
         }
     }
