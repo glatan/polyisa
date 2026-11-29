@@ -360,10 +360,22 @@ fn run_verified(
             _ => false,
         })
     }
-    if has_store(&rec.ir.ops) {
-        return call_block(b, c);
-    }
+    let stores = has_store(&rec.ir.ops);
     let pre = b.state.clone();
+    let pre_ctrl = b.ctrl;
+    // store を含むブロックは IR を先に走らせる。compiled が先だと
+    // IR が store 済みのメモリを読んで入力がずれる。IR 先行なら
+    // compiled が同じ値を上書きするだけで済む（block 内で同番地の
+    // load-after-store があると偽陽性になりうるが、照合なしよりまし）。
+    let ir_first = if stores {
+        let out = polyisa_ir::exec(&rec.ir, b, rec.fall);
+        let post = b.state.clone();
+        b.state.clone_from(&pre);
+        b.ctrl = pre_ctrl;
+        Some((out, post))
+    } else {
+        None
+    };
     let (x, inv) = call_block(b, c);
     let BlockExit::Next(mc_pc) = x else {
         return (x, inv);
@@ -372,7 +384,13 @@ fn run_verified(
     let mc_ctrl = b.ctrl;
     // IR 解釈で同じ入力を走らせる
     b.state.clone_from(&pre);
-    let ir_out = polyisa_ir::exec(&rec.ir, b, rec.fall);
+    let (ir_out, ir_state) = match ir_first {
+        Some((o, post)) => (o, post),
+        None => {
+            let o = polyisa_ir::exec(&rec.ir, b, rec.fall);
+            (o, b.state.clone())
+        }
+    };
     let ir_pc = match ir_out {
         polyisa_ir::IrOutcome::Next(pc) => pc,
         _ => {
@@ -382,6 +400,8 @@ fn run_verified(
             return (x, inv);
         }
     };
+    // 比較では IR の post-state を使う（store 有りでは事前に取ってある）。
+    b.state.clone_from(&ir_state);
     let mut diff = Vec::new();
     if ir_pc != mc_pc {
         diff.push(format!("ctrl: ir={ir_pc:#x} mc={mc_pc:#x}"));

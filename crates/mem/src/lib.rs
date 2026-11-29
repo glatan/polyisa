@@ -292,8 +292,16 @@ impl AddressSpace {
         {
             return Err(MemError::OutOfMemory);
         }
+        let mut touches_code = perms.contains(Perms::X);
         for i in 0..count {
             let no = PageNo(base.0 / PAGE_SIZE + i);
+            // MAP_FIXED 等で既存のコードページを上書きする場合も
+            // 世代を進める必要がある。
+            if let Some(old) = self.pages.get(&no)
+                && (old.perms.contains(Perms::X) || old.frame.has_code)
+            {
+                touches_code = true;
+            }
             self.pages.insert(
                 no,
                 Entry {
@@ -303,16 +311,23 @@ impl AddressSpace {
                 },
             );
         }
-        self.invalidate_tlb();
+        // データ専用の mmap は世代に触れない。malloc 主体の負荷で
+        // ブロック鍵が毎回変わると JIT が再コンパイルに沈む。
+        self.invalidate_tlb_exec(touches_code);
         Ok(())
     }
 
     /// 範囲の写像を外す。
     pub fn unmap(&mut self, base: VirtAddr, count: u64) {
+        let mut had_code = false;
         for i in 0..count {
-            self.pages.remove(&PageNo(base.0 / PAGE_SIZE + i));
+            if let Some(e) = self.pages.remove(&PageNo(base.0 / PAGE_SIZE + i))
+                && (e.perms.contains(Perms::X) || e.frame.has_code)
+            {
+                had_code = true;
+            }
         }
-        self.invalidate_tlb();
+        self.invalidate_tlb_exec(had_code);
     }
 
     /// 写像済み範囲の許可を変える（mprotect 相当）。範囲はページ境界に
@@ -323,23 +338,30 @@ impl AddressSpace {
         if !base.0.is_multiple_of(PAGE_SIZE) {
             return Err(MemError::NotAligned);
         }
+        let mut touches_code = perms.contains(Perms::X);
         for i in 0..count {
             let entry = self
                 .pages
                 .get_mut(&PageNo(base.0 / PAGE_SIZE + i))
                 .ok_or(MemError::PageFault)?;
+            if entry.perms.contains(Perms::X) || entry.frame.has_code {
+                touches_code = true;
+            }
             entry.perms = perms;
         }
-        self.invalidate_tlb();
+        self.invalidate_tlb_exec(touches_code);
         Ok(())
     }
 
-    /// TLB の全項目を落とし世代を進める。構造変更で呼ぶ。
-    fn invalidate_tlb(&self) {
+    /// TLB の全項目を落とす。`exec` — 実行可能な内容に影響するとき —
+    /// なら世代も進める。構造変更で呼ぶ。
+    fn invalidate_tlb_exec(&self, exec: bool) {
         for e in self.tlb.borrow_mut().iter_mut() {
             *e = None;
         }
-        self.bump_generation();
+        if exec {
+            self.bump_generation();
+        }
     }
 
     /// バイト列を読む。未写像や許可不足ではエラーを返す。
