@@ -236,7 +236,9 @@ impl Jit {
         let mut total = 1u64;
         let mut exit = first;
         const CHAIN_CAP: u64 = 512;
-        while total < CHAIN_CAP {
+        // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
+        let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
+        while total < CHAIN_CAP && !nochain {
             let BlockExit::Next(target) = exit else {
                 break;
             };

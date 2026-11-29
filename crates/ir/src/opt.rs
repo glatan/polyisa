@@ -15,11 +15,25 @@ use crate::inst::{BinOp, Cvt, Ext, FpCmp, Id, Inst, Ir, TriOp, UnOp, Wid};
 
 /// ブロック内の最適化を全部行う。
 pub fn optimize(ir: &mut Ir) {
-    simplify(&mut ir.ops, &mut FoldCx::default());
-    let mut table = HashMap::new();
-    cse(&mut ir.ops, &mut table);
-    dse(&mut ir.ops, &mut HashMap::new());
-    dce(&mut ir.ops);
+    // POLYISA_OPT_MASK で pass を選べる（診断用）。bit0=simplify bit1=cse
+    // bit2=dse bit3=dce。未指定は全部。
+    let mask = std::env::var("POLYISA_OPT_MASK")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0xf);
+    if mask & 1 != 0 {
+        simplify(&mut ir.ops, &mut FoldCx::default());
+    }
+    if mask & 2 != 0 {
+        let mut table = HashMap::new();
+        cse(&mut ir.ops, &mut table);
+    }
+    if mask & 4 != 0 {
+        dse(&mut ir.ops, &mut HashMap::new());
+    }
+    if mask & 8 != 0 {
+        dce(&mut ir.ops);
+    }
 }
 
 // ---- 定数畳み込み + コピー伝播 + store-load forwarding ----
@@ -82,13 +96,23 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                 });
             }
             Inst::Get { d, off, w } => {
-                if let Some(&v) = last.get(&(off, w)) {
+                if std::env::var_os("POLYISA_OPT_NOFWD").is_none()
+                    && let Some(&v) = last.get(&(off, w))
+                {
                     cx.vals.insert(d, Val::A(v));
                 } else {
                     out.push(Inst::Get { d, off, w });
                 }
             }
             Inst::Set { off, w, v } => {
+                // 範囲の交差する既存エントリを全部消す。完全一致だけを
+                // 見ると、W32 で書いて W64 で読むような部分幅の交差で
+                // stale な値が転送される。
+                let end = off as u64 + u64::from(w.bytes());
+                last.retain(|(o2, w2), _| {
+                    let e2 = *o2 as u64 + u64::from(w2.bytes());
+                    e2 <= off as u64 || end <= *o2 as u64
+                });
                 last.insert((off, w), v);
                 out.push(Inst::Set { off, w, v });
             }
@@ -208,6 +232,11 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                     for i in &take {
                         match i {
                             Inst::Set { off, w, v } => {
+                                let end = *off as u64 + u64::from(w.bytes());
+                                last.retain(|(o2, w2), _| {
+                                    let e2 = *o2 as u64 + u64::from(w2.bytes());
+                                    e2 <= *off as u64 || end <= *o2 as u64
+                                });
                                 last.insert((*off, *w), *v);
                             }
                             Inst::If { .. } | Inst::GetIx { .. } | Inst::SetIx { .. } => {
@@ -243,6 +272,9 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
 
 /// 2 入力の畳み込み。畳めたら操作を返す（`Const` 化 or 畳めず素通しは None）。
 fn fold_bin(cx: &mut FoldCx, op: BinOp, w: Wid, a: Id, b: Id, d: Id) -> Option<Inst> {
+    if std::env::var_os("POLYISA_OPT_NOFOLD").is_some() {
+        return None;
+    }
     let (x, y) = (cx.konst(a), cx.konst(b));
     let m = w.mask();
     // FP は丸め環と fp_flags を持つので畳まない。mulh 系の

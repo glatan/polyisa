@@ -481,6 +481,8 @@ pub fn ext_w<B: Concrete>(b: &mut B, op: Ext, from: Wid, to: Wid, x: u128) -> u1
         }};
     }
     match (from, to) {
+        // 恒等変換は opt 前の IR に現れうる（opt が消す）。そのまま返す。
+        _ if from == to => x,
         (Wid::W8, Wid::W16) => m!(W8, W16),
         (Wid::W8, Wid::W32) => m!(W8, W32),
         (Wid::W8, Wid::W64) => m!(W8, W64),
