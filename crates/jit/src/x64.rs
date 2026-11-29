@@ -328,6 +328,14 @@ impl Em {
         self.u8(0xD3);
         self.u8(0xC0 | (kind & 7) << 3 | (r & 7));
     }
+    /// `shld d, s, cl` / `shrd d, s, cl`。d を s のビットで埋めながら
+    /// cl だけずらす。128 ビットシフトの構成要素。
+    fn shd_cl(&mut self, right: bool, d: u8, s: u8) {
+        self.rex(true, s, d);
+        self.u8(0x0F);
+        self.u8(if right { 0xAD } else { 0xA5 });
+        self.u8(0xC0 | (s & 7) << 3 | (d & 7));
+    }
     /// `sar r64, imm8`。
     fn sar_ri(&mut self, r: u8, v: u8) {
         self.rex(true, 7, r);
@@ -1054,6 +1062,66 @@ impl Gen<'_> {
 
     /// `Bin` のコード生成。
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
+        // W128 のシフト。カウントで 3 分岐: <64 は shld/shrd で跨ぎ
+        // ビットを運び、64〜127 は半分がそのまま移動、128 以上は 0。
+        // x86 のシフトはカウントを 6 ビットにマスクするので 64〜127 の
+        // 経路では引かずにそのまま cl を使える。
+        if matches!(op, BinOp::Shl | BinOp::ShrL) && w == Wid::W128 {
+            let right = op == BinOp::ShrL;
+            self.e.load(RCX, RSP, slot(b), Wid::W64, false);
+            self.e.load(RAX, RSP, slot(b) + 8, Wid::W64, false);
+            self.e.cmp_ri(RAX, 0);
+            let to_zero1 = self.e.jcc(0x5); // jne -> zero
+            self.e.cmp_ri(RCX, 128);
+            let to_zero2 = self.e.jcc(0x3); // jae -> zero
+            self.e.cmp_ri(RCX, 64);
+            let to_ge64 = self.e.jcc(0x3); // jae -> ge64
+            // c < 64: 跨ぎビットあり。
+            self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+            self.e.load(RDX, RSP, slot(a) + 8, Wid::W64, false);
+            if right {
+                // lo = (alo >> c) | (ahi << (64-c))、hi = ahi >> c。
+                self.e.shd_cl(true, RAX, RDX);
+                self.e.shift_cl(5, RDX);
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RDX, Wid::W64);
+            } else {
+                // hi = (ahi << c) | (alo >> (64-c))、lo = alo << c。
+                self.e.shd_cl(false, RDX, RAX);
+                self.e.shift_cl(4, RAX);
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RDX, Wid::W64);
+            }
+            let done1 = self.e.jmp();
+            // 64 <= c < 128: 半分がそのまま反対側へ。
+            self.e.patch(to_ge64);
+            self.e.load(
+                RAX,
+                RSP,
+                slot(a) + if right { 8 } else { 0 },
+                Wid::W64,
+                false,
+            );
+            self.e.shift_cl(if right { 5 } else { 4 }, RAX);
+            self.e.xor_rr(RDX, RDX);
+            if right {
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RDX, Wid::W64);
+            } else {
+                self.e.store(RSP, slot(d) + 8, RAX, Wid::W64);
+                self.e.store(RSP, slot(d), RDX, Wid::W64);
+            }
+            let done2 = self.e.jmp();
+            // c >= 128 またはカウント上位が非零: 0。
+            self.e.patch(to_zero1);
+            self.e.patch(to_zero2);
+            self.e.xor_rr(RAX, RAX);
+            self.e.store(RSP, slot(d), RAX, Wid::W64);
+            self.e.store(RSP, slot(d) + 8, RAX, Wid::W64);
+            self.e.patch(done1);
+            self.e.patch(done2);
+            return;
+        }
         // W128 の加減算は add/adc（sub/sbb）の連鎖。下位の CF を
         // 上位にそのまま繋げる。途中で host の旗を壊す命令を挟まない。
         if matches!(op, BinOp::Add | BinOp::Sub) && w == Wid::W128 {
