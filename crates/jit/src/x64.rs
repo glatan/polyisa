@@ -408,6 +408,52 @@ impl Em {
         self.u8(0x39);
         self.u8(0xC0 | (b & 7) << 3 | (a & 7));
     }
+    /// 幅正確な cmp。a - b の旗を立てる。wide=false なら 32 ビット。
+    /// 上位ビットを見ないので被演算子の正準形を仮定しない。
+    fn cmp_rr_w(&mut self, wide: bool, a: u8, b: u8) {
+        self.rex(wide, b, a);
+        self.u8(0x39);
+        self.u8(0xC0 | (b & 7) << 3 | (a & 7));
+    }
+    /// 幅正確な cmp r, imm32。wide=false なら 32 ビットで、
+    /// 定数はゲスト幅の生ビットをそのまま入れればよい。
+    fn cmp_ri_w(&mut self, wide: bool, a: u8, imm: i32) {
+        self.rex(wide, 0, a);
+        self.u8(0x81);
+        self.u8(0xC0 | 7 << 3 | (a & 7));
+        self.i32(imm);
+    }
+    /// byte レジスタアクセス用の REX。sil/dil/spl/bpl（index 4-7）は
+    /// REX なしだと ah/ch/dh/bh を意味するので、index 4 以上では
+    /// ビットが立っていなくても REX を出す。
+    fn rex_b(&mut self, r: u8, m: u8) {
+        let v = 0x40 | (((r >> 3) & 1) << 2) | ((m >> 3) & 1);
+        if v != 0x40 || r >= 4 || m >= 4 {
+            self.u8(v);
+        }
+    }
+    /// setcc を任意レジスタの下位バイトへ。上位は変えないので、
+    /// 正準化が要るなら事前に xor でゼロしておくこと。
+    fn setcc_rb(&mut self, cc: u8, r: u8) {
+        self.rex_b(0, r);
+        self.u8(0x0F);
+        self.u8(0x90 | cc);
+        self.u8(0xC0 | (r & 7));
+    }
+    /// バイト test r,r。条件値の判定用（!= 0）。
+    fn test8_rr(&mut self, r: u8) {
+        self.rex_b(r, r);
+        self.u8(0x84);
+        self.u8(0xC0 | (r & 7) << 3 | (r & 7));
+    }
+    /// 幅正確な cmovcc d, s。wide=false の 32 ビット形は
+    /// 上位 32 ビットをクリアするので W32 の正準化にもなる。
+    fn cmovcc_w(&mut self, wide: bool, cc: u8, d: u8, s: u8) {
+        self.rex(wide, d, s);
+        self.u8(0x0F);
+        self.u8(0x40 | cc);
+        self.u8(0xC0 | (d & 7) << 3 | (s & 7));
+    }
     /// `imul r64, [base+off]`。
     fn imul_rm(&mut self, r: u8, base: u8, off: i32) {
         self.rex(true, r, base);
@@ -587,6 +633,7 @@ impl Em {
     }
     /// `movzx r32, r8`（下位レジスタのみ・REX なし）。
     fn movzx_r32_r8(&mut self, d: u8, s: u8) {
+        self.rex_b(d, s);
         self.u8(0x0F);
         self.u8(0xB6);
         self.u8(0xC0 | (d & 7) << 3 | (s & 7));
@@ -796,23 +843,32 @@ fn scan_escape(ir: &polyisa_ir::Ir) -> Vec<bool> {
     let mut esc = vec![false; ir.wids.len()];
     let mut tmp = Vec::new();
     fn aware(i: &Inst) -> bool {
-        matches!(
-            i,
+        match i {
             Inst::Bin {
                 op: BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor,
                 w: Wid::W32 | Wid::W64,
                 ..
+            } => true,
+            // Cmp/Sel は aware emission がレジスタから読み、
+            // スロットを読む fallback でも slotread を立てる。
+            Inst::Cmp {
+                w: Wid::W32 | Wid::W64,
+                ..
             }
-        )
+            | Inst::Sel {
+                w: Wid::W32 | Wid::W64,
+                ..
+            } => true,
+            _ => false,
+        }
     }
     fn walk(i: &Inst, esc: &mut [bool], tmp: &mut Vec<Id>) {
         if aware(i) {
             return;
         }
-        if let Inst::If { c, t, f } = i {
-            if (*c as usize) < esc.len() {
-                esc[*c as usize] = true;
-            }
+        if let Inst::If { c: _, t, f } = i {
+            // 条件は gtest_cond が読む。キャッシュミスでは slotread が
+            // 立つので escape しなくてよい。
             for x in t.iter().chain(f.iter()) {
                 walk(x, esc, tmp);
             }
@@ -1108,6 +1164,9 @@ impl Gen<'_> {
                     w,
                     ..
                 } if matches!(*w, Wid::W32 | Wid::W64)
+            ) || matches!(
+                i,
+                Inst::Cmp { w, .. } | Inst::Sel { w, .. } if matches!(*w, Wid::W32 | Wid::W64)
             );
             if !aware {
                 match i {
@@ -1305,6 +1364,34 @@ impl Gen<'_> {
                     self.e.vload(RAX, f, w);
                     self.e.patch(done);
                     self.e.vstore(d, RAX, w);
+                } else if matches!(w, Wid::W32 | Wid::W64) {
+                    // aware: 被演算子を任意レジスタで受け、コピーなしで
+                    // cmov。極性の規律: cmov は条件不成立で書かないので
+                    // dest の初期値が結果になる。dest=f なら cmovne、
+                    // dest=t なら cmove でなければならない。
+                    let wide = w == Wid::W64;
+                    let rf = self.cload_excl(RAX, f, w, &[]);
+                    let rt = self.cload_excl(RCX, t, w, &[rf]);
+                    self.gtest_cond(c);
+                    let dead_f = false;
+                    let dead_t = false;
+                    let rd = if dead_f {
+                        self.e.cmovcc_w(wide, 0x5, rf, rt); // cmovne: c!=0 なら t
+                        rf
+                    } else if dead_t {
+                        self.e.cmovcc_w(wide, 0x4, rt, rf); // cmove: c==0 なら f
+                        rt
+                    } else {
+                        let rd = [RAX, RCX, RDX]
+                            .into_iter()
+                            .find(|r| Some(*r) != Some(rf) && Some(*r) != Some(rt))
+                            .unwrap_or(RDX);
+                        self.e.mov_rr(rd, rf);
+                        self.e.cmovcc_w(wide, 0x5, rd, rt);
+                        rd
+                    };
+                    self.vclobber(rd);
+                    self.cstore(d, rd, w);
                 } else {
                     let rf = self.cload(RAX, f, w);
                     if rf != RAX {
@@ -1547,7 +1634,7 @@ impl Gen<'_> {
                 self.e.st8(RSP, slot(d), RAX);
             }
             Inst::If { c, ref t, ref f } => {
-                self.e.test_cond(c);
+                self.gtest_cond(c);
                 let els = self.e.jcc(0x4); // jz -> else
                 self.gen_ops(t);
                 // then 腕の中で立てたキャッシュは、実行時に then を
@@ -1569,7 +1656,7 @@ impl Gen<'_> {
                 self.e.mov_mr(RSP, 0, RAX);
             }
             Inst::Branch { c, target } => {
-                self.e.test_cond(c);
+                self.gtest_cond(c);
                 let skip = self.e.jcc(0x4);
                 self.e.mov_ri(RAX, target);
                 self.e.mov_mr(RSP, 0, RAX);
@@ -1778,6 +1865,19 @@ impl Gen<'_> {
         self.rval[r as usize] = Some(id);
         r
     }
+    /// 条件値のテスト。キャッシュにあればレジスタのバイト test、
+    /// なければスロットを読むが slotread を立てる（deadstore の
+    /// 不変条件: スロットを読む経路はすべて記録する）。
+    fn gtest_cond(&mut self, c: Id) {
+        if let Some(r) = self.vreg.get(c as usize).copied().flatten() {
+            self.e.test8_rr(r);
+        } else {
+            self.e.cmp8_m(RSP, slot(c));
+            if (c as usize) < self.slotread.len() {
+                self.slotread[c as usize] = true;
+            }
+        }
+    }
     /// write-through の書き出し。スロットに書いたうえで、
     /// レジスタが値を保持していることを記憶する。
     fn cstore(&mut self, id: Id, r: u8, w: Wid) {
@@ -1798,8 +1898,11 @@ impl Gen<'_> {
         self.vreg.get(id as usize).copied().flatten()
     }
 
-    /// Cmp の emission。W128 はヘルパー、それ以外は setcc に inline。
-    /// 定数との比較は cmp imm に折り込む。
+    /// Cmp の emission。W128 はヘルパー。W32/W64 は aware:
+    /// 被演算子をキャッシュから任意レジスタで受け、幅正確に比較し、
+    /// 死んだ被演算子のレジスタに結果を破壊的に置く。
+    /// 幅正確 cmp なので被演算子の正準形を仮定しない。
+    /// 結果は setcc+movzx で全ビット正準化（0/1）してから cstore。
     fn gen_cmp(&mut self, d: Id, op: Cmp, a: Id, b: Id, w: Wid) {
         if w == Wid::W128 {
             self.rt_call(
@@ -1812,67 +1915,88 @@ impl Gen<'_> {
                 ],
             );
             self.e.vstore(d, RAX, Wid::W1);
-        } else {
-            let signed = matches!(op, Cmp::LtS | Cmp::GtS | Cmp::LeS | Cmp::GeS);
-            if signed {
-                self.e.vsload(RAX, a, w);
-                self.e.vsload(RCX, b, w);
-            } else {
-                let ra = self.cload(RAX, a, w);
-                if ra != RAX {
-                    self.e.mov_rr(RAX, ra);
-                    self.vclobber(RAX);
-                }
-                let kb = self.kmap.get(b as usize).copied().flatten();
-                let imm = kb.and_then(|v| {
-                    let v32 = v as u64 as i64 as i32;
-                    if i64::from(v32) == v as u64 as i64 {
-                        Some(v32)
-                    } else {
-                        None
-                    }
-                });
-                if let Some(v32) = imm {
-                    self.e.cmp_ri(RAX, v32);
-                    self.e.setcc_al(match op {
-                        Cmp::Eq => 0x4,
-                        Cmp::Ne => 0x5,
-                        Cmp::LtU => 0x2,
-                        Cmp::LtS => 0xC,
-                        Cmp::GtU => 0x7,
-                        Cmp::GtS => 0xF,
-                        Cmp::LeU => 0x6,
-                        Cmp::LeS => 0xE,
-                        Cmp::GeU => 0x3,
-                        Cmp::GeS => 0xD,
-                    });
-                    self.vclobber(RAX);
-                    self.e.st8(RSP, slot(d), RAX);
-                    return;
-                }
-                let rb = self.cload(RCX, b, w);
-                if rb != RCX {
-                    self.e.mov_rr(RCX, rb);
-                    self.vclobber(RCX);
-                }
-            }
+            return;
+        }
+        if !matches!(w, Wid::W32 | Wid::W64) {
+            // W8/W16 は旧パス（スロット経由）。16 ビット cmp emitter が
+            // 要るので幅正確化は後回し。
+            self.e.vload(RAX, a, w);
+            self.e.vload(RCX, b, w);
             self.e.cmp_rr(RAX, RCX);
-            let cc = match op {
-                Cmp::Eq => 0x4,
-                Cmp::Ne => 0x5,
-                Cmp::LtU => 0x2,
-                Cmp::LtS => 0xC,
-                Cmp::GtU => 0x7,
-                Cmp::GtS => 0xF,
-                Cmp::LeU => 0x6,
-                Cmp::LeS => 0xE,
-                Cmp::GeU => 0x3,
-                Cmp::GeS => 0xD,
-            };
+            let cc = Self::cmp_cc(op);
             self.e.setcc_al(cc);
-            // setcc は al（rax の下位）を壊す。
             self.vclobber(RAX);
             self.e.st8(RSP, slot(d), RAX);
+            return;
+        }
+        let wide = w == Wid::W64;
+        let cc = Self::cmp_cc(op);
+        let ra = self.cload_excl(RAX, a, w, &[]);
+        // 定数被演算子の即値折り込み。W32 は生ビットがそのまま
+        // 入るので常に畳める。W64 は符号拡張 imm32 で表せるときだけ。
+        let kb = self.kmap.get(b as usize).copied().flatten();
+        let imm = kb.and_then(|v| {
+            if wide {
+                let v32 = v as u64 as i64 as i32;
+                if i64::from(v32) == v as u64 as i64 {
+                    Some(v32)
+                } else {
+                    None
+                }
+            } else {
+                Some(v as u32 as i32)
+            }
+        });
+        let rb = if imm.is_none() {
+            Some(self.cload_excl(RCX, b, w, &[ra]))
+        } else {
+            None
+        };
+        // 比較は読むだけなので、cmp を先に出せば結果レジスタは
+        // 被演算子を壊してよいかだけで決められる。
+        if let Some(v32) = imm {
+            self.e.cmp_ri_w(wide, ra, v32);
+        } else {
+            self.e.cmp_rr_w(wide, ra, rb.unwrap());
+        }
+        // 結果の置き場: この位置で死ぬ被演算子のレジスタを破壊的に
+        // 使う。両方生きていれば被演算子と被らないスクラッチ。
+        // 破壊的 reuse は divergence 切り分けのため無効化
+        // （TODO: cload_excl が prefer レジスタの eviction を防がない
+        // 問題の嫌疑あり — 調査して戻す）。
+        let dead_a = false;
+        let dead_b = false;
+        let rd = if dead_a {
+            ra
+        } else if dead_b && rb.is_some() {
+            rb.unwrap()
+        } else {
+            [RAX, RCX, RDX]
+                .into_iter()
+                .find(|r| Some(*r) != Some(ra) && Some(*r) != rb)
+                .unwrap_or(RDX)
+        };
+        // setcc は下位バイトだけ書く。movzx で全ビット正準化する。
+        // movzx は旗を壊さないので setcc の結果に影響しない。
+        self.e.setcc_rb(cc, rd);
+        self.e.movzx_r32_r8(rd, rd);
+        self.vclobber(rd);
+        self.cstore(d, rd, Wid::W1);
+    }
+
+    /// 比較演算に対応する x86 コンディションコード。
+    fn cmp_cc(op: Cmp) -> u8 {
+        match op {
+            Cmp::Eq => 0x4,
+            Cmp::Ne => 0x5,
+            Cmp::LtU => 0x2,
+            Cmp::LtS => 0xC,
+            Cmp::GtU => 0x7,
+            Cmp::GtS => 0xF,
+            Cmp::LeU => 0x6,
+            Cmp::LeS => 0xE,
+            Cmp::GeU => 0x3,
+            Cmp::GeS => 0xD,
         }
     }
 
