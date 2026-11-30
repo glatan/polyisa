@@ -1550,9 +1550,16 @@ impl Gen<'_> {
                 self.e.test_cond(c);
                 let els = self.e.jcc(0x4); // jz -> else
                 self.gen_ops(t);
+                // then 腕の中で立てたキャッシュは、実行時に then を
+                // 通ったときだけロードが行われる。コンパイル時の状態を
+                // そのまま else 腕・合流へ持ち越すと、通っていない経路で
+                // 「レジスタにあるはず」の値が入っていない。腕の境界と
+                // 合流で落とす（write-through なので落とすだけで正しい）。
+                self.vflush();
                 let end = self.e.jmp();
                 self.e.patch(els);
                 self.gen_ops(f);
+                self.vflush();
                 self.e.patch(end);
             }
             Inst::Jump { v } => {
