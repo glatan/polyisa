@@ -22791,14 +22791,32 @@ mod tests {
     fn jit_invalid_lock_raises_ud_instead_of_executing() {
         // lock mov eax,[eax] はメモリ宛て RMW ではないので #UD。
         // legacy decoder が接頭辞を捨てて実行する経路と分離できていることを、
-        // JIT 側でも確認する。
-        let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
-        let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
-        env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
-        env.backend
-            .mem
-            .write(VirtAddr(0x1000), &[0xF0, 0x8B, 0x00])
-            .unwrap();
+        // JIT 側でも確認する。#UD は Linux パーソナリティで SIGILL に
+        // 変換され、ゲストはシグナルで終了する（interp も同じ）。
+        let mk = || {
+            let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
+            let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+            env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+            env.backend
+                .mem
+                .write(VirtAddr(0x1000), &[0xF0, 0x8B, 0x00])
+                .unwrap();
+            env
+        };
+        // インタプリタの結果を正とする。
+        let mut env = mk();
+        let mut sys = Linux::x86_64();
+        let interp = run_mode_ex(
+            &mut env,
+            0x1000,
+            &mut sys,
+            4,
+            true,
+            polyisa_guest_x86::DEFAULT_FEATS,
+            &polyisa_guest_x86::DEFAULT_PARAMS,
+        );
+        assert!(matches!(interp, Outcome::Exit(4)), "interp: {interp:?}");
+        let mut env = mk();
         let mut sys = Linux::x86_64();
         let mut jit = polyisa_jit::Jit::new();
         jit.set_threshold(1);
@@ -22812,7 +22830,7 @@ mod tests {
             &polyisa_guest_x86::DEFAULT_PARAMS,
             &mut jit,
         );
-        assert!(matches!(out, Outcome::Unimplemented { .. }), "{out:?}");
+        assert_eq!(out, interp, "jit は interp と同じ結末のはず");
     }
 
     /// 差分テスト用の環境。コードは 0x1000（RWX）、データ/スタックは

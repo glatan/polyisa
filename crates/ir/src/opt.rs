@@ -317,6 +317,16 @@ impl FoldCx {
 fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
     let mut last: LastSet = HashMap::new();
     let mut out = Vec::with_capacity(ops.len());
+    // 値 id から定義操作への写像。合成イディオム（2 つの 32 ビット半分を
+    // zext+shl+or で 64 ビットに継ぐ形）の検出に使う。再帰する If の
+    // 枝内では呼び出しごとに作り直す。
+    let orig = ops.clone();
+    let mut defs: HashMap<Id, &Inst> = HashMap::new();
+    for i in &orig {
+        for d in outs(i) {
+            defs.insert(d, i);
+        }
+    }
     for i in ops.drain(..) {
         // オペランドの Id を置き換える。
         let mut i = i;
@@ -447,7 +457,27 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                 None if from == to => {
                     cx.vals.insert(d, Val::A(a));
                 }
-                None => out.push(Inst::Ext { d, op, a, from, to }),
+                None => {
+                    // 合成の打ち消し: `trunc(or(shl(zext(hi),32), zext(lo)))`
+                    // は元の lo に、`trunc(shr(同,32))` は元の hi に戻る。
+                    // x86-64 の半分レジスタ合成を読み直す形がこれに当たり、
+                    // 消えた合成は dce が掃く。
+                    let mut aliased = false;
+                    if op == Ext::Trunc && from == Wid::W64 && to == Wid::W32 {
+                        if let Some((lo, hi)) = synth_halves(&defs, cx, a) {
+                            cx.vals.insert(d, Val::A(lo));
+                            aliased = true;
+                            let _ = hi;
+                        } else if let Some((lo, hi)) = shr32_synth_halves(&defs, cx, a) {
+                            let _ = lo;
+                            cx.vals.insert(d, Val::A(hi));
+                            aliased = true;
+                        }
+                    }
+                    if !aliased {
+                        out.push(Inst::Ext { d, op, a, from, to });
+                    }
+                }
             },
             Inst::Cvt { .. } => out.push(i),
             Inst::GetIx { .. } | Inst::SetIx { .. } => {
@@ -503,6 +533,64 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
         }
     }
     *ops = out;
+}
+
+/// `id` が 2 つの 32 ビット半分の合成 `or(shl(zext(hi),32), zext(lo))`
+/// なら半分の元の値 id（lo, hi）を返す。オペランドの順は問わない。
+fn synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
+    let zext32 = |x: Id| -> Option<Id> {
+        match defs.get(&x)? {
+            Inst::Ext {
+                op: Ext::Zext,
+                a,
+                from: Wid::W32,
+                to: Wid::W64,
+                ..
+            } => Some(*a),
+            _ => None,
+        }
+    };
+    if let Inst::Bin {
+        op: BinOp::Or,
+        a,
+        b,
+        w: Wid::W64,
+        ..
+    } = defs.get(&id)?
+    {
+        // 片側が shl(zext(hi), 32)、もう片側が zext(lo) の形を両順で試す。
+        for (sh, other) in [(*a, *b), (*b, *a)] {
+            if let Inst::Bin {
+                op: BinOp::Shl,
+                a: sa,
+                b: sb,
+                w: Wid::W64,
+                ..
+            } = defs.get(&sh)?
+                && cx.konst(*sb) == Some(32)
+                && let (Some(hi), Some(lo)) = (zext32(*sa), zext32(other))
+            {
+                return Some((lo, hi));
+            }
+        }
+    }
+    None
+}
+
+/// `id` が `shr(合成, 32)`（合成の上位取り出し）なら半分の元の値 id を返す。
+fn shr32_synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
+    if let Inst::Bin {
+        op: BinOp::ShrL,
+        a,
+        b,
+        w: Wid::W64,
+        ..
+    } = defs.get(&id)?
+        && cx.konst(*b) == Some(32)
+    {
+        return synth_halves(defs, cx, *a);
+    }
+    None
 }
 
 /// 2 入力の畳み込み。畳めたら操作を返す（`Const` 化 or 畳めず素通しは None）。
@@ -1009,12 +1097,44 @@ mod tests {
             self.ir.ops.push(Inst::Get { d, off, w });
             d
         }
+        fn ext(&mut self, op: Ext, a: Id, from: Wid, to: Wid) -> Id {
+            let d = self.ir.def(to);
+            self.ir.ops.push(Inst::Ext { d, op, a, from, to });
+            d
+        }
         fn set(&mut self, off: u32, w: Wid, v: Id) {
             self.ir.ops.push(Inst::Set { off, w, v });
         }
         fn push(&mut self, i: Inst) {
             self.ir.ops.push(i);
         }
+    }
+
+    #[test]
+    fn synth_idiom_cancel() {
+        let mut b = Bld::new();
+        let lo = b.get(8, Wid::W32);
+        let zlo = b.ext(Ext::Zext, lo, Wid::W32, Wid::W64);
+        let hi = b.get(48, Wid::W32);
+        let zhi = b.ext(Ext::Zext, hi, Wid::W32, Wid::W64);
+        let c32 = b.konst(Wid::W64, 32);
+        let sh = b.bin(BinOp::Shl, Wid::W64, zhi, c32);
+        let syn = b.bin(BinOp::Or, Wid::W64, sh, zlo);
+        let tlo = b.ext(Ext::Trunc, syn, Wid::W64, Wid::W32);
+        let shr = b.bin(BinOp::ShrL, Wid::W64, syn, c32);
+        let thi = b.ext(Ext::Trunc, shr, Wid::W64, Wid::W32);
+        b.set(24, Wid::W32, tlo);
+        b.set(64, Wid::W32, thi);
+        let mut ir = b.ir;
+        optimize(&mut ir);
+        eprintln!("ops: {:?}", ir.ops);
+        // 合成が打ち消されれば shl は残らない
+        let shl = ir
+            .ops
+            .iter()
+            .filter(|i| matches!(i, Inst::Bin { op: BinOp::Shl, .. }))
+            .count();
+        assert_eq!(shl, 0, "synthesis should be cancelled: {:?}", ir.ops);
     }
 
     #[test]
