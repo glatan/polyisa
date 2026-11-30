@@ -403,6 +403,33 @@ impl Backend for IrBackend {
         self.def_emit(w, |d| Inst::Sel { d, c, t, f, w })
     }
 
+    fn x86_alu_flags<W: Width>(
+        &mut self,
+        kind: u8,
+        ef: StateRef<W32>,
+        x: IrVal,
+        y: IrVal,
+        v: IrVal,
+    ) {
+        // 融合 op は新ビット（OSZPCA の範囲）だけを返し、
+        // 併合は通常の IR で書く。こうすると flags_chain が
+        // 連鎖を切断でき、死んだ旗更新ごと融合 op を消せる。
+        let old = self.get(ef);
+        let w = Wid::of::<W>();
+        let bits = self.def_emit(Wid::W32, |d| Inst::FlagsX86 {
+            d,
+            kind,
+            x,
+            y,
+            v,
+            w,
+        });
+        let mask = self.konst::<W32>(!0x8D5);
+        let cleared = self.and::<W32>(old, mask);
+        let f = self.or::<W32>(cleared, bits);
+        self.set(ef, f);
+    }
+
     fn load<W: Width>(&mut self, addr: IrVal, acc: Access) -> Result<IrVal, IrExit> {
         self.mem::<W>(|d, pc, next| Inst::Load {
             d,

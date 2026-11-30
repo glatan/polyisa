@@ -232,6 +232,17 @@ pub enum Inst {
     },
     /// `c ? t : f`。
     Sel { d: Id, c: Id, t: Id, f: Id, w: Wid },
+    /// x86 ALU 旗の融合計算。`kind` は 0=add・1=sub・2=logic で、
+    /// x/y/v は w 幅の被演算子と結果。出力は 6 旗
+    /// （CF/OF/AF/SF/ZF/PF）だけを立てた W32（他ビットは 0）。
+    FlagsX86 {
+        d: Id,
+        kind: u8,
+        x: Id,
+        y: Id,
+        v: Id,
+        w: Wid,
+    },
     /// 幅の変換。
     Ext {
         d: Id,

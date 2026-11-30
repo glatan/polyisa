@@ -359,6 +359,94 @@ pub trait Backend {
     fn cmp<W: Width>(&mut self, op: Cmp, a: Self::V<W>, b: Self::V<W>) -> Self::B;
     fn select<W: Width>(&mut self, c: Self::B, t: Self::V<W>, f: Self::V<W>) -> Self::V<W>;
 
+    /// x86 系の ALU 旗更新。`kind` は 0=add・1=sub・2=logic で、
+    /// (x op y = v) の 6 旗（CF/OF/AF/SF/ZF/PF）を `ef` の指す
+    /// フラグレジスタに反映する。既定はビット演算での展開で、
+    /// IR backend は融合 op として記録し JIT が速く実行できる。
+    /// logic は CF/OF/AF=0 で SZP だけを v から立てる。
+    fn x86_alu_flags<W: Width>(
+        &mut self,
+        kind: u8,
+        ef: StateRef<W32>,
+        x: Self::V<W>,
+        y: Self::V<W>,
+        v: Self::V<W>,
+    ) {
+        const CF: u32 = 0x1;
+        const PF: u32 = 0x4;
+        const AF: u32 = 0x10;
+        const ZF: u32 = 0x40;
+        const SF: u32 = 0x80;
+        const OF: u32 = 0x800;
+        const OSZPCA: u32 = OF | SF | ZF | AF | PF | CF;
+        let pick = |b: &mut Self, c: Self::B, bit: u32| -> Self::V<W32> {
+            let t = b.konst::<W32>(bit);
+            let f = b.konst::<W32>(0);
+            b.select::<W32>(c, t, f)
+        };
+        let zero = self.konst::<W>(W::from_u128(0));
+        let old: Self::V<W32> = self.get(ef);
+        // CF/OF/AF。
+        let (cf, of, af) = if kind == 2 {
+            let z32 = self.konst::<W32>(0);
+            (z32, z32, z32)
+        } else {
+            let cf_take = if kind == 0 {
+                self.cmp::<W>(Cmp::LtU, v, x)
+            } else {
+                self.cmp::<W>(Cmp::LtU, x, y)
+            };
+            let cf = pick(self, cf_take, CF);
+            let (a, c2) = if kind == 0 {
+                (self.xor::<W>(x, v), self.xor::<W>(y, v))
+            } else {
+                (self.xor::<W>(x, y), self.xor::<W>(x, v))
+            };
+            let s = self.and::<W>(a, c2);
+            let n_top = self.konst::<W>(W::from_u128((W::BITS - 1) as u128));
+            let s_top = self.shr_l::<W>(s, n_top);
+            let of_take = self.cmp::<W>(Cmp::Ne, s_top, zero);
+            let of = pick(self, of_take, OF);
+            // AF: (x ^ y ^ v) の bit4。
+            let t = self.xor::<W>(x, y);
+            let u = self.xor::<W>(t, v);
+            let nib_mask = self.konst::<W>(W::from_u128(AF as u128));
+            let nib = self.and::<W>(u, nib_mask);
+            let af_take = self.cmp::<W>(Cmp::Ne, nib, zero);
+            let af = pick(self, af_take, AF);
+            (cf, of, af)
+        };
+        // SZP。SF は上位ビット、ZF はゼロ、PF は低 8 ビットの偶パリティ。
+        let top_mask = self.konst::<W>(W::from_u128(1u128 << (W::BITS - 1)));
+        let top = self.and::<W>(v, top_mask);
+        let sf_take = self.cmp::<W>(Cmp::Ne, top, zero);
+        let sf = pick(self, sf_take, SF);
+        let zf_take = self.cmp::<W>(Cmp::Eq, v, zero);
+        let zf = pick(self, zf_take, ZF);
+        let ff = self.konst::<W>(W::from_u128(0xff));
+        let mut px = self.and::<W>(v, ff);
+        for sh in [4u32, 2, 1] {
+            let n = self.konst::<W>(W::from_u128(sh as u128));
+            let y2 = self.shr_l::<W>(px, n);
+            px = self.xor::<W>(px, y2);
+        }
+        let one = self.konst::<W>(W::from_u128(1));
+        let parity = self.and::<W>(px, one);
+        // 偶パリティで立つのはビットが偶数個のとき — x&1==0 が PF。
+        let pf_take = self.cmp::<W>(Cmp::Eq, parity, zero);
+        let pf = pick(self, pf_take, PF);
+        // 併合。
+        let clear_mask = self.konst::<W32>(!OSZPCA);
+        let mut f = self.and::<W32>(old, clear_mask);
+        f = self.or::<W32>(f, cf);
+        f = self.or::<W32>(f, of);
+        f = self.or::<W32>(f, af);
+        f = self.or::<W32>(f, sf);
+        f = self.or::<W32>(f, zf);
+        f = self.or::<W32>(f, pf);
+        self.set(ef, f);
+    }
+
     // メモリ
     fn load<W: Width>(&mut self, addr: Self::V<W64>, acc: Access)
     -> Result<Self::V<W>, Self::Exit>;

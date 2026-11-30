@@ -438,6 +438,63 @@ impl Em {
         self.u8(0x31);
         self.u8(0xC0 | (b & 7) << 3 | (a & 7));
     }
+
+    /// `add/sub r, [base+off]`。`wide` で REX.W、さもなくば 32 ビット。
+    /// opcode は add=0x03・sub=0x2B。
+    fn alu_rm_w(&mut self, wide: bool, opcode: u8, r: u8, base: u8, off: i32) {
+        if wide {
+            self.rex(true, r, base);
+        }
+        self.u8(opcode);
+        self.rm_mem(r, base, off);
+    }
+    /// `test r, r`（wide/32 ビット）。
+    fn test_rr_w(&mut self, wide: bool, r: u8) {
+        if wide {
+            self.rex(true, r, r);
+        }
+        self.u8(0x85);
+        self.u8(0xC0 | (r & 7) << 3 | (r & 7));
+    }
+    /// `lahf`。ah に SF:ZF:0:AF:0:PF:1:CF を読む。
+    fn lahf(&mut self) {
+        self.u8(0x9F);
+    }
+    /// `setcc r8`（下位バイトレジスタのみ）。
+    fn setcc_r(&mut self, cc: u8, r: u8) {
+        self.u8(0x0F);
+        self.u8(0x90 | cc);
+        self.u8(0xC0 | (r & 7));
+    }
+    /// `movzx r32, r8`（下位レジスタのみ・REX なし）。
+    fn movzx_r32_r8(&mut self, d: u8, s: u8) {
+        self.u8(0x0F);
+        self.u8(0xB6);
+        self.u8(0xC0 | (d & 7) << 3 | (s & 7));
+    }
+    /// `movzx eax, ah` — 上位バイト専用の特別形。
+    fn movzx_eax_ah(&mut self) {
+        self.u8(0x0F);
+        self.u8(0xB6);
+        self.u8(0xC4);
+    }
+    /// `shl r32, imm8`。
+    fn shl_ri32(&mut self, r: u8, v: u8) {
+        self.u8(0xC1);
+        self.u8(0xC0 | 4 << 3 | (r & 7));
+        self.u8(v);
+    }
+    /// `and r32, imm32`。
+    fn and_ri32(&mut self, r: u8, v: i32) {
+        self.u8(0x81);
+        self.u8(0xC0 | 4 << 3 | (r & 7));
+        self.i32(v);
+    }
+    /// `or r32, r32`。
+    fn or_rr32(&mut self, a: u8, b: u8) {
+        self.u8(0x09);
+        self.u8(0xC0 | (b & 7) << 3 | (a & 7));
+    }
     fn push(&mut self, r: u8) {
         if r >= 8 {
             self.u8(0x41);
@@ -779,6 +836,14 @@ impl Gen<'_> {
                 }
             }
             Inst::Bin { d, op, a, b, w } => self.gen_bin(d, op, a, b, w),
+            Inst::FlagsX86 {
+                d,
+                kind,
+                x,
+                y,
+                v,
+                w,
+            } => self.gen_flags_x86(d, kind, x, y, v, w),
             Inst::Tri { d, a, b, c, w, .. } => {
                 self.rt_call(
                     rt::rt_tri as *const (),
@@ -1268,6 +1333,38 @@ impl Gen<'_> {
     }
 
     /// `Bin` のコード生成。
+    /// x86 融合旗 op。被演算子でホストの算術を再実行し、
+    /// ホストの旗を lahf/seto で抽出する。x86-on-x86 では
+    /// 旗の意味が一致するので、IR での数十命令の展開が
+    /// 十数命令の抜き出しで済む。出力は 6 旗のビットだけで、
+    /// 旧フラグとの併合は IR 側の通常の命令が行う
+    /// （併合を IR に残すと flags_chain が連鎖を切断できる）。
+    /// W32/W64 のみ。logic の AF はホストでは不定なのでマスクで外す。
+    fn gen_flags_x86(&mut self, d: Id, kind: u8, x: Id, y: Id, v: Id, w: Wid) {
+        let wide = w == Wid::W64;
+        let xv = if kind == 2 { v } else { x };
+        if wide {
+            self.e.mov_rm(RCX, RSP, slot(xv));
+        } else {
+            self.e.mov_rm32(RCX, RSP, slot(xv));
+        }
+        match kind {
+            0 => self.e.alu_rm_w(wide, 0x03, RCX, RSP, slot(y)), // add
+            1 => self.e.alu_rm_w(wide, 0x2B, RCX, RSP, slot(y)), // sub
+            _ => self.e.test_rr_w(wide, RCX),
+        }
+        // 旗を抜き出す。ah = SF:ZF:0:AF:0:PF:1:CF。
+        self.e.lahf();
+        self.e.setcc_r(0x0, RCX); // seto cl
+        self.e.movzx_r32_r8(RCX, RCX);
+        self.e.shl_ri32(RCX, 11);
+        self.e.movzx_eax_ah();
+        let mask: i32 = if kind == 2 { 0xC5 } else { 0xD5 };
+        self.e.and_ri32(RAX, mask);
+        self.e.or_rr32(RAX, RCX);
+        self.e.mov_mr32(RSP, slot(d), RAX);
+    }
+
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
         // W128 のシフト。カウントで 3 分岐: <64 は shld/shrd で跨ぎ
         // ビットを運び、64〜127 は半分がそのまま移動、128 以上は 0。

@@ -305,21 +305,32 @@ pub(crate) fn af_bit<B: Backend, W: Width>(
 }
 
 /// ADD 系の 6 旗を更新する。CF=繰り上がり、OF=符号あふれ。
+/// 融合旗 op を使うか。計測用の切り替えで、既定は有効。
+fn fuse_flags() -> bool {
+    use std::sync::OnceLock;
+    static FUSE: OnceLock<bool> = OnceLock::new();
+    *FUSE.get_or_init(|| std::env::var_os("POLYISA_NO_FUSEFLAGS").is_none())
+}
+
 pub(crate) fn update_add_flags<B: Backend, W: Width>(
     b: &mut B,
     x: B::V<W>,
     y: B::V<W>,
     v: B::V<W>,
 ) {
+    if (W::BITS == 32 || W::BITS == 64) && fuse_flags() {
+        b.x86_alu_flags(0, eflags_ref(), x, y, v);
+        return;
+    }
     let old: B::V<W32> = b.get(eflags_ref());
     let zero = b.konst::<W>(W::from_u128(0));
     let cf_take = b.cmp::<W>(Cmp::LtU, v, x);
     let cf = pick(b, cf_take, FLAG_CF);
     let a = b.xor::<W>(x, v);
     let c = b.xor::<W>(y, v);
-    let s = b.and::<W>(a, c);
+    let s2 = b.and::<W>(a, c);
     let n_top = b.konst::<W>(W::from_u128((W::BITS - 1) as u128));
-    let s_top = b.shr_l::<W>(s, n_top);
+    let s_top = b.shr_l::<W>(s2, n_top);
     let of_take = b.cmp::<W>(Cmp::Ne, s_top, zero);
     let of = pick(b, of_take, FLAG_OF);
     let af = af_bit(b, x, y, v);
@@ -340,15 +351,19 @@ pub(crate) fn update_sub_flags<B: Backend, W: Width>(
     y: B::V<W>,
     v: B::V<W>,
 ) {
+    if (W::BITS == 32 || W::BITS == 64) && fuse_flags() {
+        b.x86_alu_flags(1, eflags_ref(), x, y, v);
+        return;
+    }
     let old: B::V<W32> = b.get(eflags_ref());
     let zero = b.konst::<W>(W::from_u128(0));
     let cf_take = b.cmp::<W>(Cmp::LtU, x, y);
     let cf = pick(b, cf_take, FLAG_CF);
     let a = b.xor::<W>(x, y);
     let c = b.xor::<W>(x, v);
-    let s = b.and::<W>(a, c);
+    let s2 = b.and::<W>(a, c);
     let n_top = b.konst::<W>(W::from_u128((W::BITS - 1) as u128));
-    let s_top = b.shr_l::<W>(s, n_top);
+    let s_top = b.shr_l::<W>(s2, n_top);
     let of_take = b.cmp::<W>(Cmp::Ne, s_top, zero);
     let of = pick(b, of_take, FLAG_OF);
     let af = af_bit(b, x, y, v);
@@ -442,6 +457,10 @@ pub(crate) fn update_subb_flags<B: Backend, W: Width>(
 /// 論理演算の 6 旗を更新する（CF=0、OF=0、AF=0）。AF は SDM 上は不定だが
 /// 実機（8088 以降の実装全般）は 0 を残すのでそれに合わせる。
 pub(crate) fn update_logic_flags<B: Backend, W: Width>(b: &mut B, v: B::V<W>) {
+    if (W::BITS == 32 || W::BITS == 64) && fuse_flags() {
+        b.x86_alu_flags(2, eflags_ref(), v, v, v);
+        return;
+    }
     let old: B::V<W32> = b.get(eflags_ref());
     let szp = szp_bits(b, v);
     let clear_mask = b.konst::<W32>(!FLAG_OSZPCA);

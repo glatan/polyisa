@@ -81,6 +81,8 @@ fn confined(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, mask: u128, depth: 
             a,
             ..
         } => confined(ops, defs, a, mask, depth + 1),
+        // 融合旗 op の出力は CF/OF/AF/SF/ZF/PF（0x8D5）だけを立てる。
+        Inst::FlagsX86 { .. } => mask & 0x8D5 == 0x8D5,
         _ => false,
     }
 }
@@ -677,6 +679,11 @@ fn remap_inst(i: &mut Inst, f: &mut impl FnMut(Id) -> Id) {
             *t = f(*t);
             *fe = f(*fe);
         }
+        Inst::FlagsX86 { x, y, v, .. } => {
+            *x = f(*x);
+            *y = f(*y);
+            *v = f(*v);
+        }
         Inst::Ext { a, .. } | Inst::Cvt { a, .. } => *a = f(*a),
         Inst::Load { addr, .. } | Inst::Probe { addr, .. } => *addr = f(*addr),
         Inst::Store { addr, v, .. } => {
@@ -952,6 +959,7 @@ fn is_pure(i: &Inst) -> bool {
             | Inst::Cmp { .. }
             | Inst::FpCmp { .. }
             | Inst::Sel { .. }
+            | Inst::FlagsX86 { .. }
             | Inst::Ext { .. }
             | Inst::Cvt { .. }
     )
@@ -971,6 +979,7 @@ fn outs(i: &Inst) -> Vec<Id> {
             | Inst::Cmp { d, .. }
             | Inst::FpCmp { d, .. }
             | Inst::Sel { d, .. }
+            | Inst::FlagsX86 { d, .. }
             | Inst::Ext { d, .. }
             | Inst::Cvt { d, .. }
             | Inst::Load { d, .. }
@@ -1012,6 +1021,11 @@ fn remap_ref(i: &Inst, f: &mut impl FnMut(Id)) {
             f(*c);
             f(*t);
             f(*fe);
+        }
+        Inst::FlagsX86 { x, y, v, .. } => {
+            f(*x);
+            f(*y);
+            f(*v);
         }
         Inst::Ext { a, .. } | Inst::Cvt { a, .. } => f(*a),
         Inst::Load { addr, .. } | Inst::Probe { addr, .. } | Inst::LdRes { addr, .. } => f(*addr),

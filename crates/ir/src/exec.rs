@@ -61,6 +61,54 @@ pub fn exec<B: Concrete>(ir: &Ir, b: &mut B, fall: u64) -> IrOutcome {
 }
 
 /// `Err(IrOutcome)` はブロックを抜ける点（例外・未実装）。
+/// x86 融合旗 op のスカラ評価。IR 検証（jit_diff）用で、
+/// 意味は Backend::x86_alu_flags の既定展開と同じ。
+fn flags_x86_eval(kind: u8, w: Wid, x: u128, y: u128, v: u128) -> u32 {
+    const CF: u32 = 0x1;
+    const PF: u32 = 0x4;
+    const AF: u32 = 0x10;
+    const ZF: u32 = 0x40;
+    const SF: u32 = 0x80;
+    const OF: u32 = 0x800;
+    let bits = w.bits();
+    let mask = w.mask();
+    let (x, y, v) = (x & mask, y & mask, v & mask);
+    let top = 1u128 << (bits - 1);
+    let mut f = 0u32;
+    // SZP。
+    if v & top != 0 {
+        f |= SF;
+    }
+    if v == 0 {
+        f |= ZF;
+    }
+    if (v as u8).count_ones().is_multiple_of(2) {
+        f |= PF;
+    }
+    if kind != 2 {
+        // AF: (x ^ y ^ v) の bit4。
+        if (x ^ y ^ v) & 0x10 != 0 {
+            f |= AF;
+        }
+        if kind == 0 {
+            if v < x {
+                f |= CF;
+            }
+            if ((x ^ v) & (y ^ v)) & top != 0 {
+                f |= OF;
+            }
+        } else {
+            if x < y {
+                f |= CF;
+            }
+            if ((x ^ y) & (x ^ v)) & top != 0 {
+                f |= OF;
+            }
+        }
+    }
+    f
+}
+
 fn exec_ops<B: Concrete>(
     ops: &[Inst],
     _ir: &Ir,
@@ -138,6 +186,17 @@ fn exec_ops<B: Concrete>(
             Inst::Sel { d, c, t, f, w } => {
                 let c = vals[c as usize] != 0;
                 vals[d as usize] = sel_w(b, w, c, vals[t as usize], vals[f as usize]);
+            }
+            Inst::FlagsX86 {
+                d,
+                kind,
+                x,
+                y,
+                v,
+                w,
+            } => {
+                let (x, y, v) = (vals[x as usize], vals[y as usize], vals[v as usize]);
+                vals[d as usize] = flags_x86_eval(kind, w, x, y, v) as u128;
             }
             Inst::Ext { d, op, a, from, to } => {
                 vals[d as usize] = ext_w(b, op, from, to, vals[a as usize])
