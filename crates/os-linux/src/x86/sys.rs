@@ -8458,7 +8458,15 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
             // ゲスト環境では同名の BusyBox アプレットのはずなので、
             // 同じ argv で実行ファイル（BusyBox 静的）へ読み替える。
             // スクリプト（非 ELF）は ash の解釈へ委ねるため対象外。
-            if errno == ENOEXEC && path != sys.exe_path && !sys.exe_path.is_empty() {
+            // busybox として動いているときだけ適用する。無条件だと
+            // cargo 等の環境で rustc のロード失敗が「実行ファイル自身を
+            // rustc の argv で起動」する誤動作に化ける。
+            let exe_is_busybox = sys.exe_path.ends_with("busybox");
+            if errno == ENOEXEC
+                && exe_is_busybox
+                && path != sys.exe_path
+                && !sys.exe_path.is_empty()
+            {
                 let is_dynamic = if sys.x32 {
                     polyisa_loader::elf::parse_ehdr32(&bytes)
                         .ok()
