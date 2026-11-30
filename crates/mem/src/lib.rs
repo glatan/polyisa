@@ -242,6 +242,11 @@ pub struct AddressSpace {
     /// execve のようにページ表ごと差し替えるときは差し替え側が
     /// 古い値を引き継いで進める。
     generation: std::cell::Cell<u64>,
+    /// いずれかの vCPU に有効な予約（load-linked の予約）がある。
+    /// ある間は JIT TLB の DIRECT_W を充填しない。fastmem の直接
+    /// ストアは予約の解除を経由できないため、予約が有効な間は
+    /// ストアを低速経路に誘導して正しく予約を潰させる。
+    resv_active: std::cell::Cell<bool>,
 }
 
 fn next_space_id() -> u64 {
@@ -303,6 +308,7 @@ impl AddressSpace {
             jit_tlb: RefCell::new(vec![JIT_TLB_INVALID; JIT_TLB_ENTRIES]),
             space_id: next_space_id(),
             generation: std::cell::Cell::new(0),
+            resv_active: std::cell::Cell::new(false),
         }
     }
 
@@ -360,6 +366,24 @@ impl AddressSpace {
     #[must_use]
     pub fn jit_tlb_ptr(&self) -> *const JitTlbEntry {
         self.jit_tlb.borrow().as_ptr()
+    }
+
+    /// 予約の有効状態を記録する。変化時に JIT TLB を全無効化し、
+    /// 既存の DIRECT_W 項目を剥がす（有効化）か再充填可能にする
+    /// （無効化）。予約は稀なので全無効化のコストは問題にならない。
+    pub fn set_resv_active(&self, on: bool) {
+        if self.resv_active.get() == on {
+            return;
+        }
+        self.resv_active.set(on);
+        for e in self.jit_tlb.borrow_mut().iter_mut() {
+            *e = JIT_TLB_INVALID;
+        }
+    }
+
+    /// 予約が有効か。JIT TLB への DIRECT_W 充填可否の判定に使う。
+    pub fn resv_active(&self) -> bool {
+        self.resv_active.get()
     }
 
     /// 範囲の写像を外す。
@@ -457,6 +481,7 @@ impl AddressSpace {
                     && !entry.frame.has_code
                     && !entry.frame.shared_file
                     && entry.frame.strong_count() == 1
+                    && !self.resv_active.get()
                 {
                     JIT_TLB_DIRECT_W
                 } else {
@@ -508,12 +533,15 @@ impl AddressSpace {
                 // 書き込み済みの独占フレームは直接書き込みの対象に
                 // なる。充填しておくと store fast path が初回から
                 // 動く。make_mut 済みなので参照数は常に 1。
-                let direct_w =
-                    if !is_code && !entry.frame.shared_file && entry.frame.strong_count() == 1 {
-                        JIT_TLB_DIRECT_W
-                    } else {
-                        0
-                    };
+                let direct_w = if !is_code
+                    && !entry.frame.shared_file
+                    && entry.frame.strong_count() == 1
+                    && !self.resv_active.get()
+                {
+                    JIT_TLB_DIRECT_W
+                } else {
+                    0
+                };
                 self.jit_tlb.borrow_mut()[ti] = JitTlbEntry {
                     tag: no.0,
                     host: entry.frame.as_slice().as_ptr() as u64,
@@ -594,6 +622,7 @@ impl AddressSpace {
             // 進む世代では親のブロックと衝突しうるため。
             space_id: next_space_id(),
             generation: std::cell::Cell::new(0),
+            resv_active: std::cell::Cell::new(self.resv_active.get()),
         };
         for (no, e) in &self.pages {
             let cow = e.perms.contains(Perms::W);

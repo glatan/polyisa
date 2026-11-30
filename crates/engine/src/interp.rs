@@ -88,6 +88,7 @@ impl InterpBackend {
         let r = self.reservation;
         if r.valid && addr < r.addr.0 + u64::from(r.len) && r.addr.0 < addr + u64::from(len) {
             self.reservation.valid = false;
+            self.mem.set_resv_active(false);
         }
     }
 }
@@ -818,6 +819,9 @@ impl Backend for InterpBackend {
             len: W::BITS / 8,
             valid: true,
         };
+        // 予約が有効な間は JIT の fastmem 直接ストアを止める。
+        // 直接ストアは予約の解除を経由できないため。
+        self.mem.set_resv_active(true);
         Ok(v)
     }
 
@@ -831,6 +835,7 @@ impl Backend for InterpBackend {
         let r = self.reservation;
         // 条件付きストアの実行で予約は解除される。
         self.reservation.valid = false;
+        self.mem.set_resv_active(false);
         let ok = r.valid && r.addr.0 == addr && r.len == W::BITS / 8;
         if ok {
             self.store::<W>(addr, v, acc)?;
