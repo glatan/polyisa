@@ -743,13 +743,15 @@ fn call_block(b: &mut InterpBackend, c: &backend::Compiled) -> (BlockExit, bool)
     // 生きた InterpBackend を指す。生成コードは ctx 経由だけが触る。
     unsafe { c.call(&mut ctx) };
     let x = match ctx.code {
+        0 => BlockExit::Next(ctx.pc),
         1 => BlockExit::Raise {
             e: read_exc(&ctx),
             pc: ctx.pc,
             next: ctx.next,
         },
-        2 => BlockExit::Unimpl { pc: ctx.pc },
-        _ => BlockExit::Next(ctx.pc),
+        // 2 および未知のコードは Unimpl にする。未知のコードを Next
+        // に折り畳むと生成コードのバグが無言の誤実行になる。
+        _ => BlockExit::Unimpl { pc: ctx.pc },
     };
     (x, ctx.invalidate != 0)
 }
