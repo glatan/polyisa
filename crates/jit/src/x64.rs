@@ -137,6 +137,15 @@ struct Gen<'a> {
     uses: Vec<u32>,
     /// 永続レジスタの round-robin 指針。
     prot: usize,
+    /// 値ごとの最終使用位置。
+    lastuse: Vec<u32>,
+    /// いま生成している op の位置（トップレベル番号）。
+    pos: u32,
+    /// If 本体のネスト深さ。ネスト内では pos が衝突するので
+    /// 破壊的 emission をしない。
+    depth: u32,
+    /// 破壊的 emission の可否（POLYISA_JIT_NODESTRUCT で off）。
+    destruct: bool,
 }
 
 /// エミッタ。
@@ -469,13 +478,6 @@ impl Em {
         self.u8(0x31);
         self.u8(0xC0 | (b & 7) << 3 | (a & 7));
     }
-    /// `add/sub/and/or/xor r64, r64`（opcode は /r 形の 01 系 — rm がデスト）。
-    /// 実際には 03 系（reg がデスト）を使うので d op= s の形。
-    fn alu_rr(&mut self, opcode: u8, d: u8, s: u8) {
-        self.rex(true, d, s);
-        self.u8(opcode);
-        self.u8(0xC0 | (d & 7) << 3 | (s & 7));
-    }
     /// `add/sub/and/or/xor r64, imm32`（81 /r — sub 拡張は opcode 依存）。
     /// `opcode` は 03 系の値で、対応する /r 拡張番号に写す。
     fn alu_ri(&mut self, opcode: u8, d: u8, v: i32) {
@@ -496,11 +498,44 @@ impl Em {
     /// `add/sub r, [base+off]`。`wide` で REX.W、さもなくば 32 ビット。
     /// opcode は add=0x03・sub=0x2B。
     fn alu_rm_w(&mut self, wide: bool, opcode: u8, r: u8, base: u8, off: i32) {
+        // wide でなくても r8+ や高い base を使うときは REX が要る。
+        // さもないと reg フィールドが 3 ビットに潰れて違うレジスタを
+        // 演算してしまう（32 ビット演算でも REX.R/B は必要）。
         if wide {
             self.rex(true, r, base);
+        } else if r >= 8 || base >= 8 {
+            self.rex(false, r, base);
         }
         self.u8(opcode);
         self.rm_mem(r, base, off);
+    }
+    /// `add/sub/and/or/xor r, r`（wide で 64、さもなくば 32 ビット）。
+    /// 03 系 opcode（reg がデスト）。
+    fn alu_rr_w(&mut self, wide: bool, opcode: u8, d: u8, s: u8) {
+        if wide {
+            self.rex(true, d, s);
+        } else if d >= 8 || s >= 8 {
+            self.rex(false, d, s);
+        }
+        self.u8(opcode);
+        self.u8(0xC0 | (d & 7) << 3 | (s & 7));
+    }
+    /// `add/sub/and/or/xor r32, imm32`。
+    fn alu_ri32(&mut self, opcode: u8, d: u8, v: i32) {
+        let subop = match opcode {
+            0x03 => 0,
+            0x0B => 1,
+            0x23 => 4,
+            0x2B => 5,
+            0x33 => 6,
+            _ => unreachable!(),
+        };
+        if d >= 8 {
+            self.rex(false, subop, d);
+        }
+        self.u8(0x81);
+        self.u8(0xC0 | subop << 3 | (d & 7));
+        self.i32(v);
     }
     /// `test r, r`（wide/32 ビット）。
     fn test_rr_w(&mut self, wide: bool, r: u8) {
@@ -644,6 +679,78 @@ fn count_uses(i: &Inst, uses: &mut Vec<u32>) {
     }
 }
 
+/// op の使う値を全部集める（If のネスト内も潰して含める）。
+fn collect_uses(i: &Inst, out: &mut Vec<Id>) {
+    match i {
+        Inst::Const { .. } | Inst::Get { .. } | Inst::Exit { .. } | Inst::Unimpl { .. } => {}
+        Inst::Set { v, .. } => out.push(*v),
+        Inst::GetIx { ix, .. } => out.push(*ix),
+        Inst::SetIx { ix, v, .. } => {
+            out.push(*ix);
+            out.push(*v);
+        }
+        Inst::Un { a, .. } => out.push(*a),
+        Inst::Bin { a, b, .. } | Inst::Cmp { a, b, .. } | Inst::FpCmp { a, b, .. } => {
+            out.push(*a);
+            out.push(*b);
+        }
+        Inst::Tri { a, b, c, .. } | Inst::Adc { a, b, c, .. } => {
+            out.push(*a);
+            out.push(*b);
+            out.push(*c);
+        }
+        Inst::Sel { c, t, f, .. } => {
+            out.push(*c);
+            out.push(*t);
+            out.push(*f);
+        }
+        Inst::FlagsX86 { x, y, v, .. } => {
+            out.push(*x);
+            out.push(*y);
+            out.push(*v);
+        }
+        Inst::Ext { a, .. } | Inst::Cvt { a, .. } => out.push(*a),
+        Inst::Load { addr, .. } | Inst::Probe { addr, .. } | Inst::LdRes { addr, .. } => {
+            out.push(*addr)
+        }
+        Inst::Store { addr, v, .. } | Inst::StCond { addr, v, .. } => {
+            out.push(*addr);
+            out.push(*v);
+        }
+        Inst::Cmpx { addr, old, new, .. } => {
+            out.push(*addr);
+            out.push(*old);
+            out.push(*new);
+        }
+        Inst::If { c, t, f } => {
+            out.push(*c);
+            for x in t.iter().chain(f.iter()) {
+                collect_uses(x, out);
+            }
+        }
+        Inst::Jump { v } | Inst::Branch { c: v, .. } => out.push(*v),
+        Inst::Hint { v, .. } => out.push(*v),
+    }
+}
+
+/// 値ごとの最終使用位置（トップレベルの op 番号）。If 内での使用は
+/// その If の位置に潰す（保守的 — 延びるぶんには壊さないだけ）。
+fn compute_lastuse(ir: &polyisa_ir::Ir) -> Vec<u32> {
+    let n = ir.wids.len();
+    let mut last = vec![0u32; n];
+    let mut tmp = Vec::new();
+    for (pos, i) in ir.ops.iter().enumerate() {
+        collect_uses(i, &mut tmp);
+        for &u in &tmp {
+            if (u as usize) < n {
+                last[u as usize] = pos as u32;
+            }
+        }
+        tmp.clear();
+    }
+    last
+}
+
 /// この op の emission が rt_call（ヘルパー）を通るか。
 /// 通るものは全スクラッチレジスタを壊す。inline になるのは
 /// W128 でない整数の算術・シフト・乗算と Not だけ。
@@ -727,6 +834,10 @@ impl Gen<'_> {
             kmap,
             uses,
             prot: 0,
+            lastuse: compute_lastuse(&rec.ir),
+            pos: 0,
+            depth: 0,
+            destruct: std::env::var_os("POLYISA_JIT_NODESTRUCT").is_none(),
         }
     }
 
@@ -900,7 +1011,9 @@ impl Gen<'_> {
     }
 
     fn gen_ops(&mut self, ops: &[Inst]) {
-        for i in ops {
+        self.depth += 1;
+        for (pos, i) in ops.iter().enumerate() {
+            self.pos = pos as u32;
             // キャッシュ対応は Bin の inline 算術だけ。それ以外は
             // レジスタを黙って使うので先に落とす（write-through なので
             // 落とすだけで正しさは保たれる）。
@@ -910,7 +1023,7 @@ impl Gen<'_> {
                     op: BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor,
                     w,
                     ..
-                } if *w != Wid::W128
+                } if matches!(*w, Wid::W32 | Wid::W64)
             );
             if !aware {
                 match i {
@@ -927,6 +1040,7 @@ impl Gen<'_> {
             }
             self.gen_inst(i);
         }
+        self.depth -= 1;
     }
 
     fn gen_inst(&mut self, i: &Inst) {
@@ -1536,6 +1650,11 @@ impl Gen<'_> {
     /// そのレジスタを返し、なければ prefer に読んで記憶する。
     /// 呼び出し側は返ったレジスタをそのまま被演算子に使える。
     fn cload(&mut self, prefer: u8, id: Id, w: Wid) -> u8 {
+        self.cload_excl(prefer, id, w, &[])
+    }
+    /// `excl` のレジスタは in-flight の被演算子が入っている
+    /// 可能性があるので eviction 対象から外す。
+    fn cload_excl(&mut self, prefer: u8, id: Id, w: Wid, excl: &[u8]) -> u8 {
         if let Some(r) = self.vreg.get(id as usize).copied().flatten() {
             return r;
         }
@@ -1544,9 +1663,16 @@ impl Gen<'_> {
         const PERSIST: [u8; 4] = [RSI, RDI, R8, R9];
         let multi = self.uses.get(id as usize).copied().unwrap_or(0) >= 2;
         let r = if multi {
-            let r = PERSIST[self.prot % PERSIST.len()];
-            self.prot += 1;
-            r
+            let mut picked = None;
+            for k in 0..PERSIST.len() {
+                let cand = PERSIST[(self.prot + k) % PERSIST.len()];
+                if !excl.contains(&cand) {
+                    picked = Some(cand);
+                    self.prot += k + 1;
+                    break;
+                }
+            }
+            picked.unwrap_or(prefer)
         } else {
             prefer
         };
@@ -1783,7 +1909,27 @@ impl Gen<'_> {
             return;
         }
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor if w != Wid::W128 => {
+            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor
+                if matches!(w, Wid::W8 | Wid::W16) =>
+            {
+                let opcode = match op {
+                    BinOp::Add => 0x03,
+                    BinOp::Sub => 0x2B,
+                    BinOp::And => 0x23,
+                    BinOp::Or => 0x0B,
+                    _ => 0x33,
+                };
+                self.e.vload(RAX, a, w);
+                self.e.alu_rm(opcode, RAX, RSP, slot(b));
+                self.e.vstore(d, RAX, w);
+            }
+            // W8/W16 は正準形を保てないので caching/破壊の対象外:
+            // 8/16 ビット演算は上位をクリアしない partial write で、
+            // 32 ビット演算では幅を超えたゴミが残る。常にスロット経由の
+            // 素直な emission にする（write-through で常に正しい）。
+            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor
+                if matches!(w, Wid::W32 | Wid::W64) =>
+            {
                 let opcode = match op {
                     BinOp::Add => 0x03,
                     BinOp::Sub => 0x2B,
@@ -1812,21 +1958,50 @@ impl Gen<'_> {
                         None
                     }
                 });
-                let ra = self.cload(RAX, a, w);
-                if ra != RAX {
-                    self.e.mov_rr(RAX, ra);
-                    self.vclobber(RAX);
-                }
-                if let Some(v32) = imm {
-                    self.e.alu_ri(opcode, RAX, v32);
-                } else if let Some(rb) = self.cached(b) {
-                    self.e.alu_rr(opcode, RAX, rb);
+                // 静的 liveness で a がこの op で死ぬなら、a のレジスタで
+                // 破壊的に演算する — write-through でスロットは常に正しい
+                // ので壊しても読み直せる。連鎖ではコピーが要らない。
+                // 幅正確な演算にするのは正準形のため: W32 の 32 ビット
+                // 演算は上位を自動で 0 にし、レジスタの値がつねに
+                // ゼロ拡張済みになる（64 ビット演算だと W32 値の桁上がりで
+                // 上位が汚れ、cmp 等にゴミが伝播する）。
+                let wide = w == Wid::W64;
+                let maxpos = std::env::var("POLYISA_JIT_DESTRUCT_MAXPOS")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(u32::MAX);
+                let dead_a = self.destruct
+                    && self.depth == 1
+                    && a != b
+                    && self.pos < maxpos
+                    && self.lastuse.get(a as usize).copied().unwrap_or(0) == self.pos;
+                let ra = self.cload_excl(RAX, a, w, &[]);
+                let dst = if dead_a {
+                    ra
                 } else {
-                    self.e.alu_rm(opcode, RAX, RSP, slot(b));
+                    if ra != RAX {
+                        self.e.mov_rr(RAX, ra);
+                    }
+                    RAX
+                };
+                if let Some(v32) = imm {
+                    if wide {
+                        self.e.alu_ri(opcode, dst, v32);
+                    } else {
+                        self.e.alu_ri32(opcode, dst, v32);
+                    }
+                } else if let Some(rb) = self.cached(b) {
+                    if rb != dst {
+                        self.e.alu_rr_w(wide, opcode, dst, rb);
+                    } else {
+                        self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
+                    }
+                } else {
+                    self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
                 }
-                // 算術は rax を壊すので、a の記憶は消える。
-                self.vclobber(RAX);
-                self.cstore(d, RAX, w);
+                // 演算は dst を壊す（a の値はスロットから読み直せる）。
+                self.vclobber(dst);
+                self.cstore(d, dst, w);
             }
             BinOp::Mul if w != Wid::W128 => {
                 self.e.vload(RAX, a, w);
