@@ -400,7 +400,7 @@ rt!(
                 "alu_fsgn",
                 "alu_x",
             ];
-            rt_count(NAMES[(op as usize) & 23]);
+            rt_count(NAMES[(op as usize) % 24]);
         }
         unsafe { *out = exec::alu(bb, bin_op(op), wid(w), *a, *b2) };
         0

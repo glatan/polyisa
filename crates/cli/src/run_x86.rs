@@ -21152,6 +21152,10 @@ fn run_image_x86_64_impl(
         );
         if let Some(j) = &jit_stats {
             eprintln!("stats: jit compiled={} ran={} ir_interp={}", j.0, j.1, j.2);
+            eprintln!(
+                "stats: prof_guest_ticks={}",
+                polyisa_jit::PROF_GUEST.load(core::sync::atomic::Ordering::Relaxed)
+            );
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {
             for (name, n) in polyisa_jit::rt_counts_dump().iter().take(16) {

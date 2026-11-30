@@ -275,6 +275,7 @@ impl Jit {
         let mut total = u64::from(self.cur_insns.max(1));
         // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
         let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
+        let prof = std::env::var_os("POLYISA_JIT_PROF").is_some();
         while total < budget && !nochain {
             let BlockExit::Next(target) = exit else {
                 break;
@@ -284,13 +285,28 @@ impl Jit {
                 break;
             };
             let insns = *insns;
-            let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
-            self.ran += 1;
-            total += u64::from(insns.max(1));
-            if inv {
-                self.invalidate();
+            if prof {
+                unsafe {
+                    let t0 = core::arch::x86_64::_rdtsc();
+                    let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+                    let t1 = core::arch::x86_64::_rdtsc();
+                    PROF_GUEST.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+                    self.ran += 1;
+                    total += u64::from(insns.max(1));
+                    if inv {
+                        self.invalidate();
+                    }
+                    exit = x;
+                }
+            } else {
+                let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+                self.ran += 1;
+                total += u64::from(insns.max(1));
+                if inv {
+                    self.invalidate();
+                }
+                exit = x;
             }
-            exit = x;
         }
         Some((exit, total))
     }
@@ -405,6 +421,9 @@ impl Jit {
 /// ctrl outcome と state を比較する。ずれたら entry と差分を報告する。
 /// verify がプロセス内で一度でも有効化されたか。compile 時の
 /// fast memory path 抑制に使う（x64 側から参照）。
+/// POLYISA_JIT_PROF の計測用カウンタ（rdtsc 累計）。
+pub static PROF_GUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn verify_enabled() -> bool {

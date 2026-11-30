@@ -460,6 +460,18 @@ impl Em {
         self.u8(0x40 | cc);
         self.u8(0xC0 | (d & 7) << 3 | (s & 7));
     }
+    /// `mul r/m`（F7 /4、符号なし rdx:rax = rax * src）。
+    fn mul1_rm(&mut self, wide: bool, base: u8, off: i32) {
+        self.rex(wide, 4, base);
+        self.u8(0xF7);
+        self.rm_mem(4, base, off);
+    }
+    /// `imul r/m`（F7 /5 の 1 被演算子形、符号あり rdx:rax = rax * src）。
+    fn imul1_rm(&mut self, wide: bool, base: u8, off: i32) {
+        self.rex(wide, 5, base);
+        self.u8(0xF7);
+        self.rm_mem(5, base, off);
+    }
     /// `imul r64, [base+off]`。
     fn imul_rm(&mut self, r: u8, base: u8, off: i32) {
         self.rex(true, r, base);
@@ -996,10 +1008,15 @@ impl Gen<'_> {
         // プロローグ。callee-saved を退避し ctx/state を rbx/rbp に。
         self.e.push(RBX);
         self.e.push(RBP);
-        self.e.push(R12);
-        self.e.push(R13);
-        self.e.push(R14);
-        self.e.push(R15);
+        // r12-r15 はフィールドキャッシュ専用。キャッシュが無い
+        // ブロックでは退避自体を省く。
+        let use_hi = !self.cache.is_empty();
+        if use_hi {
+            self.e.push(R12);
+            self.e.push(R13);
+            self.e.push(R14);
+            self.e.push(R15);
+        }
         self.e.mov_rr(RBX, RDI);
         self.e.mov_rm(RBP, RBX, coff!(state));
         self.sub_rsp();
@@ -1028,10 +1045,12 @@ impl Gen<'_> {
             }
         }
         self.add_rsp();
-        self.e.pop(R15);
-        self.e.pop(R14);
-        self.e.pop(R13);
-        self.e.pop(R12);
+        if use_hi {
+            self.e.pop(R15);
+            self.e.pop(R14);
+            self.e.pop(R13);
+            self.e.pop(R12);
+        }
         self.e.pop(RBP);
         self.e.pop(RBX);
         self.e.ret();
@@ -2339,6 +2358,25 @@ impl Gen<'_> {
                 // 演算は dst を壊す（a の値はスロットから読み直せる）。
                 self.vclobber(dst);
                 self.cstore(d, dst, w);
+            }
+            // 乗算の上位。x86 の 1 被演算子 mul/imul は rdx:rax に
+            // 全桁を出すので上位は rdx を取るだけ。ヘルパーだと
+            // 1 回 10-20ns の ABI 呼び出しで、hot loop の除算
+            // （magic number 除算は mulh にコンパイルされる）を
+            // 直撃する。W32/W64 のみ — W8/W16 は partial write を
+            // 避けてヘルパーのまま。Mulhsu は符号の混ざる修正項が
+            // 要るので後回し。
+            BinOp::Mulh | BinOp::Mulhu if matches!(w, Wid::W32 | Wid::W64) => {
+                let wide = w == Wid::W64;
+                self.e.vload(RAX, a, w);
+                if matches!(op, BinOp::Mulhu) {
+                    self.e.mul1_rm(wide, RSP, slot(b));
+                } else {
+                    self.e.imul1_rm(wide, RSP, slot(b));
+                }
+                self.vclobber(RAX);
+                self.vclobber(RDX);
+                self.e.vstore(d, RDX, w);
             }
             BinOp::Mul if w != Wid::W128 => {
                 self.e.vload(RAX, a, w);
