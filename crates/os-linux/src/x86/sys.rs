@@ -8374,6 +8374,12 @@ fn spawn_child(sys: &mut Linux, env: &mut BareEnv, stack: u64, flags: u64) -> Op
     };
     let child_pid = sys.procs.borrow_mut().fork(proc_parent);
     let mut child_env = env.clone();
+    // アドレス空間の派生 Clone は親の shadow TLB の直接書き込み項目を
+    // 無効化しないので、共有フレームへ JIT の fast path が検査なしに
+    // 書き込み、fork 後の親の書き込みが子に見えてしまう。
+    // AddressSpace::fork は親の TLB を落とし、子に独立した space_id を
+    // 採番する正しい手続きなので、メモリだけを差し替える。
+    child_env.backend.mem = env.backend.mem.fork();
     set64(&mut child_env, Gpr(0), 0);
     if stack != 0 {
         set64(&mut child_env, Gpr(4), stack);
