@@ -5589,7 +5589,6 @@ pub fn adc_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
     let c = cf_num(b);
-    let y1 = b.add::<W32>(y, c);
     let x64 = b.zext::<W32, W64>(x);
     let y64 = b.zext::<W32, W64>(y);
     let c64 = b.zext::<W32, W64>(c);
@@ -5597,7 +5596,7 @@ pub fn adc_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let t = b.add::<W64>(t1, c64);
     let v: B::V<W32> = b.trunc::<W64, W32>(t);
     write(b, dst, v);
-    update_add_flags(b, x, y1, v);
+    update_addc_flags(b, x, y, c, v);
     Ok(())
 }
 
@@ -5614,8 +5613,7 @@ pub fn adc_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let v: B::V<W64> = b.trunc::<W128, W64>(t);
     write64(b, dst, v);
     let c64 = b.trunc::<W128, W64>(c128);
-    let y1 = b.add::<W64>(y, c64);
-    update_add_flags(b, x, y1, v);
+    update_addc_flags(b, x, y, c64, v);
     Ok(())
 }
 
@@ -5624,7 +5622,6 @@ pub fn sbb_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
     let c = cf_num(b);
-    let y1 = b.add::<W32>(y, c);
     let x64 = b.zext::<W32, W64>(x);
     let y64 = b.zext::<W32, W64>(y);
     let c64 = b.zext::<W32, W64>(c);
@@ -5632,7 +5629,7 @@ pub fn sbb_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let t = b.sub::<W64>(t1, c64);
     let v: B::V<W32> = b.trunc::<W64, W32>(t);
     write(b, dst, v);
-    update_sub_flags(b, x, y1, v);
+    update_subb_flags(b, x, y, c, v);
     Ok(())
 }
 
@@ -5649,8 +5646,7 @@ pub fn sbb_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let v: B::V<W64> = b.trunc::<W128, W64>(t);
     write64(b, dst, v);
     let c64 = b.trunc::<W128, W64>(c128);
-    let y1 = b.add::<W64>(y, c64);
-    update_sub_flags(b, x, y1, v);
+    update_subb_flags(b, x, y, c64, v);
     Ok(())
 }
 
