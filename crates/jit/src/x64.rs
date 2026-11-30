@@ -2068,9 +2068,10 @@ impl Gen<'_> {
         }
         // 結果の置き場: この位置で死ぬ被演算子のレジスタを破壊的に
         // 使う。両方生きていれば被演算子と被らないスクラッチ。
-        // 破壊的 reuse は divergence 切り分けのため無効化
-        // （TODO: cload_excl が prefer レジスタの eviction を防がない
-        // 問題の嫌疑あり — 調査して戻す）。
+        // 破壊的 reuse は無効化中: cmp 単独（maxpos=0 で Bin を全止め）
+        // では verify クリーン、Bin 単独でもクリーンだが、両方有効だと
+        // 0x47a547（flags 合成ブロック）で divergence する。相互作用の
+        // 構造は未解明 — plan7 の記録を参照。
         let dead_a = false;
         let dead_b = false;
         let rd = if dead_a {
