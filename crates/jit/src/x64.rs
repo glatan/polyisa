@@ -1511,8 +1511,31 @@ impl Gen<'_> {
                         match op {
                             // 0 拡張は from 幅で読めば上位は 0。
                             Ext::Zext => self.e.vload(RAX, a, from),
-                            Ext::Sext => self.e.vsload(RAX, a, from),
-                            Ext::Trunc => self.e.vload(RAX, a, from),
+                            Ext::Sext => {
+                                self.e.vsload(RAX, a, from);
+                                // 正準形（幅より上は 0）に直す。符号拡張は
+                                // 上位全ビットに符号を複製するので、to 幅で
+                                // 切れば値は正しい。これを怠ると 0xffffffffffffffff
+                                // のような値がキャッシュに載り、Zext の
+                                // キャッシュ再利用前提（載っている値は正準形）
+                                // を壊す。
+                                match to {
+                                    Wid::W32 => self.e.mov_rr32(RAX, RAX),
+                                    Wid::W16 => self.e.and_ri32(RAX, 0xffff),
+                                    Wid::W8 | Wid::W1 => self.e.and_ri32(RAX, 0xff),
+                                    _ => {}
+                                }
+                            }
+                            // Trunc は min(from, to) 幅で読む。窄める向きでは
+                            // 低位ビットがそのまま結果で上位は 0 の正準形。
+                            // 拡げる向き（IR では zext 相当の意味）では
+                            // スロットは from 幅ぶんしか有効でないため、
+                            // from 幅で読まないと隣のゴミを拾う。
+                            Ext::Trunc => self.e.vload(
+                                RAX,
+                                a,
+                                if to.bits() < from.bits() { to } else { from },
+                            ),
                         }
                         self.vclobber(RAX);
                         self.cstore(d, RAX, to);
@@ -1994,10 +2017,18 @@ impl Gen<'_> {
             return;
         }
         if !matches!(w, Wid::W32 | Wid::W64) {
-            // W8/W16 は旧パス（スロット経由）。16 ビット cmp emitter が
-            // 要るので幅正確化は後回し。
-            self.e.vload(RAX, a, w);
-            self.e.vload(RCX, b, w);
+            // W8/W16 はスロット経由。signed 比較は符号拡張で読む:
+            // 0 拡張のまま 64 ビット cmp すると負の値が巨大な正数に
+            // 見えて順序が逆転する。unsigned は 0 拡張どうしなので
+            // 64 ビット cmp で大小が保たれる。
+            let signed = matches!(op, Cmp::LtS | Cmp::GtS | Cmp::LeS | Cmp::GeS);
+            if signed {
+                self.e.vsload(RAX, a, w);
+                self.e.vsload(RCX, b, w);
+            } else {
+                self.e.vload(RAX, a, w);
+                self.e.vload(RCX, b, w);
+            }
             self.e.cmp_rr(RAX, RCX);
             let cc = Self::cmp_cc(op);
             self.e.setcc_al(cc);
