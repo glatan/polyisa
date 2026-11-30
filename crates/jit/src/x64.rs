@@ -1820,6 +1820,32 @@ impl Gen<'_> {
             BinOp::Shl | BinOp::ShrL | BinOp::ShrA
                 if w != Wid::W128 && std::env::var_os("POLYISA_JIT_NOSHIFT").is_none() =>
             {
+                // 回数が定数なら cmp+jae+xor の分岐ごと消える。
+                // c < 幅なら即値シフト 1 命令、c >= 幅なら 0/符号埋めだけ。
+                if let Some(kc) = self.kmap.get(b as usize).copied().flatten() {
+                    let wb = u128::from(w.bits());
+                    match op {
+                        BinOp::ShrA => self.e.vsload(RAX, a, w),
+                        _ => self.e.vload(RAX, a, w),
+                    }
+                    if kc < wb {
+                        if kc != 0 {
+                            match op {
+                                BinOp::Shl => self.e.shl_ri(RAX, kc as u8),
+                                BinOp::ShrL => self.e.shr_ri(RAX, kc as u8),
+                                _ => self.e.sar_ri(RAX, kc as u8),
+                            }
+                        }
+                    } else {
+                        match op {
+                            // 符号ビットの複製だけが残る。
+                            BinOp::ShrA => self.e.sar_ri(RAX, 63),
+                            _ => self.e.xor_rr(RAX, RAX),
+                        }
+                    }
+                    self.e.vstore(d, RAX, w);
+                    return;
+                }
                 match op {
                     BinOp::ShrA => self.e.vsload(RAX, a, w),
                     _ => self.e.vload(RAX, a, w),
