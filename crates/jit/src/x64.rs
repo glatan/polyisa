@@ -78,6 +78,16 @@ impl Compiled {
 pub fn compile(rec: &Recorded) -> Option<Compiled> {
     let mut g = Gen::new(rec);
     let code = g.build();
+    if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(format!("/tmp/jitcode-{:x}.bin", rec.entry))
+            .unwrap();
+        f.write_all(&code).unwrap();
+    }
     let mut mem = ExecMem::new(code.len().max(64))?;
     mem.write(&code)?;
     let mem = mem.finalize()?;
@@ -321,6 +331,33 @@ impl Em {
         self.u8(0x0F);
         self.u8(0xAF);
         self.rm_mem(r, base, off);
+    }
+    /// `shr r64, imm8`。
+    fn shr_ri(&mut self, r: u8, v: u8) {
+        self.rex(true, 5, r);
+        self.u8(0xC1);
+        self.u8(0xC0 | 5 << 3 | (r & 7));
+        self.u8(v);
+    }
+    /// `shl r64, imm8`。
+    fn shl_ri(&mut self, r: u8, v: u8) {
+        self.rex(true, 4, r);
+        self.u8(0xC1);
+        self.u8(0xC0 | 4 << 3 | (r & 7));
+        self.u8(v);
+    }
+    /// `and r64, imm32`。
+    fn and_ri(&mut self, r: u8, v: i32) {
+        self.rex(true, 4, r);
+        self.u8(0x81);
+        self.u8(0xC0 | 4 << 3 | (r & 7));
+        self.i32(v);
+    }
+    /// `test byte [base+off], imm8`。
+    fn test8_mi(&mut self, base: u8, off: i32, v: u8) {
+        self.u8(0xF6);
+        self.rm_mem(0, base, off);
+        self.u8(v);
     }
     /// `shl/shr/sar r64, cl`。`kind` は 4/5/7。
     fn shift_cl(&mut self, kind: u8, r: u8) {
@@ -909,15 +946,26 @@ impl Gen<'_> {
                 pc,
                 next,
             } => {
-                self.rt_call(
-                    rt::rt_load as *const (),
-                    &[
-                        Arg::Val(addr),
-                        Arg::Imm(u64::from(w.bits())),
-                        Arg::Imm(rt::pack_access(acc)),
-                        Arg::Ptr(d),
-                    ],
-                );
+                // 高速経路: shadow TLB を生成コードで直接引くのは、
+                // リトルエンディアンで整列検査のないデータ読みのとき。
+                // それ以外と TLB 不命中は従来どおりヘルパーへ。
+                use polyisa_mem::{AccessKind, Align, Endian};
+                let fast = acc.endian == Endian::Le
+                    && acc.align != Align::Natural
+                    && acc.kind == AccessKind::DataRead;
+                if fast {
+                    self.load_fast(d, addr, w, acc);
+                } else {
+                    self.rt_call(
+                        rt::rt_load as *const (),
+                        &[
+                            Arg::Val(addr),
+                            Arg::Imm(u64::from(w.bits())),
+                            Arg::Imm(rt::pack_access(acc)),
+                            Arg::Ptr(d),
+                        ],
+                    );
+                }
                 self.fault_check(pc, next);
             }
             Inst::Store {
@@ -1058,6 +1106,83 @@ impl Gen<'_> {
             Inst::Unimpl { pc } => self.unimpl_stub(pc),
             Inst::Hint { .. } => {}
         }
+    }
+
+    /// load の高速経路。shadow TLB を生成コードで直接引き、
+    /// 不命中・権限不足・ページ跨ぎはヘルパーへ落ちる。
+    /// エントリは 32 バイト: +0 tag（無効は u64::MAX）、+8 host、
+    /// +16 perms。読み出しは写像が生きているかぎり正しい。
+    /// 書き込み側は複製前に項目を落とすので stale にならない。
+    fn load_fast(&mut self, d: Id, addr: Id, w: Wid, acc: polyisa_mem::Access) {
+        let bytes = w.bytes() as i32;
+        self.e.vload(RAX, addr, Wid::W64);
+        // rcx = 項目の番地、rdx = ページ番号。
+        self.e.mov_rr(RCX, RAX);
+        self.e.shr_ri(RCX, 12);
+        self.e.mov_rr(RDX, RCX);
+        self.e.and_ri(RCX, 4095);
+        self.e.shl_ri(RCX, 5);
+        self.e.alu_rm(0x03, RCX, RBX, coff!(tlb_base)); // add rcx, [ctx.tlb]
+        // タグ一致の検査。
+        self.e.alu_rm(0x3B, RDX, RCX, 0); // cmp rdx, [rcx]
+        let slow1 = self.e.jcc(0x5); // jne -> slow
+        // 読み許可（Perms::R = 1）の検査。
+        self.e.test8_mi(RCX, 16, 1);
+        let slow2 = self.e.jcc(0x4); // jz -> slow
+        // ページ跨ぎの検査: offset + bytes <= 4096。
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        let slow3 = self.e.jcc(0x3); // jae -> slow
+        // host 番地を作って読む。
+        self.e.and_ri(RAX, 4095);
+        self.e.alu_rm(0x03, RAX, RCX, 8); // add rax, [rcx+8] (host base)
+        match w {
+            Wid::W8 => {
+                self.e.movzx8(RAX, RAX, 0);
+                self.e.vstore(d, RAX, w);
+            }
+            Wid::W16 => {
+                self.e.movzx16(RAX, RAX, 0);
+                self.e.vstore(d, RAX, w);
+            }
+            Wid::W32 => {
+                self.e.mov_rm32(RAX, RAX, 0);
+                self.e.vstore(d, RAX, w);
+            }
+            Wid::W64 => {
+                self.e.mov_rm(RAX, RAX, 0);
+                self.e.vstore(d, RAX, w);
+            }
+            Wid::W128 => {
+                self.e.mov_rm(RCX, RAX, 8);
+                self.e.mov_rm(RAX, RAX, 0);
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RCX, Wid::W64);
+            }
+            Wid::W1 => unreachable!("1 ビットの load はない"),
+        }
+        // この先の fault_check はヘルパーの戻り値（rax）を検査する。
+        // 高速経路の rax は読んだ値そのものなので、非零だと偽の
+        // 故障になる。値はすでにスロットに収めたので rax を 0 に
+        // してから合流する。
+        self.e.xor_rr(RAX, RAX);
+        let done = self.e.jmp();
+        // 低速経路: ヘルパーへ。
+        let slow = self.e.pos();
+        self.e.patch_to(slow1, slow);
+        self.e.patch_to(slow2, slow);
+        self.e.patch_to(slow3, slow);
+        self.rt_call(
+            rt::rt_load as *const (),
+            &[
+                Arg::Val(addr),
+                Arg::Imm(u64::from(w.bits())),
+                Arg::Imm(rt::pack_access(acc)),
+                Arg::Ptr(d),
+            ],
+        );
+        self.e.patch(done);
     }
 
     /// `Bin` のコード生成。

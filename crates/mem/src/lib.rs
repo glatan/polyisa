@@ -184,6 +184,32 @@ struct Entry {
     cow: bool,
 }
 
+/// JIT の生成コードから直接引くための固定レイアウト TLB 項目。
+/// 32 バイトちょうど。`tag` はページ番号で、無効は `u64::MAX`
+/// （有効なページ番号になり得ない）。`host` はフレームの先頭を
+/// 指す生ポインタで、命は本体側の TLB 項目の `Arc` が握る。
+/// 本体の項目が死ぬとき必ず同時にこちらも無効化するので、
+/// 生ポインタが dangling になることはない。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct JitTlbEntry {
+    pub tag: u64,
+    pub host: u64,
+    pub perms: u64,
+    pub pad: u64,
+}
+
+/// 無効な項目。
+pub const JIT_TLB_INVALID: JitTlbEntry = JitTlbEntry {
+    tag: u64::MAX,
+    host: 0,
+    perms: 0,
+    pad: 0,
+};
+
+/// shadow TLB の段数。本体と同じにする。
+pub const JIT_TLB_ENTRIES: usize = TLB_ENTRIES;
+
 /// 疎なアドレス空間。ページ番号から項目への写像を持つ。
 #[derive(Clone, Debug)]
 pub struct AddressSpace {
@@ -197,6 +223,10 @@ pub struct AddressSpace {
     /// 増えて毎回複製が起きるうえ、COW で分かれたあとに古い
     /// フレームを読み続ける。
     tlb: RefCell<Vec<Option<TlbEntry>>>,
+    /// JIT 用の固定レイアウトの写像。本体 `tlb` の鏡で、本体に
+    /// 項目があるときだけ有効な項目を持つ。生成コードはこれを
+    /// 直接読む。
+    jit_tlb: RefCell<Vec<JitTlbEntry>>,
     /// この空間の一意 id。fork や execve の差し替えで別空間の
     /// ブロックと鍵が衝突しないように、JIT の鍵に混ぜる。
     space_id: u64,
@@ -264,6 +294,7 @@ impl AddressSpace {
             pages: BTreeMap::new(),
             frame_limit: None,
             tlb: new_tlb(),
+            jit_tlb: RefCell::new(vec![JIT_TLB_INVALID; JIT_TLB_ENTRIES]),
             space_id: next_space_id(),
             generation: std::cell::Cell::new(0),
         }
@@ -317,6 +348,14 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// JIT 用 shadow TLB の先頭ポインタ。生成コードが直接読む。
+    /// 中身は invalidation で書き換わるが、Vec の確保は固定なので
+    /// ポインタ自体は空間の寿命いっぱい有効。
+    #[must_use]
+    pub fn jit_tlb_ptr(&self) -> *const JitTlbEntry {
+        self.jit_tlb.borrow().as_ptr()
+    }
+
     /// 範囲の写像を外す。
     pub fn unmap(&mut self, base: VirtAddr, count: u64) {
         let mut had_code = false;
@@ -358,6 +397,9 @@ impl AddressSpace {
     fn invalidate_tlb_exec(&self, exec: bool) {
         for e in self.tlb.borrow_mut().iter_mut() {
             *e = None;
+        }
+        for e in self.jit_tlb.borrow_mut().iter_mut() {
+            *e = JIT_TLB_INVALID;
         }
         if exec {
             self.bump_generation();
@@ -407,6 +449,12 @@ impl AddressSpace {
                     frame: entry.frame.clone(),
                     perms: entry.perms,
                 });
+                self.jit_tlb.borrow_mut()[idx] = JitTlbEntry {
+                    tag: no.0,
+                    host: entry.frame.as_slice().as_ptr() as u64,
+                    perms: u64::from(entry.perms.0),
+                    pad: 0,
+                };
             }
             off += n;
         }
@@ -420,15 +468,25 @@ impl AddressSpace {
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();
             // `make_mut` の参照数判定の前に TLB の共有を外す。
-            self.tlb.borrow_mut()[tlb_index(no)] = None;
+            let ti = tlb_index(no);
+            self.tlb.borrow_mut()[ti] = None;
             let entry = self.pages.get_mut(&no).ok_or(MemError::PageFault)?;
             if !entry.perms.contains(Perms::W) {
                 return Err(MemError::PageFault);
             }
             let is_code = entry.perms.contains(Perms::X) || entry.frame.has_code;
             let n = ((PAGE_SIZE as usize) - (page_off as usize)).min(buf.len() - off);
+            // shadow TLB は本体への参照を持たない（生ポインタだけ）ので
+            // `make_mut` の判定には影響しない。退避が要るのは実際に
+            // 複製が起きて古い buffer が死ぬときだけで、それはコピー
+            // 前後のポインタ比較で分かる。独占フレームへの連続した
+            // 書き込みで項目を残し、JIT の直接アクセスを機能させる。
+            let before = entry.frame.as_slice().as_ptr();
             let frame = entry.frame.make_mut();
             frame[page_off as usize..page_off as usize + n].copy_from_slice(&buf[off..off + n]);
+            if frame.as_ptr() != before {
+                self.jit_tlb.borrow_mut()[ti] = JIT_TLB_INVALID;
+            }
             entry.cow = false;
             // 借用が終わってから世代を進める。
             if is_code {
@@ -497,6 +555,7 @@ impl AddressSpace {
             pages: BTreeMap::new(),
             frame_limit: self.frame_limit,
             tlb: new_tlb(),
+            jit_tlb: RefCell::new(vec![JIT_TLB_INVALID; JIT_TLB_ENTRIES]),
             // 子は別空間として扱う。写りは一致していても、独立に
             // 進む世代では親のブロックと衝突しうるため。
             space_id: next_space_id(),

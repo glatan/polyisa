@@ -541,6 +541,7 @@ fn call_block(b: &mut InterpBackend, c: &backend::Compiled) -> (BlockExit, bool)
         exc_flags: 0,
         exc_addr: 0,
         invalidate: 0,
+        tlb_base: b.mem.jit_tlb_ptr() as u64,
     };
     // SAFETY: ctx はこの呼び出しの間だけ有効で、backend/state は
     // 生きた InterpBackend を指す。生成コードは ctx 経由だけが触る。

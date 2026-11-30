@@ -31,6 +31,8 @@ pub struct RtCtx {
     pub exc_addr: u64,
     /// コードのページに書き込んだ（ブロックの破棄要求）。
     pub invalidate: u64,
+    /// メモリの shadow TLB の先頭。load の高速経路が直接引く。
+    pub tlb_base: u64,
 }
 
 /// 例外を起こした命令の情報を `RtCtx` に書く。
