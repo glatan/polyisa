@@ -831,6 +831,48 @@ mod tests {
     }
 
     #[test]
+    fn fork_isolates_parent_writes_and_drops_tlb() {
+        let mut parent = AddressSpace::new();
+        parent.map(VirtAddr(0x0), 1, Perms::RW).unwrap();
+        parent.write(VirtAddr(0x0), &[9]).unwrap();
+        // 親の shadow TLB を充填させる（read/write 経由で項目ができる）。
+        let mut buf = [0u8; 1];
+        parent
+            .read(VirtAddr(0x0), &mut buf, Access::DATA_LE)
+            .unwrap();
+        let child = parent.fork();
+        // fork は親の jit_tlb を全項目無効化する。無効化しないと
+        // JIT の fast path が共有フレームへ検査なしに書き込み、
+        // 親の書き込みが子に見える。
+        assert!(
+            parent.jit_tlb.borrow().iter().all(|e| e.tag == u64::MAX),
+            "parent jit_tlb must be invalidated after fork"
+        );
+        // 子は独立した space_id を持つ。
+        assert_ne!(parent.space_id, child.space_id);
+        drop(child);
+    }
+
+    #[test]
+    fn fork_parent_write_not_visible_to_child() {
+        let mut parent = AddressSpace::new();
+        parent.map(VirtAddr(0x0), 1, Perms::RW).unwrap();
+        parent.write(VirtAddr(0x0), &[9]).unwrap();
+        let child = parent.fork();
+        // fork 後に親が書き込んでも子には見えない（親→子方向の分離）。
+        parent.write(VirtAddr(0x0), &[5]).unwrap();
+        let mut buf = [0u8; 1];
+        child
+            .read(VirtAddr(0x0), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(buf, [9], "child must still see pre-fork value");
+        parent
+            .read(VirtAddr(0x0), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(buf, [5]);
+    }
+
+    #[test]
     fn protect_changes_perms() {
         let mut aspace = AddressSpace::new();
         aspace.map(VirtAddr(0x1000), 2, Perms::RW).unwrap();
