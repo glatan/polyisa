@@ -488,6 +488,37 @@ fn run_verified(
     let ir_post = b.state.clone();
     let ir_log0 = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
+    // 最終メモリ状態の照合に使うページ集合を集める。op==1 は store。
+    // fast memory path は memlog を通らないため、照合はアクセス列で
+    // なく最終状態に対して行う（production 経路の検証を可能にする）。
+    let mut write_pages = std::collections::BTreeSet::new();
+    let mut read_pages = std::collections::BTreeSet::new();
+    for (op, addr, bits, _) in &ir_log0 {
+        let end = addr + u64::from(*bits / 8).max(1) - 1;
+        for page in (addr >> 12)..=(end >> 12) {
+            if *op == 1 {
+                write_pages.insert(page);
+            } else {
+                read_pages.insert(page);
+            }
+        }
+    }
+    // 書かれたページの post-IR 最終状態を読み取る。読めないページ
+    // （write-only 等）は None で、照合から外す。
+    let read_page = |mem: &polyisa_mem::AddressSpace, page: u64| -> Option<Box<[u8; 4096]>> {
+        let mut buf = Box::new([0u8; 4096]);
+        mem.read(
+            polyisa_mem::VirtAddr(page << 12),
+            &mut buf[..],
+            polyisa_mem::Access::DATA_LE,
+        )
+        .ok()
+        .map(|()| buf)
+    };
+    let write_snap: Vec<(u64, Option<Box<[u8; 4096]>>)> = write_pages
+        .iter()
+        .map(|&pg| (pg, read_page(&b.mem, pg)))
+        .collect();
     // メモリを逆順で復元する（後の store から先に戻す）。
     let pres = polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
@@ -500,8 +531,13 @@ fn run_verified(
     }
     b.state.clone_from(&pre);
     b.ctrl = pre_ctrl;
+    // load だけされて書かれなかったページは sentinel: compiled が
+    // 誤った番地へ書けばここで変化する。rollback 後の事前値を取る。
+    let sentinel_snap: Vec<(u64, Option<Box<[u8; 4096]>>)> = read_pages
+        .difference(&write_pages)
+        .map(|&pg| (pg, read_page(&b.mem, pg)))
+        .collect();
     let (x, inv) = call_block(b, c);
-    let mc_log = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
     let BlockExit::Next(mc_pc) = x else {
@@ -548,7 +584,7 @@ fn run_verified(
     };
     let mc_state = b.state.clone();
     let mc_ctrl = b.ctrl;
-    let (ir_out, ir_state, ir_log) = (ir_out0, ir_post, ir_log0);
+    let (ir_out, ir_state, _ir_log) = (ir_out0, ir_post, ir_log0);
     polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
     let ir_pc = match ir_out {
         polyisa_ir::IrOutcome::Next(pc) => pc,
@@ -573,25 +609,31 @@ fn run_verified(
     if ir_pc != mc_pc {
         diff.push(format!("ctrl: ir={ir_pc:#x} mc={mc_pc:#x}"));
     }
-    if ir_log != mc_log {
-        let n = ir_log.len().min(mc_log.len());
-        let mut at = ir_log.len().min(mc_log.len());
-        for (i, (a, b)) in ir_log.iter().zip(mc_log.iter()).enumerate() {
-            if a != b {
-                at = i;
-                break;
+    // 最終メモリ状態の照合。write ページは IR の最終状態と、
+    // sentinel ページは事前値と一致しなければならない。
+    let memdiff = |label: &str, snap: &[(u64, Option<Box<[u8; 4096]>>)], diff: &mut Vec<String>| {
+        for (pg, prior) in snap {
+            let Some(prior) = prior else { continue };
+            let now = read_page(&b.mem, *pg);
+            let Some(now) = now else {
+                diff.push(format!("mem[{pg:#x}]: unreadable after mc ({label})"));
+                continue;
+            };
+            if prior[..] != now[..] {
+                let off = prior
+                    .iter()
+                    .zip(now.iter())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(0);
+                diff.push(format!(
+                    "mem[{pg:#x}]: first diff at +{off:#x}: want={:#x} got={:#x} ({label})",
+                    prior[off], now[off]
+                ));
             }
         }
-        let _ = n;
-        diff.push(format!(
-            "memlog: ir={} mc={} entries, first diff at {}: ir={:?} mc={:?}",
-            ir_log.len(),
-            mc_log.len(),
-            at,
-            ir_log.get(at),
-            mc_log.get(at)
-        ));
-    }
+    };
+    memdiff("write", &write_snap, &mut diff);
+    memdiff("sentinel", &sentinel_snap, &mut diff);
     for (off, (iv, mv)) in b.state.iter().zip(mc_state.iter()).enumerate() {
         if iv != mv {
             diff.push(format!("state[{off:#x}]: ir={iv:#x} mc={mv:#x}"));

@@ -41,18 +41,10 @@ const R13: u8 = 13;
 const R14: u8 = 14;
 const R15: u8 = 15;
 
-/// verify モードでは fast memory path を出さない。memlog はヘルパー
-/// 経由でしか記録されないので、fast path があると照合が構造的に
-/// ずれて verify が偽陽性まみれになる。compile 時の判断でよい。
+/// verify は最終メモリ状態の照合に対して行うため fast memory path を
+/// 抑制しない。production 経路のコードをそのまま検証できる。
 fn mem_fast_enabled() -> bool {
-    if std::env::var_os("POLYISA_JIT_NOFASTMEM").is_some() {
-        return false;
-    }
-    if std::env::var_os("POLYISA_JIT_VERIFY").is_some() {
-        return false;
-    }
-    // テストがインスタンス単位で verify を有効化した経路。
-    !crate::VERIFY_GLOBAL.load(std::sync::atomic::Ordering::Relaxed)
+    std::env::var_os("POLYISA_JIT_NOFASTMEM").is_none()
 }
 
 /// フレーム内の値スロットの先頭。16 の倍数（`u128` の整列）。
