@@ -157,6 +157,10 @@ pub struct Jit {
     ninv: u64,
     /// exec_block の呼び出し数（連鎖の先頭）。ran との比で平均連鎖長が出る。
     chains: u64,
+    /// 全ブロックを IR 解釈と照合し、divergence で panic する試験
+    /// モード。env の POLYISA_JIT_VERIFY はプロセス全体に効くが、
+    /// これはインスタンス単位で、テストが明示的に有効化するためのもの。
+    verify: bool,
 }
 
 impl Default for Jit {
@@ -185,6 +189,7 @@ impl Jit {
             chain_poly: 0,
             ircache: FastMap::default(),
             ninv: 0,
+            verify: false,
         }
     }
 
@@ -197,6 +202,17 @@ impl Jit {
     /// コンパイル閾値を変える（試験が 1 にして即コンパイルさせるため）。
     pub fn set_threshold(&mut self, n: u32) {
         self.threshold = n;
+    }
+
+    /// 全ブロックの実行を IR 解釈と照合し、divergence で panic する
+    /// 試験モードを有効にする。遅いのでベンチでは使わない。
+    /// compile 時の fast memory path 抑制はインスタンスを辿れない
+    /// ためプロセス全域のフラグに倒す（診断用途では支障ない）。
+    pub fn set_verify(&mut self, on: bool) {
+        self.verify = on;
+        if on {
+            VERIFY_GLOBAL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// コンパイル済みブロック数。
@@ -268,7 +284,7 @@ impl Jit {
                 break;
             };
             let insns = *insns;
-            let (x, inv) = run_verified(b, c, keep.as_ref());
+            let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
             self.ran += 1;
             total += u64::from(insns.max(1));
             if inv {
@@ -308,7 +324,7 @@ impl Jit {
         }
         if let Some((c, keep, insns)) = self.blocks.get(&key) {
             self.cur_insns = *insns;
-            let (x, inv) = run_verified(b, c, keep.as_ref());
+            let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
             self.ran += 1;
             if chain_measure_enabled()
                 && let BlockExit::Next(target) = x
@@ -355,7 +371,7 @@ impl Jit {
         };
         match backend::compile(&r) {
             Some(c) => {
-                let keep = if verify_enabled() {
+                let keep = if verify_enabled() || self.verify {
                     Some(r.clone())
                 } else {
                     None
@@ -365,7 +381,7 @@ impl Jit {
                 let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 let keep = keep.as_ref().cloned();
                 let c = &self.blocks.get(&key).expect("直前に挿入").0;
-                let (x, inv) = run_verified(b, c, keep.as_ref());
+                let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -387,9 +403,31 @@ impl Jit {
 /// POLYISA_JIT_VERIFY: コンパイル済みブロックの実行を IR 解釈と照合する
 /// 診断。state を snapshot し、compiled のあとに復元して IR 解釈を走らせ、
 /// ctrl outcome と state を比較する。ずれたら entry と差分を報告する。
+/// verify がプロセス内で一度でも有効化されたか。compile 時の
+/// fast memory path 抑制に使う（x64 側から参照）。
+pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn verify_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_VERIFY").is_some())
+    *ONCE.get_or_init(|| {
+        let on = std::env::var_os("POLYISA_JIT_VERIFY").is_some();
+        if on {
+            VERIFY_GLOBAL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        on
+    })
+}
+
+/// POLYISA_JIT_VERIFY=fail のとき divergence を即座に死にする。
+/// 報告だけして進むとノイズに埋れて見落とすため。panic にすると
+/// ユニットテストではテスト失敗として捕捉できる。
+fn verify_fail(entry: u64) -> ! {
+    panic!("JIT VERIFY FAIL at {entry:#x}")
+}
+
+fn verify_fail_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_VERIFY").is_some_and(|v| v == "fail"))
 }
 
 /// POLYISA_JIT_IRONLY: 全ブロックを IR 解釈だけで実行する診断。
@@ -402,6 +440,7 @@ fn run_verified(
     b: &mut InterpBackend,
     c: &backend::Compiled,
     ir: Option<&polyisa_ir::Recorded>,
+    fail: bool,
 ) -> (BlockExit, bool) {
     let Some(rec) = ir else {
         return call_block(b, c);
@@ -465,6 +504,9 @@ fn run_verified(
                 }
             }
             eprintln!("  pre: {hex}");
+            if fail || verify_fail_enabled() {
+                verify_fail(rec.entry);
+            }
         }
         return (x, inv);
     };
@@ -530,6 +572,9 @@ fn run_verified(
             }
         }
         eprintln!("  pre: {hex}");
+        if fail || verify_fail_enabled() {
+            verify_fail(rec.entry);
+        }
     }
     // mc の結果を復元して続行する（IR の store は同じ値なので無害）
     if std::env::var_os("POLYISA_JIT_IRCONT").is_some() {

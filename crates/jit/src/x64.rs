@@ -41,6 +41,20 @@ const R13: u8 = 13;
 const R14: u8 = 14;
 const R15: u8 = 15;
 
+/// verify モードでは fast memory path を出さない。memlog はヘルパー
+/// 経由でしか記録されないので、fast path があると照合が構造的に
+/// ずれて verify が偽陽性まみれになる。compile 時の判断でよい。
+fn mem_fast_enabled() -> bool {
+    if std::env::var_os("POLYISA_JIT_NOFASTMEM").is_some() {
+        return false;
+    }
+    if std::env::var_os("POLYISA_JIT_VERIFY").is_some() {
+        return false;
+    }
+    // テストがインスタンス単位で verify を有効化した経路。
+    !crate::VERIFY_GLOBAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// フレーム内の値スロットの先頭。16 の倍数（`u128` の整列）。
 const VALS: i32 = 80;
 /// ヘルパー呼び出しのスクラッチ領域。16 の倍数（`u128` の整列）。
@@ -1189,7 +1203,8 @@ impl Gen<'_> {
                 // リトルエンディアンで整列検査のないデータ読みのとき。
                 // それ以外と TLB 不命中は従来どおりヘルパーへ。
                 use polyisa_mem::{AccessKind, Align, Endian};
-                let fast = acc.endian == Endian::Le
+                let fast = mem_fast_enabled()
+                    && acc.endian == Endian::Le
                     && acc.align != Align::Natural
                     && acc.kind == AccessKind::DataRead;
                 if fast {
@@ -1218,7 +1233,8 @@ impl Gen<'_> {
                 // load と同じ条件で shadow TLB を直接引く。W128 は
                 // 2 連装が要るのでヘルパーに任せる。
                 use polyisa_mem::{AccessKind, Align, Endian};
-                let fast = acc.endian == Endian::Le
+                let fast = mem_fast_enabled()
+                    && acc.endian == Endian::Le
                     && acc.align != Align::Natural
                     && acc.kind == AccessKind::DataWrite
                     && w != Wid::W128;

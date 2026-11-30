@@ -212,6 +212,7 @@ fn aarch64_fib_interp_vs_jit() {
     // threshold=1: 全ブロックを即コンパイル。機械語経路を確かめる。
     let mut jit = polyisa_jit::Jit::new();
     jit.set_threshold(1);
+    jit.set_verify(true);
     let mut jsys = Linux::default();
     let jcode = run_elf_aarch64_sys_jit(path, &[], None, &mut jsys, &mut jit)
         .unwrap_or_else(|e| panic!("aarch64 jit: {e}"));
@@ -259,6 +260,7 @@ fn arm_fib_interp_vs_jit() {
 
     let mut jit = polyisa_jit::Jit::new();
     jit.set_threshold(1);
+    jit.set_verify(true);
     let mut jsys = Linux::new();
     let jcode = run_elf_arm_sys_jit(path, &[], None, &mut jsys, &mut jit)
         .unwrap_or_else(|e| panic!("arm jit: {e}"));
@@ -304,6 +306,7 @@ fn x86_64_fib_interp_vs_jit() {
 
     let mut jit = polyisa_jit::Jit::new();
     jit.set_threshold(1);
+    jit.set_verify(true);
     let (jcode, jout) = run_elf_x86_64_captured_jit(path, &[], &mut jit)
         .unwrap_or_else(|e| panic!("x86-64 jit: {e}"));
     assert_eq!(jcode, code, "終了コードが違う");
