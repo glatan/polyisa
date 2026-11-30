@@ -543,6 +543,32 @@ fn run_verified(
         .difference(&write_pages)
         .map(|&pg| (pg, read_page(&b.mem, pg)))
         .collect();
+    // 最終メモリ状態の照合。write ページは IR の最終状態と、
+    // sentinel ページは事前値と一致しなければならない。
+    let memdiff = |mem: &polyisa_mem::AddressSpace,
+                   label: &str,
+                   snap: &[(u64, Option<Box<[u8; 4096]>>)],
+                   diff: &mut Vec<String>| {
+        for (pg, prior) in snap {
+            let Some(prior) = prior else { continue };
+            let now = read_page(mem, *pg);
+            let Some(now) = now else {
+                diff.push(format!("mem[{pg:#x}]: unreadable after mc ({label})"));
+                continue;
+            };
+            if prior[..] != now[..] {
+                let off = prior
+                    .iter()
+                    .zip(now.iter())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(0);
+                diff.push(format!(
+                    "mem[{pg:#x}]: first diff at +{off:#x}: want={:#x} got={:#x} ({label})",
+                    prior[off], now[off]
+                ));
+            }
+        }
+    };
     let (x, inv) = call_block(b, c);
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
@@ -585,6 +611,40 @@ fn run_verified(
             if fail || verify_fail_enabled() {
                 verify_fail(rec.entry);
             }
+        } else {
+            // outcome は一致した。fault までの prefix で済んだ
+            // memory/state/reservation も IR と一致しなければならない。
+            // IR は fault 地点で止まるため ir_post/write_snap は
+            // まさにその地点の状態を映している。
+            let mut diff = Vec::new();
+            memdiff(&b.mem, "write", &write_snap, &mut diff);
+            memdiff(&b.mem, "sentinel", &sentinel_snap, &mut diff);
+            if b.reservation != ir_post_resv {
+                diff.push(format!(
+                    "reservation: ir={ir_post_resv:?} mc={:?}",
+                    b.reservation
+                ));
+            }
+            for (off, (iv, mv)) in ir_post.iter().zip(b.state.iter()).enumerate() {
+                if iv != mv {
+                    diff.push(format!("state[{off:#x}]: ir={iv:#x} mc={mv:#x}"));
+                    if diff.len() > 8 {
+                        break;
+                    }
+                }
+            }
+            if !diff.is_empty() {
+                eprintln!(
+                    "JIT VERIFY divergence at {:#x} (non-Next prefix):",
+                    rec.entry
+                );
+                for d in &diff {
+                    eprintln!("  {d}");
+                }
+                if fail || verify_fail_enabled() {
+                    verify_fail(rec.entry);
+                }
+            }
         }
         return (x, inv);
     };
@@ -621,31 +681,8 @@ fn run_verified(
             ir_post_resv, b.reservation
         ));
     }
-    // 最終メモリ状態の照合。write ページは IR の最終状態と、
-    // sentinel ページは事前値と一致しなければならない。
-    let memdiff = |label: &str, snap: &[(u64, Option<Box<[u8; 4096]>>)], diff: &mut Vec<String>| {
-        for (pg, prior) in snap {
-            let Some(prior) = prior else { continue };
-            let now = read_page(&b.mem, *pg);
-            let Some(now) = now else {
-                diff.push(format!("mem[{pg:#x}]: unreadable after mc ({label})"));
-                continue;
-            };
-            if prior[..] != now[..] {
-                let off = prior
-                    .iter()
-                    .zip(now.iter())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(0);
-                diff.push(format!(
-                    "mem[{pg:#x}]: first diff at +{off:#x}: want={:#x} got={:#x} ({label})",
-                    prior[off], now[off]
-                ));
-            }
-        }
-    };
-    memdiff("write", &write_snap, &mut diff);
-    memdiff("sentinel", &sentinel_snap, &mut diff);
+    memdiff(&b.mem, "write", &write_snap, &mut diff);
+    memdiff(&b.mem, "sentinel", &sentinel_snap, &mut diff);
     for (off, (iv, mv)) in b.state.iter().zip(mc_state.iter()).enumerate() {
         if iv != mv {
             diff.push(format!("state[{off:#x}]: ir={iv:#x} mc={mv:#x}"));
