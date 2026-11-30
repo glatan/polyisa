@@ -153,6 +153,8 @@ pub struct Jit {
     interp: u64,
     /// ironly モードの記録キャッシュ（compiled を使わない診断用）。
     ircache: FastMap<u64, polyisa_ir::Recorded>,
+    /// invalidate の発行回数（診断）。
+    ninv: u64,
     /// exec_block の呼び出し数（連鎖の先頭）。ran との比で平均連鎖長が出る。
     chains: u64,
 }
@@ -182,6 +184,7 @@ impl Jit {
             chain_mono: 0,
             chain_poly: 0,
             ircache: FastMap::default(),
+            ninv: 0,
         }
     }
 
@@ -216,6 +219,10 @@ impl Jit {
 
     /// ブロックを全部捨てる（コードの書き込み・フォーク）。
     pub fn invalidate(&mut self) {
+        self.ninv += 1;
+        if std::env::var_os("POLYISA_JIT_INVLOG").is_some() {
+            eprintln!("invalidate #{}", self.ninv);
+        }
         self.blocks.clear();
         self.hot.clear();
         self.cold.clear();
@@ -320,9 +327,18 @@ impl Jit {
         let n = self.hot.entry(key).or_insert(0);
         *n += 1;
         if *n < self.threshold {
-            // 閾値に届くまでは記録→IR 解釈で走る。
+            // 閾値に届くまでは IR 解釈で走る。記録は確定的なので
+            // キャッシュして再利用する（コード書き込みでは
+            // invalidate が ircache ごと全て落とす）。
+            if let Some(r) = self.ircache.get(&key) {
+                let r = r.clone();
+                return Some(self.exec_ir(b, &r));
+            }
             return match t.record(b, pc) {
-                Some(r) => Some(self.exec_ir(b, &r)),
+                Some(r) => {
+                    self.ircache.insert(key, r.clone());
+                    Some(self.exec_ir(b, &r))
+                }
                 None => {
                     self.cold.insert(key);
                     None
