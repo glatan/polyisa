@@ -976,10 +976,77 @@ mod fuzz_tests {
                     ids.push((d, w));
                 }
             }
+            // メモリ操作のアドレス定数。3 ページの写像内で、
+            // ページ端を跨ぐアクセスを厚めにする。
+            let membase = 0x1_0000u64;
+            let mut addr_ids: Vec<u32> = Vec::new();
+            for _ in 0..3 {
+                let off = match rnd() % 4 {
+                    0 => 0xff4 + rnd() % 0x18,
+                    1 => 0x1ff4 + rnd() % 0x18,
+                    2 => rnd() % 0x2f00,
+                    _ => (rnd() % 0x2f00) & !7,
+                };
+                let d = next_id;
+                next_id += 1;
+                ops.push(Inst::Const {
+                    d,
+                    w: Wid::W64,
+                    v: u128::from(membase + off),
+                });
+                ids.push((d, Wid::W64));
+                addr_ids.push(d);
+            }
             let nops = 20 + rnd() % 30;
             for _ in 0..nops {
-                let kind = rnd() % 6;
+                let kind = rnd() % 8;
                 match kind {
+                    6 => {
+                        // load: 結果を後続の演算の入力に使える
+                        let addr = addr_ids[(rnd() as usize) % addr_ids.len()];
+                        let w = ws[(rnd() as usize) % ws.len()];
+                        let d = next_id;
+                        next_id += 1;
+                        ops.push(Inst::Load {
+                            d,
+                            addr,
+                            w,
+                            acc: polyisa_mem::Access {
+                                endian: polyisa_mem::Endian::Le,
+                                align: polyisa_mem::Align::Unaligned,
+                                kind: polyisa_mem::AccessKind::DataRead,
+                            },
+                            pc: 0x100,
+                            next: 0x104,
+                        });
+                        ids.push((d, w));
+                    }
+                    7 => {
+                        // store: 値は同じ幅の既存の id から
+                        let addr = addr_ids[(rnd() as usize) % addr_ids.len()];
+                        let mut pick = None;
+                        for _ in 0..8 {
+                            let (v, w) = ids[(rnd() as usize) % ids.len()];
+                            if w != Wid::W1 && w != Wid::W128 {
+                                pick = Some((v, w));
+                                break;
+                            }
+                        }
+                        if let Some((v, w)) = pick {
+                            ops.push(Inst::Store {
+                                addr,
+                                v,
+                                w,
+                                acc: polyisa_mem::Access {
+                                    endian: polyisa_mem::Endian::Le,
+                                    align: polyisa_mem::Align::Unaligned,
+                                    kind: polyisa_mem::AccessKind::DataWrite,
+                                },
+                                pc: 0x100,
+                                next: 0x104,
+                            });
+                        }
+                    }
                     0..=2 => {
                         // bin op
                         let (a, wa) = ids[(rnd() as usize) % ids.len()];
@@ -1196,6 +1263,17 @@ mod fuzz_tests {
                 want.set(StateRef::<W64>::from_offset(i * 8), x);
                 got.set(StateRef::<W64>::from_offset(i * 8), x);
             }
+            // メモリを両 backend に同じ内容で写像する。
+            for b in [&mut want, &mut got] {
+                b.mem
+                    .map(polyisa_mem::VirtAddr(membase), 3, polyisa_mem::Perms::RW)
+                    .unwrap();
+                let mut init = [0u8; 0x3000];
+                for (i, x) in init.iter_mut().enumerate() {
+                    *x = (i as u8).wrapping_mul(37).wrapping_add(11);
+                }
+                b.mem.write(polyisa_mem::VirtAddr(membase), &init).unwrap();
+            }
             let want_out = polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
             if std::env::var("FUZZ_DUMP").is_ok() && it == 7 {
                 for (i, op) in rec.ir.ops.iter().enumerate() {
@@ -1230,6 +1308,29 @@ mod fuzz_tests {
                         gv,
                         "iter={it} off={} bits={bits}: ir={wv:#x} mc={gv:#x}",
                         i * 8
+                    );
+                }
+            }
+            // 最終メモリの比較。store を含むブロックの検証になる。
+            for pg in 0..3u64 {
+                let mut wbuf = [0u8; 4096];
+                let mut gbuf = [0u8; 4096];
+                let pa = polyisa_mem::VirtAddr(membase + pg * 0x1000);
+                want.mem
+                    .read(pa, &mut wbuf, polyisa_mem::Access::DATA_LE)
+                    .unwrap();
+                got.mem
+                    .read(pa, &mut gbuf, polyisa_mem::Access::DATA_LE)
+                    .unwrap();
+                if wbuf != gbuf {
+                    let off = wbuf
+                        .iter()
+                        .zip(gbuf.iter())
+                        .position(|(a, b)| a != b)
+                        .unwrap();
+                    panic!(
+                        "iter={it} mem page {pg} diff at +{off:#x}: ir={:#x} mc={:#x}",
+                        wbuf[off], gbuf[off]
                     );
                 }
             }
