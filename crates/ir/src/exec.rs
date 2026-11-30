@@ -644,6 +644,25 @@ fn memlog(op: u8, addr: u64, w: Wid, v: u128) {
     }
 }
 
+/// rollback 用にメモリの事前値を生バイト列として読む。
+/// 1 バイトずつ読めば endianness に依存しない（単一バイトに
+/// endianness は効かない）。返す u128 には addr+i のバイトが
+/// ビット 8i に入る。これを to_le_bytes で書き戻せば endian に
+/// 関係なくメモリの並びが復元できる。読めないバイトは 0 とする
+/// （write-only ページは事前値を取れない既知の制限）。
+fn journal_raw<B: Concrete>(b: &mut B, addr: u64, nbytes: u32) -> u128 {
+    let mut raw = 0u128;
+    for i in 0..nbytes {
+        let a = B::v_from_u128::<W64>(u128::from(addr + u64::from(i)));
+        let byte: u128 = b
+            .load::<W8>(a, polyisa_mem::Access::DATA_LE)
+            .map(B::v_to_u128::<W8>)
+            .unwrap_or(0);
+        raw |= byte << (8 * i);
+    }
+    raw
+}
+
 pub fn load_w<B: Concrete>(
     b: &mut B,
     w: Wid,
@@ -672,12 +691,7 @@ pub fn store_w<B: Concrete>(
     let a = B::v_from_u128::<W64>(u128::from(addr));
     memlog(1, addr, w, v);
     if MEMLOG_ON.with(std::cell::Cell::get) {
-        // rollback 用に事前値を取る。b.load を直接呼ぶので memlog の
-        // load エントリは増えない。読めない番地は 0 として進める
-        // （store 自体が失敗するなら比較もそこで終わる）。
-        let prior = with_w!(w, W, {
-            b.load::<W>(a, acc).map(B::v_to_u128::<W>).unwrap_or(0)
-        });
+        let prior = journal_raw(b, addr, w.bits() / 8);
         MEMLOG_PRE.with(|l| l.borrow_mut().push((addr, w.bits(), prior)));
     }
     with_w!(w, W, {
@@ -695,12 +709,11 @@ pub fn cmpx_w<B: Concrete>(
     acc: polyisa_mem::Access,
 ) -> Result<u128, ExitClass> {
     let a = B::v_from_u128::<W64>(u128::from(addr));
+    memlog(1, addr, w, new);
     if MEMLOG_ON.with(std::cell::Cell::get) {
-        // cmpxchg は結果（メモリの事前値）を返すので memlog には
-        // load 相当として記録し、rollback の事前値も取る。
-        let prior = with_w!(w, W, {
-            b.load::<W>(a, acc).map(B::v_to_u128::<W>).unwrap_or(0)
-        });
+        // rollback の事前値を取る。write 相当としてページ集合に
+        // 入れる（失敗時は不変なので最終状態比較は成否で矛盾しない）。
+        let prior = journal_raw(b, addr, w.bits() / 8);
         MEMLOG_PRE.with(|l| l.borrow_mut().push((addr, w.bits(), prior)));
     }
     with_w!(w, W, {
@@ -722,6 +735,10 @@ pub fn ldres_w<B: Concrete>(
             .map(B::v_to_u128::<W>)
             .map_err(B::exit_class)
     })
+    .map(|v| {
+        memlog(0, addr, w, v);
+        v
+    })
 }
 
 pub fn stcond_w<B: Concrete>(
@@ -732,6 +749,13 @@ pub fn stcond_w<B: Concrete>(
     acc: polyisa_mem::Access,
 ) -> Result<bool, ExitClass> {
     let a = B::v_from_u128::<W64>(u128::from(addr));
+    memlog(1, addr, w, v);
+    if MEMLOG_ON.with(std::cell::Cell::get) {
+        // 成功したときだけメモリが変わるが、事前値は成否に関わらず
+        // 取ってよい（失敗なら rollback は無害な同値書き戻し）。
+        let prior = journal_raw(b, addr, w.bits() / 8);
+        MEMLOG_PRE.with(|l| l.borrow_mut().push((addr, w.bits(), prior)));
+    }
     with_w!(w, W, {
         b.store_conditional::<W>(a, B::v_from_u128::<W>(v), acc)
             .map(B::b_to_bool)

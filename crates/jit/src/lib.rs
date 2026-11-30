@@ -477,6 +477,7 @@ fn run_verified(
     let stores = has_store(&rec.ir.ops);
     let pre = b.state.clone();
     let pre_ctrl = b.ctrl;
+    let pre_resv = b.reservation;
     polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(true));
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     // 常に IR を先に走らせ、memlog_pre でメモリを逆順復元してから
@@ -486,6 +487,7 @@ fn run_verified(
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
     let ir_out0 = polyisa_ir::exec(&rec.ir, b, rec.fall);
     let ir_post = b.state.clone();
+    let ir_post_resv = b.reservation;
     let ir_log0 = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     // 最終メモリ状態の照合に使うページ集合を集める。op==1 は store。
@@ -531,6 +533,10 @@ fn run_verified(
     }
     b.state.clone_from(&pre);
     b.ctrl = pre_ctrl;
+    b.reservation = pre_resv;
+    // IR 実行が load_reserved/store_conditional を通じて mem 側の
+    // resv_active を変えているかもしれない。復元した予約と整合させる。
+    b.mem.set_resv_active(pre_resv.valid);
     // load だけされて書かれなかったページは sentinel: compiled が
     // 誤った番地へ書けばここで変化する。rollback 後の事前値を取る。
     let sentinel_snap: Vec<(u64, Option<Box<[u8; 4096]>>)> = read_pages
@@ -608,6 +614,12 @@ fn run_verified(
     let mut diff = Vec::new();
     if ir_pc != mc_pc {
         diff.push(format!("ctrl: ir={ir_pc:#x} mc={mc_pc:#x}"));
+    }
+    if b.reservation != ir_post_resv {
+        diff.push(format!(
+            "reservation: ir={:?} mc={:?}",
+            ir_post_resv, b.reservation
+        ));
     }
     // 最終メモリ状態の照合。write ページは IR の最終状態と、
     // sentinel ページは事前値と一致しなければならない。
