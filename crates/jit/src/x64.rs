@@ -1114,9 +1114,10 @@ impl Gen<'_> {
     fn fault_check(&mut self, pc: u64, next: u64) {
         self.e.test_rr(RAX, RAX);
         let ok = self.e.jcc(0x4); // jz -> ok
+        // code は fault() が例外の種別に応じて書く。ここで上書きすると
+        // Unimpl が Raise に潰れる。
         self.st_ctx_imm(coff!(pc), pc);
         self.st_ctx_imm(coff!(next), next);
-        self.st_ctx_imm(coff!(code), 1);
         let p = self.e.jmp();
         self.epi.push(p);
         self.e.patch(ok);

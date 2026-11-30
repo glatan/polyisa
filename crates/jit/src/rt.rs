@@ -34,7 +34,10 @@ fn fault(ctx: *mut RtCtx, c: ExitClass) -> u64 {
     match c {
         ExitClass::Raise(e) => {
             // SAFETY: ctx は実行中の RtCtx。
-            unsafe { write_exc(&mut *ctx, e) };
+            unsafe {
+                write_exc(&mut *ctx, e);
+                (*ctx).code = 1;
+            }
             1
         }
         ExitClass::Unimpl => {
