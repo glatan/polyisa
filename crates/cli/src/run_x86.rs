@@ -21826,7 +21826,8 @@ impl polyisa_jit::Translate for X86Tx {
         }
         // 診断: 指定アドレスの block の IR を dump する。
         if let Ok(dump) = std::env::var("POLYISA_JIT_DUMP_IR")
-            && u64::from_str_radix(dump.trim_start_matches("0x"), 16).ok() == Some(entry)
+            && (dump == "all"
+                || u64::from_str_radix(dump.trim_start_matches("0x"), 16).ok() == Some(entry))
         {
             eprintln!("=== IR at {entry:#x} fall={pc:#x} ===");
             for (i, op) in irb.ir.ops.iter().enumerate() {
