@@ -2227,3 +2227,40 @@ fn pick_cache(ir: &polyisa_ir::Ir) -> Vec<((u32, Wid), u8)> {
         .map(|((f, _), r)| (f, r))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// REX 退行の再発防止: wide=false のメモリ被演算子で r8/r9 を
+    /// 使うとき REX.R が出なければ reg フィールドが 3 ビットに潰れて
+    /// 別レジスタを壊す（verify の divergence から発見したバグ）。
+    #[test]
+    fn alu_rm_w_emits_rex_for_high_regs() {
+        let mut e = Em::new();
+        e.alu_rm_w(false, 0x33, R8, RSP, 0x10); // xor r8d, [rsp+0x10]
+        let c = &e.c;
+        assert_eq!(c[0], 0x44, "REX.R 必須: {:02x?}", c);
+        assert_eq!(c[1], 0x33);
+        // wide=false で低位レジスタなら REX なし
+        let mut e = Em::new();
+        e.alu_rm_w(false, 0x33, RSI, RSP, 0x10);
+        assert_eq!(e.c[0], 0x33, "低位は REX 不要: {:02x?}", e.c);
+        // wide=true は常に REX.W
+        let mut e = Em::new();
+        e.alu_rm_w(true, 0x33, RSI, RSP, 0x10);
+        assert_eq!(e.c[0] & 0xF0, 0x40);
+        assert!(e.c[0] & 0x8 != 0, "REX.W 必須");
+    }
+
+    /// alu_rr_w / alu_ri32 も高位レジスタで REX が要る。
+    #[test]
+    fn width_ops_emit_rex_for_high_regs() {
+        let mut e = Em::new();
+        e.alu_rr_w(false, 0x03, R9, R8); // add r9d, r8d
+        assert_eq!(e.c[0], 0x45, "REX.RB: {:02x?}", e.c);
+        let mut e = Em::new();
+        e.alu_ri32(0x03, R8, 7); // add r8d, 7
+        assert_eq!(e.c[0], 0x41, "REX.B: {:02x?}", e.c);
+    }
+}
