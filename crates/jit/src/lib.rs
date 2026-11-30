@@ -506,13 +506,30 @@ fn run_verified(
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
     let BlockExit::Next(mc_pc) = x else {
         polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(false));
-        // mc が non-Next で抜けた。IR が Next なら compiled だけが
-        // fault したことになり、これは divergence（faulting block の
-        // 誤ったアドレス計算は state 比較に出ないためここでしか
-        // 検出できない）。
-        if matches!(ir_out0, polyisa_ir::IrOutcome::Next(_)) {
+        // mc が non-Next で抜けた。exit の種別・pc・next・例外を IR と
+        // 構造的に比較する。IR が Next なら compiled だけが fault した
+        // ことになり、両者 non-Next でも内容が違えば divergence。
+        // faulting block の誤ったアドレス計算は state 比較に出ない
+        // ためここでしか検出できない。
+        let matched = match (&x, &ir_out0) {
+            (
+                BlockExit::Raise {
+                    e: e1,
+                    pc: p1,
+                    next: n1,
+                },
+                polyisa_ir::IrOutcome::Raise {
+                    e: e2,
+                    pc: p2,
+                    next: n2,
+                },
+            ) => p1 == p2 && n1 == n2 && e1 == e2,
+            (BlockExit::Unimpl { pc: p1 }, polyisa_ir::IrOutcome::Unimpl { pc: p2 }) => p1 == p2,
+            _ => false,
+        };
+        if !matched {
             eprintln!(
-                "JIT VERIFY divergence at {:#x}: mc exits non-Next ({x:?}) but IR continues",
+                "JIT VERIFY divergence at {:#x}: exit mismatch mc={x:?} ir={ir_out0:?}",
                 rec.entry
             );
             // offline 再現用に入力 state を吐く。
@@ -536,7 +553,15 @@ fn run_verified(
     let ir_pc = match ir_out {
         polyisa_ir::IrOutcome::Next(pc) => pc,
         _ => {
-            // IR 側が例外など: mc の結果を復元して続行
+            // IR は例外や未実装で抜けたのに compiled は通常終了した。
+            // これは divergence であり、mc の結果を信用してはいけない。
+            eprintln!(
+                "JIT VERIFY divergence at {:#x}: IR exits non-Next ({ir_out:?}) but mc continues to {mc_pc:#x}",
+                rec.entry
+            );
+            if fail || verify_fail_enabled() {
+                verify_fail(rec.entry);
+            }
             b.state.clone_from(&mc_state);
             b.ctrl = mc_ctrl;
             return (x, inv);
@@ -871,7 +896,7 @@ mod fuzz_tests {
                         if wa != wb || wa == Wid::W1 {
                             continue;
                         }
-                        let op = match rnd() % 8 {
+                        let op = match rnd() % 16 {
                             0 => polyisa_ir::BinOp::Add,
                             1 => polyisa_ir::BinOp::Sub,
                             2 => polyisa_ir::BinOp::And,
@@ -879,6 +904,14 @@ mod fuzz_tests {
                             4 => polyisa_ir::BinOp::Xor,
                             5 => polyisa_ir::BinOp::Shl,
                             6 => polyisa_ir::BinOp::ShrL,
+                            7 => polyisa_ir::BinOp::ShrA,
+                            8 => polyisa_ir::BinOp::Udiv,
+                            9 => polyisa_ir::BinOp::Urem,
+                            10 => polyisa_ir::BinOp::Sdiv,
+                            11 => polyisa_ir::BinOp::Srem,
+                            12 => polyisa_ir::BinOp::Mulh,
+                            13 => polyisa_ir::BinOp::Mulhu,
+                            14 => polyisa_ir::BinOp::Mulhsu,
                             _ => polyisa_ir::BinOp::Mul,
                         };
                         let d = next_id;
@@ -1051,11 +1084,21 @@ mod fuzz_tests {
                 ir,
                 insns: 1,
             };
-            let data = [
-                0xdead_beef_1234_5678u64,
-                0xffff_ffff_0000_0001,
-                0x8000_0000_ffff_ffff,
-            ];
+            // 端例を厚めに: 0/1/-1/各幅の境界ビットを高確率で混ぜる。
+            // 除算の 0 除算や INT_MIN/-1、シフト幅の境界を踏むため。
+            let edge = |r: u64| -> u64 {
+                match r % 8 {
+                    0 => 0,
+                    1 => 1,
+                    2 => u64::MAX,
+                    3 => 0x8000_0000_0000_0000,
+                    4 => 0xffff_ffff,
+                    5 => 0x8000_0000,
+                    6 => 0xffff,
+                    _ => r,
+                }
+            };
+            let data = [edge(rnd()), edge(rnd()), edge(rnd())];
             let mut want = InterpBackend::new(64);
             let mut got = InterpBackend::new(64);
             for (i, &x) in data.iter().enumerate() {
