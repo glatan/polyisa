@@ -90,7 +90,24 @@ impl Compiled {
 
 /// `Recorded` を機械語にする。実行可能メモリが取れなければ `None`。
 pub fn compile(rec: &Recorded) -> Option<Compiled> {
+    // パス 1: 捨て emission でキャッシュシミュレーションを回し、
+    // スロットが一度も読まれない値を洗い出す。ストアの有無は
+    // キャッシュの状態遷移に影響しないので、パス 2 と同じ
+    // シミュレーションになる。
+    let deadstore = if std::env::var_os("POLYISA_JIT_NODEADSTORE").is_some() {
+        None
+    } else {
+        let mut g1 = Gen::new(rec);
+        let _ = g1.build();
+        let mut ds = vec![false; rec.ir.wids.len()];
+        for (i, d) in ds.iter_mut().enumerate() {
+            *d = !g1.escaped[i] && !g1.slotread[i];
+        }
+        Some(ds)
+    };
     let mut g = Gen::new(rec);
+    g.deadstore = deadstore.clone();
+    g.e.deadstore = deadstore;
     let code = g.build();
     if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
         use std::io::Write as _;
@@ -146,17 +163,30 @@ struct Gen<'a> {
     depth: u32,
     /// 破壊的 emission の可否（POLYISA_JIT_NODESTRUCT で off）。
     destruct: bool,
+    /// パス 1 の記録: スロットが読まれた値（キャッシュミス・
+    /// メモリ被演算子・非 aware 経路の読み出し）。
+    slotread: Vec<bool>,
+    /// 静的エスケープ解析: aware な Bin の被演算子以外で使われる値。
+    /// エスケープした値はスロットが通信路なのでストアを消せない。
+    escaped: Vec<bool>,
+    /// パス 2 で使う除去計画。None ならパス 1（記録のみ）。
+    deadstore: Option<Vec<bool>>,
 }
 
 /// エミッタ。
 struct Em {
     c: Vec<u8>,
+    /// デッドストア除去の計画（パス 2 のみ）。値 id で索引し、
+    /// true ならその値のスロットへのストアを省略する。
+    /// キャッシュ登録は残るのでレジスタ経由の使用は動く。
+    deadstore: Option<Vec<bool>>,
 }
 
 impl Em {
     fn new() -> Self {
         Self {
             c: Vec::with_capacity(512),
+            deadstore: None,
         }
     }
     fn u8(&mut self, v: u8) {
@@ -612,6 +642,13 @@ impl Em {
     }
     /// `r` をスロットへ書く。
     fn vstore(&mut self, id: Id, r: u8, w: Wid) {
+        if self
+            .deadstore
+            .as_ref()
+            .is_some_and(|ds| ds.get(id as usize).copied().unwrap_or(false))
+        {
+            return;
+        }
         self.store(RSP, slot(id), r, w);
     }
     /// `c` の値（バイト）を 0 と比べる。
@@ -751,6 +788,50 @@ fn compute_lastuse(ir: &polyisa_ir::Ir) -> Vec<u32> {
     last
 }
 
+/// 静的エスケープ解析。aware な Bin（Add/Sub/And/Or/Xor の W32/W64）
+/// の被演算子としてだけ使われる値はスロットを介さずに済む可能性が
+/// ある。それ以外の使用（Cmp/Sel/シフト/rt_call/Set/test_cond 等）は
+/// すべてスロットを通信路にするので escape とみなす。
+fn scan_escape(ir: &polyisa_ir::Ir) -> Vec<bool> {
+    let mut esc = vec![false; ir.wids.len()];
+    let mut tmp = Vec::new();
+    fn aware(i: &Inst) -> bool {
+        matches!(
+            i,
+            Inst::Bin {
+                op: BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor,
+                w: Wid::W32 | Wid::W64,
+                ..
+            }
+        )
+    }
+    fn walk(i: &Inst, esc: &mut [bool], tmp: &mut Vec<Id>) {
+        if aware(i) {
+            return;
+        }
+        if let Inst::If { c, t, f } = i {
+            if (*c as usize) < esc.len() {
+                esc[*c as usize] = true;
+            }
+            for x in t.iter().chain(f.iter()) {
+                walk(x, esc, tmp);
+            }
+            return;
+        }
+        collect_uses(i, tmp);
+        for &u in tmp.iter() {
+            if (u as usize) < esc.len() {
+                esc[u as usize] = true;
+            }
+        }
+        tmp.clear();
+    }
+    for i in ir.ops.iter() {
+        walk(i, &mut esc, &mut tmp);
+    }
+    esc
+}
+
 /// この op の emission が rt_call（ヘルパー）を通るか。
 /// 通るものは全スクラッチレジスタを壊す。inline になるのは
 /// W128 でない整数の算術・シフト・乗算と Not だけ。
@@ -838,6 +919,9 @@ impl Gen<'_> {
             pos: 0,
             depth: 0,
             destruct: std::env::var_os("POLYISA_JIT_NODESTRUCT").is_none(),
+            slotread: vec![false; rec.ir.wids.len()],
+            escaped: scan_escape(&rec.ir),
+            deadstore: None,
         }
     }
 
@@ -1678,6 +1762,9 @@ impl Gen<'_> {
         };
         self.vclobber(r);
         self.e.load(r, RSP, slot(id), w, false);
+        if (id as usize) < self.slotread.len() {
+            self.slotread[id as usize] = true;
+        }
         self.vreg[id as usize] = Some(r);
         self.rval[r as usize] = Some(id);
         r
@@ -1685,7 +1772,13 @@ impl Gen<'_> {
     /// write-through の書き出し。スロットに書いたうえで、
     /// レジスタが値を保持していることを記憶する。
     fn cstore(&mut self, id: Id, r: u8, w: Wid) {
-        self.e.store(RSP, slot(id), r, w);
+        let dead = self
+            .deadstore
+            .as_ref()
+            .is_some_and(|ds| ds.get(id as usize).copied().unwrap_or(false));
+        if !dead {
+            self.e.store(RSP, slot(id), r, w);
+        }
         // 同じ値を保持していた他レジスタの記憶を消す
         // （重複はないはずだが幅違いの読みに備えて単独にする）。
         self.vreg[id as usize] = Some(r);
@@ -1994,9 +2087,11 @@ impl Gen<'_> {
                     if rb != dst {
                         self.e.alu_rr_w(wide, opcode, dst, rb);
                     } else {
+                        self.slotread[b as usize] = true;
                         self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
                     }
                 } else {
+                    self.slotread[b as usize] = true;
                     self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
                 }
                 // 演算は dst を壊す（a の値はスロットから読み直せる）。
