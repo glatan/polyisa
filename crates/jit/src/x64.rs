@@ -256,6 +256,12 @@ impl Em {
         self.u8(0x89);
         self.u8(0xC0 | (s & 7) << 3 | (d & 7));
     }
+    /// 32 ビットの mov。上位 32 ビットはゼロに正準化される。
+    fn mov_rr32(&mut self, d: u8, s: u8) {
+        self.rex(false, s, d);
+        self.u8(0x89);
+        self.u8(0xC0 | (s & 7) << 3 | (d & 7));
+    }
     /// `mov r64, [base+off]`。
     fn mov_rm(&mut self, r: u8, base: u8, off: i32) {
         self.rex(true, r, base);
@@ -859,6 +865,8 @@ fn scan_escape(ir: &polyisa_ir::Ir) -> Vec<bool> {
                 w: Wid::W32 | Wid::W64,
                 ..
             } => true,
+            // 非 W128 の Set も cload 経由。W128 はスロット直読み。
+            Inst::Set { w, .. } => *w != Wid::W128,
             _ => false,
         }
     }
@@ -1125,15 +1133,30 @@ impl Gen<'_> {
     }
 
     /// `Set` の書き込み先。値は rax に用意済み。
-    fn set_field(&mut self, off: u32, w: Wid) {
+    /// フィールドレジスタの幅を守るコピー。W32 は 32 ビット mov で
+    /// 上位をゼロに正準化する（エイリアスの読み手が幅をまたぐため）。
+    fn mov_w(&mut self, dst: u8, src: u8, w: Wid) {
+        if w == Wid::W64 {
+            self.e.mov_rr(dst, src);
+        } else {
+            self.e.mov_rr32(dst, src);
+        }
+    }
+    fn set_field(&mut self, off: u32, w: Wid, rsrc: u8) {
         match self.cache.iter().position(|(f, _)| *f == (off, w)) {
             Some(i) => {
                 self.dirty[i] = true;
                 let r = self.cache[i].1;
-                self.e.mov_rr(r, RAX);
+                if rsrc != r {
+                    self.mov_w(r, rsrc, w);
+                }
+                // フィールドレジスタをエイリアスしている値は古い
+                // ままになるので落とす（スロットは write-through で
+                // 正しい）。
+                self.vclobber(r);
             }
             None => {
-                self.e.store(RBP, off as i32, RAX, w);
+                self.e.store(RBP, off as i32, rsrc, w);
             }
         }
     }
@@ -1170,7 +1193,10 @@ impl Gen<'_> {
             );
             if !aware {
                 match i {
-                    Inst::Const { .. } | Inst::Get { .. } | Inst::Set { .. } => self.vclobber(RAX),
+                    Inst::Const { .. } => self.vclobber(RAX),
+                    // Get/Set は aware: キャッシュ利用時はレジスタを
+                    // 壊さず、壊す経路では個別に vclobber する。
+                    Inst::Get { .. } | Inst::Set { .. } => {}
                     _ => {
                         for r in [RAX, RCX, RDX] {
                             self.vclobber(r);
@@ -1213,8 +1239,26 @@ impl Gen<'_> {
                     self.e.mov_mr(RSP, slot(d), RAX);
                     self.e.mov_rm(RAX, RBP, off as i32 + 8);
                     self.e.mov_mr(RSP, slot(d) + 8, RAX);
+                    self.vclobber(RAX);
+                } else if std::env::var_os("POLYISA_JIT_GETALIAS").is_some()
+                    && let Some(&(_, fr)) = self.cache.iter().find(|(f, _)| *f == (off, w))
+                {
+                    // フィールドキャッシュに載っている: コピーせず
+                    // フィールドレジスタにエイリアスする。r12-r15 は
+                    // スクラッチ対象外なので追い出されず、Set での
+                    // 上書き時は set_field が vclobber で落とす。
+                    // write-through のストアでスロットは常に正しい。
+                    let dead = self
+                        .deadstore
+                        .as_ref()
+                        .is_some_and(|ds| ds.get(d as usize).copied().unwrap_or(false));
+                    if !dead {
+                        self.e.store(RSP, slot(d), fr, w);
+                    }
+                    self.vreg[d as usize] = Some(fr);
                 } else {
                     self.get_field(off, w);
+                    self.vclobber(RAX);
                     self.e.vstore(d, RAX, w);
                 }
             }
@@ -1224,9 +1268,12 @@ impl Gen<'_> {
                     self.e.mov_mr(RBP, off as i32, RAX);
                     self.e.mov_rm(RAX, RSP, slot(v) + 8);
                     self.e.mov_mr(RBP, off as i32 + 8, RAX);
+                    self.vclobber(RAX);
                 } else {
-                    self.e.vload(RAX, v, w);
-                    self.set_field(off, w);
+                    // cload で任意レジスタから直接書く。キャッシュ
+                    // ミスでは slotread が立つ。
+                    let rv = self.cload(RAX, v, w);
+                    self.set_field(off, w, rv);
                 }
             }
             Inst::GetIx {
@@ -1370,8 +1417,19 @@ impl Gen<'_> {
                     // dest の初期値が結果になる。dest=f なら cmovne、
                     // dest=t なら cmove でなければならない。
                     let wide = w == Wid::W64;
+                    // c がキャッシュにいるなら eviction 対象から外し、
+                    // test をレジスタで行えるようにする。
+                    let cexcl: Vec<u8> = self
+                        .vreg
+                        .get(c as usize)
+                        .copied()
+                        .flatten()
+                        .into_iter()
+                        .collect();
                     let rf = self.cload_excl(RAX, f, w, &[]);
-                    let rt = self.cload_excl(RCX, t, w, &[rf]);
+                    let mut excl = vec![rf];
+                    excl.extend_from_slice(&cexcl);
+                    let rt = self.cload_excl(RCX, t, w, &excl);
                     self.gtest_cond(c);
                     let dead_f = false;
                     let dead_t = false;
@@ -1842,6 +1900,17 @@ impl Gen<'_> {
         // 非算術 op が rax/rcx/rdx を壊しても生き残る。
         const PERSIST: [u8; 4] = [RSI, RDI, R8, R9];
         let multi = self.uses.get(id as usize).copied().unwrap_or(0) >= 2;
+        // prefer が excl に入っている（in-flight の被演算子がいる）
+        // なら別のスクラッチを選ぶ。選ばないとロードで被演算子を
+        // 上書きする。
+        let prefer = if excl.contains(&prefer) {
+            [RAX, RCX, RDX]
+                .into_iter()
+                .find(|r| !excl.contains(r))
+                .unwrap_or(prefer)
+        } else {
+            prefer
+        };
         let r = if multi {
             let mut picked = None;
             for k in 0..PERSIST.len() {
@@ -1865,6 +1934,13 @@ impl Gen<'_> {
         self.rval[r as usize] = Some(id);
         r
     }
+    /// 破壊的 reuse が許されるレジスタか。r12-r15 はフィールド
+    /// キャッシュで、Get のエイリアスで値が載りうるが、書き込むと
+    /// フィールドそのものが壊れるので対象外。
+    fn scratch_reg(r: u8) -> bool {
+        !matches!(r, R12 | R13 | R14 | R15)
+    }
+
     /// 条件値のテスト。キャッシュにあればレジスタのバイト test、
     /// なければスロットを読むが slotread を立てる（deadstore の
     /// 不変条件: スロットを読む経路はすべて記録する）。
@@ -2196,12 +2272,13 @@ impl Gen<'_> {
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(u32::MAX);
+                let ra = self.cload_excl(RAX, a, w, &[]);
                 let dead_a = self.destruct
                     && self.depth == 1
                     && a != b
                     && self.pos < maxpos
+                    && Self::scratch_reg(ra)
                     && self.lastuse.get(a as usize).copied().unwrap_or(0) == self.pos;
-                let ra = self.cload_excl(RAX, a, w, &[]);
                 let dst = if dead_a {
                     ra
                 } else {
