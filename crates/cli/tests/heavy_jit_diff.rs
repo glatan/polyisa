@@ -323,3 +323,126 @@ fn x86_64_fib_interp_vs_jit() {
     let (_, interp) = jit2.stats();
     assert!(interp > 0, "IR 解釈で走ったブロックが無い");
 }
+
+/// CPUID leaf を舐めるプログラム。leaf 0..7 と subleaf を回し、
+/// ベンダ文字列と feature ビットの抽出（cmp/sel 密集の経路）を
+/// 通して結果を出力する。verify 付き JIT で interpreter と照合する。
+const SRC_X64_CPUID: &str = r#"
+typedef unsigned int u32;
+typedef unsigned long u64;
+
+static long sys3(long n, long a, long b, long c) {
+    long r;
+    __asm__ volatile("syscall" : "=a"(r)
+        : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
+    return r;
+}
+
+static void sysw(const char *p, long n) { sys3(1, 1, (long)p, n); }
+
+static void lit(const char *s) {
+    long n = 0;
+    while (s[n]) n++;
+    sysw(s, n);
+}
+
+static char hx[12];
+static void phex8(u32 v) {
+    int i = 8;
+    while (i) {
+        int d = v & 15;
+        hx[--i] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
+        v >>= 4;
+    }
+    sysw(hx, 8);
+}
+
+void _start(void) {
+    u32 max_basic = 0;
+    {
+        u32 a, b, c, d;
+        __asm__ volatile("cpuid"
+                         : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                         : "a"(0), "c"(0)
+                         : "memory");
+        max_basic = a;
+        lit("vendor ");
+        // vendor は ebx edx ecx の順。
+        char v[12];
+        for (int i = 0; i < 4; i++) v[i] = (char)(b >> (8 * i));
+        for (int i = 0; i < 4; i++) v[4 + i] = (char)(d >> (8 * i));
+        for (int i = 0; i < 4; i++) v[8 + i] = (char)(c >> (8 * i));
+        sysw(v, 12);
+        lit("\n");
+    }
+    // leaf 1..7 を回す。上限は max_basic と 7 の小さい方 — cmp/sel
+    // の連鎖が入る。各 leaf で条件付きのビット抽出を行う。
+    u32 limit = max_basic < 7 ? max_basic : 7;
+    for (u32 leaf = 1; leaf <= limit; leaf++) {
+        for (u32 sub = 0; sub < 2; sub++) {
+            u32 a, b, c, d;
+            __asm__ volatile("cpuid"
+                             : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
+                             : "a"(leaf), "c"(sub)
+                             : "memory");
+            // 条件で出し分け: feature ビットの有無で数値を選ぶ。
+            u32 tag = 0;
+            if (c & 1) tag |= 0x10;
+            if (d & (1u << 4)) tag |= 0x20;
+            if (leaf == 7 && sub == 0) tag |= (b & 0xff);
+            lit("leaf ");
+            phex8(leaf);
+            lit(" ");
+            phex8(a);
+            lit(" ");
+            phex8(b);
+            lit(" ");
+            phex8(c);
+            lit(" ");
+            phex8(d);
+            lit(" ");
+            phex8(tag);
+            lit("\n");
+        }
+    }
+    lit("done\n");
+    sys3(60, 0, 0, 0);
+}
+"#;
+
+/// CPUID 検出ブロック（cmp/sel 密集）を JIT で通す差分試験。
+/// 現状の fib は cpuid を踏まないので、この経路のカバレッジはここ。
+#[test]
+fn x86_64_cpuid_probe_interp_vs_jit() {
+    use polyisa_cli::run_x86::{run_elf_x86_64_captured, run_elf_x86_64_captured_jit};
+
+    let lld = lld();
+    assert!(lld.is_file(), "rust-lld が必要。TOOL-RUST のリンカを使う。");
+    let elf = compile(
+        &test_dir(),
+        &lld,
+        "x64-cpuid",
+        "x86_64-linux-gnu",
+        &[],
+        SRC_X64_CPUID,
+    );
+    let path = elf.to_str().unwrap();
+
+    let (code, out) =
+        run_elf_x86_64_captured(path, &[]).unwrap_or_else(|e| panic!("x86-64 interp: {e}"));
+    assert_eq!(code, 0);
+    assert!(
+        out.len() > 20,
+        "出力がある: {:?}",
+        String::from_utf8_lossy(&out)
+    );
+
+    let mut jit = polyisa_jit::Jit::new();
+    jit.set_threshold(1);
+    jit.set_verify(true);
+    let (jcode, jout) = run_elf_x86_64_captured_jit(path, &[], &mut jit)
+        .unwrap_or_else(|e| panic!("x86-64 jit: {e}"));
+    assert_eq!(jcode, code, "終了コードが違う");
+    assert_eq!(jout, out, "stdout が違う");
+    assert!(jit.compiled() > 0, "コンパイル済みブロックが無い");
+}
