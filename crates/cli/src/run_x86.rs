@@ -21816,7 +21816,12 @@ impl polyisa_jit::Translate for X86Tx {
                     break;
                 }
             }
-            if irb.ir.has_flow() {
+            // WRFSBASE/WRGSBASE は fs/gs base を純粋 IR の Set で書くが、
+            // ベースはセグメント付きアクセスへ定数として埋め込まれる。
+            // 同じブロック内の後続アクセスが古いベースを使わないよう、
+            // この命令でブロックを終わらせて次を別ブロックで記録する。
+            let fsgs_write = matches!(md.insn, Insn::WrfsbaseRv | Insn::WrgsbaseRv);
+            if irb.ir.has_flow() || fsgs_write {
                 pc += u64::from(md.len);
                 break;
             }
