@@ -1033,6 +1033,7 @@ impl Gen<'_> {
         self.e.mov_rm(RAX, RSP, 0);
         self.e.mov_mr(RBX, coff!(pc), RAX);
         self.e.mov_mr(RBX, coff!(next), RAX);
+        self.e.mov_ri(RAX, 0);
         self.e.mov_mr(RBX, coff!(code), RAX);
         // エピローグ。汚れた固定レジスタを状態へ戻す。
         let epi = self.e.pos();
