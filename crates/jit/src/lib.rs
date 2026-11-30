@@ -478,6 +478,7 @@ fn run_verified(
     let pre = b.state.clone();
     let pre_ctrl = b.ctrl;
     let pre_resv = b.reservation;
+    let pre_fp = b.fp_flags;
     polyisa_ir::exec::MEMLOG_ON.with(|c| c.set(true));
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     // 常に IR を先に走らせ、memlog_pre でメモリを逆順復元してから
@@ -488,6 +489,7 @@ fn run_verified(
     let ir_out0 = polyisa_ir::exec(&rec.ir, b, rec.fall);
     let ir_post = b.state.clone();
     let ir_post_resv = b.reservation;
+    let ir_post_fp = b.fp_flags;
     let ir_log0 = polyisa_ir::exec::MEMLOG.with(|l| l.borrow().clone());
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     // 最終メモリ状態の照合に使うページ集合を集める。op==1 は store。
@@ -534,6 +536,7 @@ fn run_verified(
     b.state.clone_from(&pre);
     b.ctrl = pre_ctrl;
     b.reservation = pre_resv;
+    b.fp_flags = pre_fp;
     // IR 実行が load_reserved/store_conditional を通じて mem 側の
     // resv_active を変えているかもしれない。復元した予約と整合させる。
     b.mem.set_resv_active(pre_resv.valid);
@@ -625,6 +628,9 @@ fn run_verified(
                     b.reservation
                 ));
             }
+            if b.fp_flags != ir_post_fp {
+                diff.push(format!("fp_flags: ir={ir_post_fp:#x} mc={:#x}", b.fp_flags));
+            }
             for (off, (iv, mv)) in ir_post.iter().zip(b.state.iter()).enumerate() {
                 if iv != mv {
                     diff.push(format!("state[{off:#x}]: ir={iv:#x} mc={mv:#x}"));
@@ -680,6 +686,9 @@ fn run_verified(
             "reservation: ir={:?} mc={:?}",
             ir_post_resv, b.reservation
         ));
+    }
+    if b.fp_flags != ir_post_fp {
+        diff.push(format!("fp_flags: ir={ir_post_fp:#x} mc={:#x}", b.fp_flags));
     }
     memdiff(&b.mem, "write", &write_snap, &mut diff);
     memdiff(&b.mem, "sentinel", &sentinel_snap, &mut diff);
@@ -956,6 +965,7 @@ mod fuzz_tests {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(200);
+        let mut memops_seen = 0u64;
         for it in 0..niter {
             // xorshift
             let mut rnd = || {
@@ -1223,6 +1233,10 @@ mod fuzz_tests {
                     target: 0x200 + bi * 0x10,
                 });
             }
+            memops_seen += ops
+                .iter()
+                .filter(|o| matches!(o, Inst::Load { .. } | Inst::Store { .. }))
+                .count() as u64;
             let nw = next_id as usize;
             #[allow(clippy::needless_update)]
             let mut ir = Ir {
@@ -1337,6 +1351,11 @@ mod fuzz_tests {
                 }
             }
         }
+        // witness: memory op が生成されなければ検証になっていない。
+        assert!(
+            memops_seen > 0,
+            "no memory ops generated in {niter} iterations — fuzz is vacuous"
+        );
     }
 }
 
