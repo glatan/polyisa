@@ -94,6 +94,10 @@ pub fn compile(rec: &Recorded) -> Option<Compiled> {
     Some(Compiled { mem })
 }
 
+/// 値レジスタキャッシュに使うスクラッチレジスタ。
+/// rbx/rbp/r12-r15 は ctx/state/固定フィールドなので対象外。
+const VREGS: [u8; 7] = [RAX, RCX, RDX, RSI, RDI, R8, R9];
+
 /// コード生成の状態。
 struct Gen<'a> {
     e: Em,
@@ -106,6 +110,19 @@ struct Gen<'a> {
     epi: Vec<usize>,
     /// フレームサイズ。
     frame: i32,
+    /// 値レジスタキャッシュ。write-through なのでスロットは常に
+    /// 正しく、これは読み出しの省略だけに使う。SSA で値は再定義
+    /// されないので、レジスタが上書きされない限り有効。
+    vreg: Vec<Option<u8>>,
+    /// 逆引き（レジスタ → 値）。
+    rval: [Option<Id>; 16],
+    /// 定数値の写像。Const op で定義される値は被演算子として
+    /// メモリやレジスタを介さず即値で使える。
+    kmap: Vec<Option<u128>>,
+    /// 値ごとの使用回数。複数回使われる値は永続レジスタに載せる。
+    uses: Vec<u32>,
+    /// 永続レジスタの round-robin 指針。
+    prot: usize,
 }
 
 /// エミッタ。
@@ -438,6 +455,29 @@ impl Em {
         self.u8(0x31);
         self.u8(0xC0 | (b & 7) << 3 | (a & 7));
     }
+    /// `add/sub/and/or/xor r64, r64`（opcode は /r 形の 01 系 — rm がデスト）。
+    /// 実際には 03 系（reg がデスト）を使うので d op= s の形。
+    fn alu_rr(&mut self, opcode: u8, d: u8, s: u8) {
+        self.rex(true, d, s);
+        self.u8(opcode);
+        self.u8(0xC0 | (d & 7) << 3 | (s & 7));
+    }
+    /// `add/sub/and/or/xor r64, imm32`（81 /r — sub 拡張は opcode 依存）。
+    /// `opcode` は 03 系の値で、対応する /r 拡張番号に写す。
+    fn alu_ri(&mut self, opcode: u8, d: u8, v: i32) {
+        let subop = match opcode {
+            0x03 => 0, // add
+            0x0B => 1, // or
+            0x23 => 4, // and
+            0x2B => 5, // sub
+            0x33 => 6, // xor
+            _ => unreachable!(),
+        };
+        self.rex(true, subop, d);
+        self.u8(0x81);
+        self.u8(0xC0 | subop << 3 | (d & 7));
+        self.i32(v);
+    }
 
     /// `add/sub r, [base+off]`。`wide` で REX.W、さもなくば 32 ビット。
     /// opcode は add=0x03・sub=0x2B。
@@ -531,6 +571,103 @@ impl Em {
     }
 }
 
+/// 値の使用回数を数える（remap_ref の写し — opt.rs は private）。
+fn count_uses(i: &Inst, uses: &mut Vec<u32>) {
+    let mut bump = |id: Id| {
+        if (id as usize) < uses.len() {
+            uses[id as usize] += 1;
+        }
+    };
+    match i {
+        Inst::Const { .. } | Inst::Get { .. } | Inst::Exit { .. } | Inst::Unimpl { .. } => {}
+        Inst::Set { v, .. } => bump(*v),
+        Inst::GetIx { ix, .. } => bump(*ix),
+        Inst::SetIx { ix, v, .. } => {
+            bump(*ix);
+            bump(*v);
+        }
+        Inst::Un { a, .. } => bump(*a),
+        Inst::Bin { a, b, .. } | Inst::Cmp { a, b, .. } | Inst::FpCmp { a, b, .. } => {
+            bump(*a);
+            bump(*b);
+        }
+        Inst::Tri { a, b, c, .. } | Inst::Adc { a, b, c, .. } => {
+            bump(*a);
+            bump(*b);
+            bump(*c);
+        }
+        Inst::Sel { c, t, f, .. } => {
+            bump(*c);
+            bump(*t);
+            bump(*f);
+        }
+        Inst::FlagsX86 { x, y, v, .. } => {
+            bump(*x);
+            bump(*y);
+            bump(*v);
+        }
+        Inst::Ext { a, .. } | Inst::Cvt { a, .. } => bump(*a),
+        Inst::Load { addr, .. } | Inst::Probe { addr, .. } | Inst::LdRes { addr, .. } => {
+            bump(*addr)
+        }
+        Inst::Store { addr, v, .. } | Inst::StCond { addr, v, .. } => {
+            bump(*addr);
+            bump(*v);
+        }
+        Inst::Cmpx { addr, old, new, .. } => {
+            bump(*addr);
+            bump(*old);
+            bump(*new);
+        }
+        Inst::If { c, t, f } => {
+            bump(*c);
+            for x in t.iter().chain(f.iter()) {
+                count_uses(x, uses);
+            }
+        }
+        Inst::Jump { v } | Inst::Branch { c: v, .. } => bump(*v),
+        Inst::Hint { v, .. } => bump(*v),
+    }
+}
+
+/// この op の emission が rt_call（ヘルパー）を通るか。
+/// 通るものは全スクラッチレジスタを壊す。inline になるのは
+/// W128 でない整数の算術・シフト・乗算と Not だけ。
+fn op_has_rt_call(i: &Inst) -> bool {
+    match i {
+        Inst::Cmp { w, .. } | Inst::Sel { w, .. } => *w == Wid::W128,
+        Inst::Ext { to, .. } => *to == Wid::W128,
+        Inst::Un { op, w, .. } => *op != UnOp::Not || *w == Wid::W128,
+        Inst::Bin { op, w, .. } => {
+            *w == Wid::W128
+                || !matches!(
+                    op,
+                    BinOp::Add
+                        | BinOp::Sub
+                        | BinOp::And
+                        | BinOp::Or
+                        | BinOp::Xor
+                        | BinOp::Mul
+                        | BinOp::Shl
+                        | BinOp::ShrL
+                        | BinOp::ShrA
+                )
+        }
+        Inst::Const { .. }
+        | Inst::Get { .. }
+        | Inst::Set { .. }
+        | Inst::FlagsX86 { .. }
+        | Inst::Jump { .. }
+        | Inst::Branch { .. }
+        | Inst::Exit { .. }
+        | Inst::Unimpl { .. }
+        | Inst::Hint { .. } => false,
+        // If は本体の emission に再帰し、中で何でも起こり得る。
+        Inst::If { .. } => true,
+        _ => true,
+    }
+}
+
 /// 値スロットの番地。
 fn slot(id: Id) -> i32 {
     VALS + id as i32 * 16
@@ -554,6 +691,16 @@ enum Arg {
 impl Gen<'_> {
     fn new(rec: &Recorded) -> Gen<'_> {
         let cache = pick_cache(&rec.ir);
+        let mut kmap = vec![None; rec.ir.wids.len()];
+        for i in &rec.ir.ops {
+            if let Inst::Const { d, v, .. } = *i {
+                kmap[d as usize] = Some(v);
+            }
+        }
+        let mut uses = vec![0u32; rec.ir.wids.len()];
+        for i in &rec.ir.ops {
+            count_uses(i, &mut uses);
+        }
         Gen {
             e: Em::new(),
             rec,
@@ -561,6 +708,11 @@ impl Gen<'_> {
             dirty: [false; 4],
             epi: Vec::new(),
             frame: 0,
+            vreg: vec![None; rec.ir.wids.len()],
+            rval: [None; 16],
+            kmap,
+            uses,
+            prot: 0,
         }
     }
 
@@ -735,6 +887,30 @@ impl Gen<'_> {
 
     fn gen_ops(&mut self, ops: &[Inst]) {
         for i in ops {
+            // キャッシュ対応は Bin の inline 算術だけ。それ以外は
+            // レジスタを黙って使うので先に落とす（write-through なので
+            // 落とすだけで正しさは保たれる）。
+            let aware = matches!(
+                i,
+                Inst::Bin {
+                    op: BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor,
+                    w,
+                    ..
+                } if *w != Wid::W128
+            );
+            if !aware {
+                match i {
+                    Inst::Const { .. } | Inst::Get { .. } | Inst::Set { .. } => self.vclobber(RAX),
+                    _ => {
+                        for r in [RAX, RCX, RDX] {
+                            self.vclobber(r);
+                        }
+                        if op_has_rt_call(i) {
+                            self.vflush();
+                        }
+                    }
+                }
+            }
             self.gen_inst(i);
         }
     }
@@ -882,44 +1058,7 @@ impl Gen<'_> {
                 self.e.mov_rm(RAX, RSP, SCRATCH + 32);
                 self.e.vstore(dv, RAX, Wid::W1);
             }
-            Inst::Cmp { d, op, a, b, w } => {
-                if w == Wid::W128 {
-                    self.rt_call(
-                        rt::rt_cmp as *const (),
-                        &[
-                            Arg::Imm(rt::cmp_code(op)),
-                            Arg::Imm(u64::from(w.bits())),
-                            Arg::Ptr(a),
-                            Arg::Ptr(b),
-                        ],
-                    );
-                    self.e.vstore(d, RAX, Wid::W1);
-                } else {
-                    let signed = matches!(op, Cmp::LtS | Cmp::GtS | Cmp::LeS | Cmp::GeS);
-                    if signed {
-                        self.e.vsload(RAX, a, w);
-                        self.e.vsload(RCX, b, w);
-                    } else {
-                        self.e.vload(RAX, a, w);
-                        self.e.vload(RCX, b, w);
-                    }
-                    self.e.cmp_rr(RAX, RCX);
-                    let cc = match op {
-                        Cmp::Eq => 0x4,
-                        Cmp::Ne => 0x5,
-                        Cmp::LtU => 0x2,
-                        Cmp::LtS => 0xC,
-                        Cmp::GtU => 0x7,
-                        Cmp::GtS => 0xF,
-                        Cmp::LeU => 0x6,
-                        Cmp::LeS => 0xE,
-                        Cmp::GeU => 0x3,
-                        Cmp::GeS => 0xD,
-                    };
-                    self.e.setcc_al(cc);
-                    self.e.st8(RSP, slot(d), RAX);
-                }
-            }
+            Inst::Cmp { d, op, a, b, w } => self.gen_cmp(d, op, a, b, w),
             Inst::FpCmp { d, op, a, b, w } => {
                 self.rt_call(
                     rt::rt_fcmp as *const (),
@@ -955,11 +1094,20 @@ impl Gen<'_> {
                     self.e.patch(done);
                     self.e.vstore(d, RAX, w);
                 } else {
-                    self.e.vload(RAX, f, w);
-                    self.e.vload(RCX, t, w);
+                    let rf = self.cload(RAX, f, w);
+                    if rf != RAX {
+                        self.e.mov_rr(RAX, rf);
+                        self.vclobber(RAX);
+                    }
+                    let rt = self.cload(RCX, t, w);
+                    if rt != RCX {
+                        self.e.mov_rr(RCX, rt);
+                        self.vclobber(RCX);
+                    }
                     self.e.test_cond(c);
                     self.e.cmovcc(0x5, RAX, RCX);
-                    self.e.vstore(d, RAX, w);
+                    self.vclobber(RAX);
+                    self.cstore(d, RAX, w);
                 }
             }
             Inst::Ext { d, op, a, from, to } => {
@@ -990,13 +1138,26 @@ impl Gen<'_> {
                         }
                     }
                 } else {
-                    match op {
-                        // 0 拡張は from 幅で読めば上位は 0。
-                        Ext::Zext => self.e.vload(RAX, a, from),
-                        Ext::Sext => self.e.vsload(RAX, a, from),
-                        Ext::Trunc => self.e.vload(RAX, a, from),
+                    // キャッシュにソースがあるとき、Zext/Trunc はレジスタの
+                    // 値がそのまま結果になる（載っている値は幅で上位が
+                    // 切られている）ので読み直しなしで写せる。
+                    let ra = if matches!(op, Ext::Zext | Ext::Trunc) {
+                        self.cached(a)
+                    } else {
+                        None
+                    };
+                    if let Some(ra) = ra {
+                        self.cstore(d, ra, to);
+                    } else {
+                        match op {
+                            // 0 拡張は from 幅で読めば上位は 0。
+                            Ext::Zext => self.e.vload(RAX, a, from),
+                            Ext::Sext => self.e.vsload(RAX, a, from),
+                            Ext::Trunc => self.e.vload(RAX, a, from),
+                        }
+                        self.vclobber(RAX);
+                        self.cstore(d, RAX, to);
                     }
-                    self.e.vstore(d, RAX, to);
                 }
             }
             Inst::Cvt {
@@ -1333,6 +1494,144 @@ impl Gen<'_> {
     }
 
     /// `Bin` のコード生成。
+    /// キャッシュを全部落とす。rt_call・未変換の op・分岐など
+    /// レジスタを黙って壊すものの前で呼ぶ。write-through なので
+    /// 落とすだけで正しさは保たれる。
+    fn vflush(&mut self) {
+        for r in VREGS {
+            self.rval[r as usize] = None;
+        }
+        for v in self.vreg.iter_mut() {
+            *v = None;
+        }
+    }
+    /// レジスタ `r` の追跡だけを消す（r が壊れたとき）。
+    /// 値は複数のエイリアスを持ち得る（Ext の no-op 化など）ので
+    /// 逆引きに頼らず全走査で消す。コンパイル時の処理なので安い。
+    fn vclobber(&mut self, r: u8) {
+        for v in self.vreg.iter_mut() {
+            if *v == Some(r) {
+                *v = None;
+            }
+        }
+        self.rval[r as usize] = None;
+    }
+    /// `id` の値を優先レジスタで返す。キャッシュにあれば
+    /// そのレジスタを返し、なければ prefer に読んで記憶する。
+    /// 呼び出し側は返ったレジスタをそのまま被演算子に使える。
+    fn cload(&mut self, prefer: u8, id: Id, w: Wid) -> u8 {
+        if let Some(r) = self.vreg.get(id as usize).copied().flatten() {
+            return r;
+        }
+        // 複数回使われる値は永続レジスタ（rsi/rdi/r8/r9）に載せる。
+        // 非算術 op が rax/rcx/rdx を壊しても生き残る。
+        const PERSIST: [u8; 4] = [RSI, RDI, R8, R9];
+        let multi = self.uses.get(id as usize).copied().unwrap_or(0) >= 2;
+        let r = if multi {
+            let r = PERSIST[self.prot % PERSIST.len()];
+            self.prot += 1;
+            r
+        } else {
+            prefer
+        };
+        self.vclobber(r);
+        self.e.load(r, RSP, slot(id), w, false);
+        self.vreg[id as usize] = Some(r);
+        self.rval[r as usize] = Some(id);
+        r
+    }
+    /// write-through の書き出し。スロットに書いたうえで、
+    /// レジスタが値を保持していることを記憶する。
+    fn cstore(&mut self, id: Id, r: u8, w: Wid) {
+        self.e.store(RSP, slot(id), r, w);
+        // 同じ値を保持していた他レジスタの記憶を消す
+        // （重複はないはずだが幅違いの読みに備えて単独にする）。
+        self.vreg[id as usize] = Some(r);
+        self.rval[r as usize] = Some(id);
+    }
+    /// `id` がキャッシュにあるときのレジスタ。
+    fn cached(&self, id: Id) -> Option<u8> {
+        self.vreg.get(id as usize).copied().flatten()
+    }
+
+    /// Cmp の emission。W128 はヘルパー、それ以外は setcc に inline。
+    /// 定数との比較は cmp imm に折り込む。
+    fn gen_cmp(&mut self, d: Id, op: Cmp, a: Id, b: Id, w: Wid) {
+        if w == Wid::W128 {
+            self.rt_call(
+                rt::rt_cmp as *const (),
+                &[
+                    Arg::Imm(rt::cmp_code(op)),
+                    Arg::Imm(u64::from(w.bits())),
+                    Arg::Ptr(a),
+                    Arg::Ptr(b),
+                ],
+            );
+            self.e.vstore(d, RAX, Wid::W1);
+        } else {
+            let signed = matches!(op, Cmp::LtS | Cmp::GtS | Cmp::LeS | Cmp::GeS);
+            if signed {
+                self.e.vsload(RAX, a, w);
+                self.e.vsload(RCX, b, w);
+            } else {
+                let ra = self.cload(RAX, a, w);
+                if ra != RAX {
+                    self.e.mov_rr(RAX, ra);
+                    self.vclobber(RAX);
+                }
+                let kb = self.kmap.get(b as usize).copied().flatten();
+                let imm = kb.and_then(|v| {
+                    let v32 = v as u64 as i64 as i32;
+                    if i64::from(v32) == v as u64 as i64 {
+                        Some(v32)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(v32) = imm {
+                    self.e.cmp_ri(RAX, v32);
+                    self.e.setcc_al(match op {
+                        Cmp::Eq => 0x4,
+                        Cmp::Ne => 0x5,
+                        Cmp::LtU => 0x2,
+                        Cmp::LtS => 0xC,
+                        Cmp::GtU => 0x7,
+                        Cmp::GtS => 0xF,
+                        Cmp::LeU => 0x6,
+                        Cmp::LeS => 0xE,
+                        Cmp::GeU => 0x3,
+                        Cmp::GeS => 0xD,
+                    });
+                    self.vclobber(RAX);
+                    self.e.st8(RSP, slot(d), RAX);
+                    return;
+                }
+                let rb = self.cload(RCX, b, w);
+                if rb != RCX {
+                    self.e.mov_rr(RCX, rb);
+                    self.vclobber(RCX);
+                }
+            }
+            self.e.cmp_rr(RAX, RCX);
+            let cc = match op {
+                Cmp::Eq => 0x4,
+                Cmp::Ne => 0x5,
+                Cmp::LtU => 0x2,
+                Cmp::LtS => 0xC,
+                Cmp::GtU => 0x7,
+                Cmp::GtS => 0xF,
+                Cmp::LeU => 0x6,
+                Cmp::LeS => 0xE,
+                Cmp::GeU => 0x3,
+                Cmp::GeS => 0xD,
+            };
+            self.e.setcc_al(cc);
+            // setcc は al（rax の下位）を壊す。
+            self.vclobber(RAX);
+            self.e.st8(RSP, slot(d), RAX);
+        }
+    }
+
     /// x86 融合旗 op。被演算子でホストの算術を再実行し、
     /// ホストの旗を lahf/seto で抽出する。x86-on-x86 では
     /// 旗の意味が一致するので、IR での数十命令の展開が
@@ -1366,6 +1665,15 @@ impl Gen<'_> {
     }
 
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
+        // キャッシュ対応でないパス（W128・シフト・ヘルパー）は
+        // レジスタを黙って使うので先に落とす。
+        let aware = matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor
+        ) && w != Wid::W128;
+        if !aware {
+            self.vflush();
+        }
         // W128 のシフト。カウントで 3 分岐: <64 は shld/shrd で跨ぎ
         // ビットを運び、64〜127 は半分がそのまま移動、128 以上は 0。
         // x86 のシフトはカウントを 6 ビットにマスクするので 64〜127 の
@@ -1460,7 +1768,6 @@ impl Gen<'_> {
         }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor if w != Wid::W128 => {
-                self.e.vload(RAX, a, w);
                 let opcode = match op {
                     BinOp::Add => 0x03,
                     BinOp::Sub => 0x2B,
@@ -1468,8 +1775,42 @@ impl Gen<'_> {
                     BinOp::Or => 0x0B,
                     _ => 0x33,
                 };
-                self.e.alu_rm(opcode, RAX, RSP, slot(b));
-                self.e.vstore(d, RAX, w);
+                // 値レジスタキャッシュ経由。スロットは write-through で
+                // 常に正しいので、レジスタにある被演算子は読み直さない。
+                // 定数は即値に折り込み、可換なら後ろの被演算子に回す。
+                let commutative = !matches!(op, BinOp::Sub);
+                let (a, b) = if commutative
+                    && self.kmap.get(a as usize).copied().flatten().is_some()
+                    && self.kmap.get(b as usize).copied().flatten().is_none()
+                {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let kb = self.kmap.get(b as usize).copied().flatten();
+                let imm = kb.and_then(|v| {
+                    let v32 = v as u64 as i64 as i32;
+                    if i64::from(v32) == v as u64 as i64 {
+                        Some(v32)
+                    } else {
+                        None
+                    }
+                });
+                let ra = self.cload(RAX, a, w);
+                if ra != RAX {
+                    self.e.mov_rr(RAX, ra);
+                    self.vclobber(RAX);
+                }
+                if let Some(v32) = imm {
+                    self.e.alu_ri(opcode, RAX, v32);
+                } else if let Some(rb) = self.cached(b) {
+                    self.e.alu_rr(opcode, RAX, rb);
+                } else {
+                    self.e.alu_rm(opcode, RAX, RSP, slot(b));
+                }
+                // 算術は rax を壊すので、a の記憶は消える。
+                self.vclobber(RAX);
+                self.cstore(d, RAX, w);
             }
             BinOp::Mul if w != Wid::W128 => {
                 self.e.vload(RAX, a, w);
