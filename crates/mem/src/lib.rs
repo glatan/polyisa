@@ -199,6 +199,12 @@ pub struct JitTlbEntry {
     pub pad: u64,
 }
 
+/// shadow 項目の `perms` に載せる直接書き込み可能ビット（bit 8）。
+/// 生成コードの store fast path はこのビットがある項目にだけ
+/// 直接書く。フレームが独占で、コードでもファイル共有でもない
+/// ときだけ充填時に立てる。
+pub const JIT_TLB_DIRECT_W: u64 = 0x100;
+
 /// 無効な項目。
 pub const JIT_TLB_INVALID: JitTlbEntry = JitTlbEntry {
     tag: u64::MAX,
@@ -444,6 +450,18 @@ impl AddressSpace {
                 buf[off..off + n].copy_from_slice(
                     &entry.frame.as_slice()[page_off as usize..page_off as usize + n],
                 );
+                // 直接書き込みの可否は mem-TLB に clone する前の
+                // 参照数で判定する（1 ならページ表だけが持つ独占）。
+                let direct_w = if entry.perms.contains(Perms::W)
+                    && !entry.perms.contains(Perms::X)
+                    && !entry.frame.has_code
+                    && !entry.frame.shared_file
+                    && entry.frame.strong_count() == 1
+                {
+                    JIT_TLB_DIRECT_W
+                } else {
+                    0
+                };
                 self.tlb.borrow_mut()[idx] = Some(TlbEntry {
                     tag: no,
                     frame: entry.frame.clone(),
@@ -452,7 +470,7 @@ impl AddressSpace {
                 self.jit_tlb.borrow_mut()[idx] = JitTlbEntry {
                     tag: no.0,
                     host: entry.frame.as_slice().as_ptr() as u64,
-                    perms: u64::from(entry.perms.0),
+                    perms: u64::from(entry.perms.0) | direct_w,
                     pad: 0,
                 };
             }
@@ -486,6 +504,22 @@ impl AddressSpace {
             frame[page_off as usize..page_off as usize + n].copy_from_slice(&buf[off..off + n]);
             if frame.as_ptr() != before {
                 self.jit_tlb.borrow_mut()[ti] = JIT_TLB_INVALID;
+            } else {
+                // 書き込み済みの独占フレームは直接書き込みの対象に
+                // なる。充填しておくと store fast path が初回から
+                // 動く。make_mut 済みなので参照数は常に 1。
+                let direct_w =
+                    if !is_code && !entry.frame.shared_file && entry.frame.strong_count() == 1 {
+                        JIT_TLB_DIRECT_W
+                    } else {
+                        0
+                    };
+                self.jit_tlb.borrow_mut()[ti] = JitTlbEntry {
+                    tag: no.0,
+                    host: entry.frame.as_slice().as_ptr() as u64,
+                    perms: u64::from(entry.perms.0) | direct_w,
+                    pad: 0,
+                };
             }
             entry.cow = false;
             // 借用が終わってから世代を進める。
@@ -574,6 +608,15 @@ impl AddressSpace {
         }
         // 書き込み時の複製は `PageFrame::make_mut`（`Arc::make_mut`）が行う。
         // `cow` 印は将来の低速経路の分岐のために残す。
+        //
+        // ここからフレームは親子で共有される。親の shadow TLB に
+        // ある直接書き込み可の項目はもう安全でない（COW を介さず
+        // 書くと子に見えてしまう）ので全項目を落とす。fork は
+        // 稀なので粗く落とす。read の充填は共有後の参照数で
+        // DIRECT_W を立てないため、以後の充填は安全になる。
+        for e in self.jit_tlb.borrow_mut().iter_mut() {
+            *e = JIT_TLB_INVALID;
+        }
         child
     }
 
@@ -582,6 +625,15 @@ impl AddressSpace {
         let (no, _) = addr.split();
         if let Some(e) = self.pages.get_mut(&no) {
             e.frame.has_code = true;
+            // データ時代に直接書き込み可で充填された項目が残って
+            // いると、JIT がコードページへ検査なしに書いてしまい
+            // 再コンパイルを逃す。読み出しには影響しないので、
+            // 項目は残して直接書き込みビットだけ落とす。
+            let ti = tlb_index(no);
+            let mut jt = self.jit_tlb.borrow_mut();
+            if jt[ti].tag == no.0 {
+                jt[ti].perms &= !JIT_TLB_DIRECT_W;
+            }
         }
     }
 

@@ -210,6 +210,19 @@ impl Em {
         self.u8(0x89);
         self.rm_mem(r, base, off);
     }
+    /// `mov [base+off], r8`。
+    fn mov_mr8(&mut self, base: u8, off: i32, r: u8) {
+        self.rex(false, r, base);
+        self.u8(0x88);
+        self.rm_mem(r, base, off);
+    }
+    /// `mov [base+off], r16`。
+    fn mov_mr16(&mut self, base: u8, off: i32, r: u8) {
+        self.u8(0x66);
+        self.rex(false, r, base);
+        self.u8(0x89);
+        self.rm_mem(r, base, off);
+    }
     fn movzx8(&mut self, r: u8, base: u8, off: i32) {
         self.rex(false, r, base);
         self.u8(0x0F);
@@ -976,15 +989,26 @@ impl Gen<'_> {
                 pc,
                 next,
             } => {
-                self.rt_call(
-                    rt::rt_store as *const (),
-                    &[
-                        Arg::Val(addr),
-                        Arg::Imm(u64::from(w.bits())),
-                        Arg::Imm(rt::pack_access(acc)),
-                        Arg::Ptr(v),
-                    ],
-                );
+                // load と同じ条件で shadow TLB を直接引く。W128 は
+                // 2 連装が要るのでヘルパーに任せる。
+                use polyisa_mem::{AccessKind, Align, Endian};
+                let fast = acc.endian == Endian::Le
+                    && acc.align != Align::Natural
+                    && acc.kind == AccessKind::DataWrite
+                    && w != Wid::W128;
+                if fast {
+                    self.store_fast(addr, v, w, acc);
+                } else {
+                    self.rt_call(
+                        rt::rt_store as *const (),
+                        &[
+                            Arg::Val(addr),
+                            Arg::Imm(u64::from(w.bits())),
+                            Arg::Imm(rt::pack_access(acc)),
+                            Arg::Ptr(v),
+                        ],
+                    );
+                }
                 self.fault_check(pc, next);
             }
             Inst::Probe {
@@ -1180,6 +1204,64 @@ impl Gen<'_> {
                 Arg::Imm(u64::from(w.bits())),
                 Arg::Imm(rt::pack_access(acc)),
                 Arg::Ptr(d),
+            ],
+        );
+        self.e.patch(done);
+    }
+
+    /// store の高速経路。shadow TLB の項目がタグ一致・W 許可・
+    /// 直接書き込み可（DIRECT_W）でページ内に収まるときだけ、
+    /// ホストメモリへ直接書く。外れるときはヘルパーへ落ちる
+    /// （COW の複製・コード書き込み検出・許可検査はそちら）。
+    fn store_fast(&mut self, addr: Id, v: Id, w: Wid, acc: polyisa_mem::Access) {
+        let bytes = w.bytes() as i32;
+        self.e.vload(RAX, addr, Wid::W64);
+        // rcx = 項目の番地、rdx = ページ番号。
+        self.e.mov_rr(RCX, RAX);
+        self.e.shr_ri(RCX, 12);
+        self.e.mov_rr(RDX, RCX);
+        self.e.and_ri(RCX, 4095);
+        self.e.shl_ri(RCX, 5);
+        self.e.alu_rm(0x03, RCX, RBX, coff!(tlb_base)); // add rcx, [ctx.tlb]
+        self.e.alu_rm(0x3B, RDX, RCX, 0); // cmp rdx, [rcx]
+        let slow1 = self.e.jcc(0x5); // jne -> slow
+        // 書き許可（Perms::W = 2）の検査。
+        self.e.test8_mi(RCX, 16, 2);
+        let slow2 = self.e.jcc(0x4); // jz -> slow
+        // 直接書き込み可ビット（bit 8 = 2 バイト目の bit 0）の検査。
+        self.e.test8_mi(RCX, 17, 1);
+        let slow3 = self.e.jcc(0x4); // jz -> slow
+        // ページ跨ぎの検査。
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        let slow4 = self.e.jcc(0x3); // jae -> slow
+        // host 番地を作り、値を rdx に読んで書く。
+        self.e.and_ri(RAX, 4095);
+        self.e.alu_rm(0x03, RAX, RCX, 8); // add rax, [rcx+8] (host base)
+        self.e.vload(RDX, v, w);
+        match w {
+            Wid::W8 => self.e.mov_mr8(RAX, 0, RDX),
+            Wid::W16 => self.e.mov_mr16(RAX, 0, RDX),
+            Wid::W32 => self.e.mov_mr32(RAX, 0, RDX),
+            Wid::W64 => self.e.mov_mr(RAX, 0, RDX),
+            _ => unreachable!("store fast path は W128 を扱わない"),
+        }
+        // load と同じく fault_check 合流の前に rax を 0 にする。
+        self.e.xor_rr(RAX, RAX);
+        let done = self.e.jmp();
+        let slow = self.e.pos();
+        self.e.patch_to(slow1, slow);
+        self.e.patch_to(slow2, slow);
+        self.e.patch_to(slow3, slow);
+        self.e.patch_to(slow4, slow);
+        self.rt_call(
+            rt::rt_store as *const (),
+            &[
+                Arg::Val(addr),
+                Arg::Imm(u64::from(w.bits())),
+                Arg::Imm(rt::pack_access(acc)),
+                Arg::Ptr(v),
             ],
         );
         self.e.patch(done);
