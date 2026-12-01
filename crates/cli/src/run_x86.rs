@@ -21168,6 +21168,11 @@ fn run_image_x86_64_impl(
                 "stats: prof_guest_ticks={}",
                 polyisa_jit::PROF_GUEST.load(core::sync::atomic::Ordering::Relaxed)
             );
+            eprintln!(
+                "stats: prof_compile ticks={} count={}",
+                polyisa_jit::PROF_COMPILE_TICKS.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_COMPILE_COUNT.load(core::sync::atomic::Ordering::Relaxed)
+            );
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {
             for (name, n) in polyisa_jit::rt_counts_dump().iter().take(16) {

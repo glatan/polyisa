@@ -640,7 +640,12 @@ impl Jit {
         // 機械連結対応でコンパイルするのは実行側でも連結し得るとき
         // だけ。verify 中は連結しないので従来形でよい。
         let mc = self.mc && !self.verify && !verify_enabled();
-        match backend::compile_opts(&r, mc) {
+        let ct0 = unsafe { core::arch::x86_64::_rdtsc() };
+        let cres = backend::compile_opts(&r, mc);
+        let ct1 = unsafe { core::arch::x86_64::_rdtsc() };
+        PROF_COMPILE_TICKS.fetch_add(ct1 - ct0, core::sync::atomic::Ordering::Relaxed);
+        PROF_COMPILE_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        match cres {
             Some(c) => {
                 let c = std::rc::Rc::new(c);
                 if let Some(ck) = ck {
@@ -742,6 +747,10 @@ impl Jit {
 /// fast memory path 抑制に使う（x64 側から参照）。
 /// POLYISA_JIT_PROF の計測用カウンタ（rdtsc 累計）。
 pub static PROF_GUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// compile_opts に費やした rdtsc 総数と回数(診断)。
+pub static PROF_COMPILE_TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_COMPILE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
