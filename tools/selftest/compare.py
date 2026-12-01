@@ -101,7 +101,9 @@ def load_shard_dir(outdir):
         if not SUMMARY_RE.search(text):
             # 中断・crash。「隠れた失敗」として計上する。
             incomplete.append(name)
-        elif not found:
+        elif not found and "0 passed; 0 failed" not in text:
+            # 0 テストのバイナリ(例: 空の unittest)は完走。テスト行が
+            # あるはずのバイナリで無い場合だけエラーとする。
             errors.append(name)
     return tests, incomplete, errors
 
