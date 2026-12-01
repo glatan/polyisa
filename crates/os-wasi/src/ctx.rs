@@ -1565,6 +1565,9 @@ mod tests {
         // 辿る。
         use polyisa_host::symlink;
         let base = std::env::temp_dir().join(format!("polyisa-wasi-sl-{}", std::process::id()));
+        // エミュレーション内では pid が小さい固定値になり、前回実行の
+        // 残骸と衝突しうる。先に掃除する。
+        let _ = std::fs::remove_dir_all(&base);
         let inside = base.join("root");
         let outside = base.join("outside");
         std::fs::create_dir_all(&inside).unwrap();
