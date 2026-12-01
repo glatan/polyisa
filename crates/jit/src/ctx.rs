@@ -49,6 +49,36 @@ pub struct RtCtx {
     pub chain_budget: u64,
     /// フック経由で実行したブロック数（`ran` 統計への加算用）。
     pub chain_ran: u64,
+    /// 連鎖の有効性を表すエポック。`chain_site` の張り替え済み
+    /// ジャンプはこれと一致したときだけ発火する。
+    /// `Jit` の invalidate・世代・空間・fs/gs・モードの変化で値が変わる。
+    /// 0 なら連結を試みない（site の EPO=0 未パッチと区別するため
+    /// 呼び出し側は必ず非 0 に正規化する）。
+    pub chain_epoch: u64,
+    /// `chain_lookup` の呼び出し回数（遅延パッチが効くと増えない）。
+    pub chain_calls: u64,
+    /// パッチサイトを書き換えた回数。
+    pub chain_patches: u64,
+}
+
+/// 遅延パッチサイトのレイアウト。x64 生成側と `chain_lookup` が共有する
+/// 固定オフセット（site 先頭からのバイト）。変えるときは両方一緒に変える。
+pub mod chain_site {
+    /// `add qword [rbx+chain_insns], imm32` の imm32 の位置。
+    pub const INSNS: usize = 93;
+    /// 遷移の期待 pc（`ctrl` と比較する）。
+    pub const EXP: usize = 114;
+    /// パッチした時点の `chain_epoch`。0 は未パッチ。
+    pub const EPO: usize = 122;
+    /// 連結先の要求フレームバイト数。
+    pub const REQ: usize = 130;
+    /// 直跳び先の絶対番地（連結先の chain entry）。
+    pub const TGT: usize = 138;
+    /// 張り替えの累計。多コンテキストでエポックが交互するサイトは
+    /// 上限で張り替えを打ち止めし、束縛済み側だけ直跳びに残す。
+    pub const CNT: usize = 146;
+    /// site 先頭からデータ末端まで（範囲検査用）。
+    pub const LEN: usize = 154;
 }
 
 /// 例外を起こした命令の情報を `RtCtx` に書く。

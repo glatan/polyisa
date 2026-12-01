@@ -60,6 +60,16 @@ mod backend {
         pub fn req_frame(&self) -> u32 {
             0
         }
+
+        /// 実体がないため常に `None`。
+        pub fn patch_at(&self, _rx: usize, _f: impl FnOnce(*mut u8)) -> Option<()> {
+            None
+        }
+
+        /// 実体がないため常に `None`。
+        pub fn site_read(&self, _rx: usize, _off: usize) -> Option<u64> {
+            None
+        }
     }
 
     /// 対応ホストのバックエンドがないため常に `None`。
@@ -143,6 +153,7 @@ use polyisa_engine::interp::InterpBackend;
 use polyisa_ir::{IrOutcome, Recorded};
 use polyisa_sem::GuestException;
 
+use ctx::chain_site;
 pub use ctx::{RtCtx, read_exc, write_exc};
 
 /// ブロック実行の終わり方。`IrOutcome` と形を揃える。
@@ -286,8 +297,15 @@ pub struct Jit {
     /// 呼んで連結先ブロックの chain entry へ直接 jmp する。
     /// POLYISA_JIT_MC で初期化し、`set_mc` で切り替える。
     mc: bool,
-    /// 機械連結（hook）で実行したブロックの累計。
+    /// 機械連結（hook・遅延パッチの直跳び含む）で実行したブロックの累計。
     mc_ran: u64,
+    /// `chain_lookup` の呼び出し回数（遅延パッチが効くと増えない）。
+    mc_calls: u64,
+    /// 遅延パッチで張り替えたサイト数の累計。
+    mc_patched: u64,
+    /// ブロック破棄ごとに進めるカウンタ。張り替え済みの直跳びが
+    /// 解放済みコードへ飛ばないよう、連鎖エポックの成分に使う。
+    epoch: u64,
 }
 
 impl Default for Jit {
@@ -323,6 +341,9 @@ impl Jit {
             verify: false,
             mc: mc_enabled(),
             mc_ran: 0,
+            mc_calls: 0,
+            mc_patched: 0,
+            epoch: 1,
         }
     }
 
@@ -355,10 +376,23 @@ impl Jit {
         self.mc = on;
     }
 
-    /// 機械連結（hook 経由の直接 jmp）で実行したブロックの累計。
+    /// 機械連結（hook 経由・遅延パッチの直跳び含む）で実行したブロックの累計。
     #[must_use]
     pub fn mc_ran(&self) -> u64 {
         self.mc_ran
+    }
+
+    /// `chain_lookup` の呼び出し回数。遅延パッチで張り替えられた
+    /// 遷移は hook を呼ばないため、連結が効くと増えない。
+    #[must_use]
+    pub fn mc_calls(&self) -> u64 {
+        self.mc_calls
+    }
+
+    /// 遅延パッチで張り替えたサイト数の累計。
+    #[must_use]
+    pub fn mc_patched(&self) -> u64 {
+        self.mc_patched
     }
 
     /// コンパイル済みブロック数。
@@ -393,6 +427,10 @@ impl Jit {
 
     /// ブロックを全部捨てる（コードの書き込み・フォーク）。
     pub fn invalidate(&mut self) {
+        // 先に連鎖エポックを進める: 解放される Compiled へ張り替え済みの
+        // 直跳びは残るが、ctx.chain_epoch が変わるため次の実行では
+        // 全て hook 退路へ落ちる。
+        self.epoch = self.epoch.wrapping_add(1).max(1);
         self.ninv += 1;
         if std::env::var_os("POLYISA_JIT_INVLOG").is_some() {
             eprintln!("invalidate #{}", self.ninv);
@@ -401,6 +439,15 @@ impl Jit {
         self.hot.clear();
         self.cold.clear();
         self.ircache.clear();
+    }
+
+    /// 連鎖エポック: 遷移の正しさに関わる非 pc 成分の畳み。
+    /// invalidate・世代・空間・fs/gs・モードが変われば値が変わる
+    /// （x86 key は xor 畳なので `key(b,pc)=pc^key(b,0)` が成り立ち、
+    /// サイトの (pc,epoch) 検査で遷移の完全鍵一致を代替できる）。
+    /// 0 にならないよう正規化する（site の未パッチ表現が 0 なので）。
+    fn chain_epoch<T: Translate>(&self, t: &T, b: &InterpBackend) -> u64 {
+        (self.epoch ^ t.key(b, 0) ^ b.mem.generation() ^ b.mem.space_id()).max(1)
     }
 
     /// `env.backend` の上で `pc` のブロックを 1 つ実行し、さらに
@@ -440,6 +487,7 @@ impl Jit {
             blocks: &raw const self.blocks,
             t,
         };
+        let ep = self.chain_epoch(t, b);
         let mut chain =
             (self.mc && !nochain && !verify_enabled() && !self.verify).then(|| ChainIo {
                 hook: chain_lookup::<T> as *const () as usize,
@@ -447,6 +495,9 @@ impl Jit {
                 budget,
                 insns: 0,
                 ran: 0,
+                epoch: ep,
+                calls: 0,
+                patches: 0,
             });
         let first = self.exec_one(b, t, pc, &mut chain)?;
         let mut exit = first;
@@ -466,9 +517,11 @@ impl Jit {
             };
             let insns = *insns;
             // シード = このブロックを含めた累計。連結が内側で伸びた分は
-            // 戻り値として上書きされる。
+            // 戻り値として上書きされる。エポックもここで引き直す
+            // （直前のブロックが invalidate を起こしていても新しい値を使う）。
             if let Some(ch) = chain.as_mut() {
                 ch.insns = total + u64::from(insns.max(1));
+                ch.epoch = self.chain_epoch(t, b);
             }
             let (x, inv) = if prof {
                 unsafe {
@@ -496,6 +549,8 @@ impl Jit {
             // （avg_len = ran/chains が実連鎖長を映すように）。
             self.ran += ch.ran;
             self.mc_ran += ch.ran;
+            self.mc_calls += ch.calls;
+            self.mc_patched += ch.patches;
         }
         Some((exit, total))
     }
@@ -533,6 +588,7 @@ impl Jit {
             self.cur_insns = *insns;
             if let Some(ch) = chain.as_mut() {
                 ch.insns = u64::from(self.cur_insns.max(1));
+                ch.epoch = self.chain_epoch(t, b);
             }
             let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
             self.ran += 1;
@@ -576,6 +632,7 @@ impl Jit {
                 let (c, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 if let Some(ch) = chain.as_mut() {
                     ch.insns = u64::from(insns.max(1));
+                    ch.epoch = self.chain_epoch(t, b);
                 }
                 let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
                 self.ran += 1;
@@ -675,6 +732,7 @@ impl Jit {
                 let c = &self.blocks.get(&key).expect("直前に挿入").0;
                 if let Some(ch) = chain.as_mut() {
                     ch.insns = u64::from(r.insns.max(1));
+                    ch.epoch = self.chain_epoch(t, b);
                 }
                 let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
                 self.ran += 1;
@@ -1081,8 +1139,16 @@ struct ChainIo {
     budget: u64,
     /// シード → 戻りの累計 guest 命令数。
     insns: u64,
-    /// hook 経由で実行したブロックの累計。
+    /// hook/直跳び経由で実行したブロックの累計。
     ran: u64,
+    /// 連鎖エポック（`Jit::chain_epoch` の値）。invalidate や世代・
+    /// 空間の変化で張り替え済みサイトを無効化する。call_block 直前の
+    /// シード点で都度再計算する（exec_block 途中の invalidate に追従）。
+    epoch: u64,
+    /// `chain_lookup` の呼び出し累計。
+    calls: u64,
+    /// 遅延パッチの張り替え累計。
+    patches: u64,
 }
 
 /// Next 出口から生成コードが呼ぶ連結先探索。`pc` のブロックの
@@ -1090,24 +1156,79 @@ struct ChainIo {
 /// 完全鍵を毎回引くので世代・空間・fs/gs・モードの違いは lookup の
 /// 不命中として正しく処理される（遷移ごとの鍵検証を兼ねる）。
 ///
+/// 解決した遷移は `site` が指すパッチサイトを (ctrl,epoch) 検査つきの
+/// 直跳びへ張り替え、以後の遷移は hook を通らない。張り替えるのは
+/// サイトの EPO が現在の `chain_epoch` と違うときだけで、同一エポック
+/// 内の多形态ターゲットは先着の束縛を維持したまま hook 経由で処理する。
+/// `site` は生成コードが `lea` で渡す自身のサイト先頭、`src` はその
+/// ブロックの entry（ソースを現在鍵で引いて site の所属を検査する）。
+///
 /// # 安全性
 /// `ctx` は生成コードの実行中だけ有効な `RtCtx` で、`ctx.chain_data`
-/// は呼び出し側が生かしている `ChainScope<T>` を指す。
-unsafe extern "sysv64" fn chain_lookup<T: Translate>(ctx: *mut RtCtx, pc: u64) -> u64 {
+/// は呼び出し側が生かしている `ChainScope<T>` を指す。`site` は
+/// 呼び出し元ブロックのコード内を指す（`patch_at` が範囲を検査する）。
+unsafe extern "sysv64" fn chain_lookup<T: Translate>(
+    ctx: *mut RtCtx,
+    pc: u64,
+    site: *mut u8,
+    src: u64,
+) -> u64 {
     // SAFETY: 上記。hook は `call` でしか呼ばれず、ctx/backend は
     // 生きたものを指す。
     let ctx = unsafe { &mut *ctx };
     ctx.pc = pc;
+    ctx.chain_calls += 1;
     if ctx.invalidate != 0 {
         return 0;
     }
     let sc = unsafe { &*(ctx.chain_data as *const ChainScope<T>) };
     let b = unsafe { &mut *(ctx.backend as *mut InterpBackend) };
-    let key = unsafe { &*sc.t }.key(b, pc);
-    let Some((c, _, insns)) = unsafe { &*sc.blocks }.get(&key) else {
+    let t = unsafe { &*sc.t };
+    let blocks = unsafe { &*sc.blocks };
+    let key = t.key(b, pc);
+    let Some((c, _, insns)) = blocks.get(&key) else {
         return 0;
     };
     let Some(addr) = c.chain_addr() else { return 0 };
+    // 遅延パッチ: 解決した遷移を直跳びに張り替える。frame/budget の
+    // 条件はサイトが都度検査するので、今回が連結不能でも張ってよい。
+    if !site.is_null() && ctx.chain_epoch != 0 {
+        let skey = t.key(b, src);
+        if let Some((sc_, _, _)) = blocks.get(&skey) {
+            let epoch = ctx.chain_epoch;
+            // EPO は RX のまま読めるので、現行束縛なら書き込み窓を
+            // 開けない。多形态の別ターゲットはここで抜ける。
+            if sc_.site_read(site as usize, chain_site::EPO) != Some(epoch) {
+                // エポックが交互するサイト（fs/gs が頻繁に変わる文脈）
+                // は張り替えても発火しないので回数を打ち切る。打ち止め
+                // 後は束縛済み側だけ直跳びし、残りは hook のまま処理する。
+                // Gap: GAP-0103
+                const PATCH_MAX: u64 = 16;
+                let cnt = sc_
+                    .site_read(site as usize, chain_site::CNT)
+                    .unwrap_or(u64::MAX);
+                if cnt < PATCH_MAX {
+                    let req = u64::from(c.req_frame());
+                    let n = (*insns).max(1);
+                    let mut applied = false;
+                    let _ = sc_.patch_at(site as usize, |w| unsafe {
+                        // SAFETY: w は patch_at が検査したサイト内の番地。
+                        (w.add(chain_site::EXP) as *mut u64).write_unaligned(pc);
+                        (w.add(chain_site::REQ) as *mut u64).write_unaligned(req);
+                        (w.add(chain_site::INSNS) as *mut u32).write_unaligned(n);
+                        (w.add(chain_site::TGT) as *mut u64).write_unaligned(addr as u64);
+                        (w.add(chain_site::CNT) as *mut u64).write_unaligned(cnt + 1);
+                        // 最後に EPO を書いて「このエポックで張り済み」にする。
+                        (w.add(chain_site::EPO) as *mut u64).write_unaligned(epoch);
+                        applied = true;
+                    });
+                    if applied {
+                        ctx.chain_patches += 1;
+                    }
+                }
+            }
+        }
+    }
     // フレームは連結元のまま使い回すので、収まらないターゲットと
     // 量子超過はホスト側のソフトウェア連結へ任せる。
     if u64::from(c.req_frame()) > ctx.chain_frame || ctx.chain_insns >= ctx.chain_budget {
@@ -1151,6 +1272,9 @@ fn call_block(
         chain_insns: ch.as_ref().map_or(0, |x| x.insns),
         chain_budget: ch.as_ref().map_or(0, |x| x.budget),
         chain_ran: 0,
+        chain_epoch: ch.as_ref().map_or(0, |x| x.epoch),
+        chain_calls: 0,
+        chain_patches: 0,
     };
     // SAFETY: ctx はこの呼び出しの間だけ有効で、backend/state は
     // 生きた InterpBackend を指す。生成コードは ctx 経由だけが触る。
@@ -1158,6 +1282,8 @@ fn call_block(
     if let Some(ch) = ch {
         ch.insns = ctx.chain_insns;
         ch.ran += ctx.chain_ran;
+        ch.calls += ctx.chain_calls;
+        ch.patches += ctx.chain_patches;
     }
     let x = match ctx.code {
         0 => BlockExit::Next(ctx.pc),
@@ -2002,13 +2128,20 @@ mod chain_tests {
 
     /// exec_block を連鎖が切れるまで回す。map に無い番地・例外・
     /// Unimpl で止まり、最終の出口と消費した命令数の合計を返す。
-    fn jit_run(jit: &mut Jit, tx: &Tx, b: &mut InterpBackend, mut pc: u64) -> (BlockExit, u64) {
+    /// `map` は停止判定用の pc 一覧（通常は翻訳器の持つ map）。
+    fn jit_run<T: Translate>(
+        jit: &mut Jit,
+        tx: &T,
+        map: &HashMap<u64, Recorded>,
+        b: &mut InterpBackend,
+        mut pc: u64,
+    ) -> (BlockExit, u64) {
         let mut total = 0u64;
         for _ in 0..64 {
             let (x, n) = jit.exec_block(b, tx, pc).expect("記録できるブロック");
             total += n;
             match x {
-                BlockExit::Next(t) if tx.map.contains_key(&t) => pc = t,
+                BlockExit::Next(t) if map.contains_key(&t) => pc = t,
                 x => return (x, total),
             }
         }
@@ -2083,10 +2216,10 @@ mod chain_tests {
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
         // 連結先を全てコンパイル済みにするため1周回す。
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
         let mc0 = jit.mc_ran();
-        let (gx, gn) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, gn) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, wn) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2132,13 +2265,13 @@ mod chain_tests {
         for &dst in &[0x300u64, 0x400] {
             let mut warm = InterpBackend::new(64);
             warm.state[..8].copy_from_slice(&dst.to_le_bytes());
-            let _ = jit_run(&mut jit, &tx, &mut warm, 0x100);
+            let _ = jit_run(&mut jit, &tx, &tx.map, &mut warm, 0x100);
         }
         for &dst in &[0x300u64, 0x400] {
             let mut got = InterpBackend::new(64);
             got.state[..8].copy_from_slice(&dst.to_le_bytes());
             let mc0 = jit.mc_ran();
-            let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+            let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
             let mut want = InterpBackend::new(64);
             want.state[..8].copy_from_slice(&dst.to_le_bytes());
             let (wx, _) = oracle(&mut want, &tx, 0x100);
@@ -2182,10 +2315,10 @@ mod chain_tests {
         };
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
         let mc0 = jit.mc_ran();
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2212,9 +2345,9 @@ mod chain_tests {
         };
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2264,10 +2397,10 @@ mod chain_tests {
         };
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
         let mc0 = jit.mc_ran();
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2327,12 +2460,12 @@ mod chain_tests {
         got.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
         // code 印を付けてから1周（コンパイル）してから本番。
         got.mem.mark_code(VirtAddr(0x1_0000));
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
         got.mem
             .write(VirtAddr(0x1_0000), &[0u8; 8])
             .expect("reset page");
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
 
         let mut want = InterpBackend::new(64);
         want.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
@@ -2447,13 +2580,13 @@ mod chain_tests {
         let mut got = InterpBackend::new(64);
         got.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
         got.mem.write(VirtAddr(0x1_0000), &[7u8; 8]).unwrap();
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         // 本番: 予約を初期状態へ戻してから機械連結で回す。
         got.state.fill(0);
         got.reservation = polyisa_mem::Reservation::empty();
         got.mem.write(VirtAddr(0x1_0000), &[7u8; 8]).unwrap();
         let mc0 = jit.mc_ran();
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
 
         let mut want = InterpBackend::new(64);
         want.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
@@ -2468,7 +2601,8 @@ mod chain_tests {
 
     /// 命令数予算: 100 命令のブロック 8 個は 512 で 6 個目までしか
     /// 連鎖しない。途中で切れたところから host 側が再開して全体は
-    /// オラクルと一致する。
+    /// オラクルと一致する。パッチ済みでも同じ境界で切れることを
+    /// 2 回目の exec_block で見る（hook を呼ばずに予算が効く）。
     #[test]
     fn chain_budget_matches_oracle() {
         let mut map = HashMap::new();
@@ -2480,7 +2614,7 @@ mod chain_tests {
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
         // 全ブロックをコンパイル済みにする。
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
 
         // 本番: 1 回の exec_block で 0x100 から 0x600 まで進み、
         // 予算で Next(0x700) を返すはず（600 >= 512 で hook が切る）。
@@ -2492,9 +2626,19 @@ mod chain_tests {
             assert!(jit.mc_ran() >= mc0 + 5, "機械連結が発火していない");
         }
 
+        // 2 回目: 全サイトが張り済みなら hook を一度も呼ばず、
+        // それでも予算境界は変わらない。
+        let c0 = jit.mc_calls();
+        let (x, n) = jit.exec_block(&mut got, &tx, 0x100).unwrap();
+        assert!(matches!(x, BlockExit::Next(0x700)), "{x:?}");
+        assert_eq!(n, 600);
+        if chaining_possible() {
+            assert_eq!(jit.mc_calls(), c0, "張り済みサイトが hook を呼んだ");
+        }
+
         // 残りも回して全体をオラクルと照合する。
         let mut got2 = InterpBackend::new(64);
-        let (gx, gn) = jit_run(&mut jit, &tx, &mut got2, 0x100);
+        let (gx, gn) = jit_run(&mut jit, &tx, &tx.map, &mut got2, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, wn) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2547,9 +2691,9 @@ mod chain_tests {
         };
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2583,9 +2727,9 @@ mod chain_tests {
         };
         let mut jit = mc_jit();
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         got.state.fill(0);
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
@@ -2611,14 +2755,262 @@ mod chain_tests {
         jit.set_mc(true);
         jit.set_verify(true);
         let mut got = InterpBackend::new(64);
-        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
         assert_eq!(jit.mc_ran(), 0, "verify 中に機械連結した");
         let mut want = InterpBackend::new(64);
         let (wx, _) = oracle(&mut want, &tx, 0x100);
         let mut got2 = InterpBackend::new(64);
-        let (gx, _) = jit_run(&mut jit, &tx, &mut got2, 0x100);
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got2, 0x100);
         assert!(same_exit(&gx, &wx));
         assert_same(&want, &got2, &[]);
         assert_eq!(jit.mc_ran(), 0, "verify 中に機械連結した");
+    }
+
+    /// 遅延パッチ: 解決済みの遷移は直跳びに張り替わり、hook を通らない。
+    /// 2 周目で全サイトを張らせ、3 周目は末端の未解決遷移だけが
+    /// hook を呼ぶことを確かめる。
+    #[test]
+    fn chain_patch_bypasses_hook() {
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, blk_fall(0x200, 0x300, 2)),
+                (0x300, blk_jmp(0x300, 0x400, 8, 9, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // 1 周目: コンパイル（ターゲットが後追いで張られない）。
+        // 2 周目: hook が全遷移を解決してサイトを張る。
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        if chaining_possible() {
+            assert!(jit.mc_patched() >= 2, "サイトが張られていない");
+        }
+        // 3 周目: 張り済み遷移は hook なし。末端の 0x300→0x400
+        // （未翻訳）だけが hook を呼ぶ。
+        got.state.fill(0);
+        let c0 = jit.mc_calls();
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+        if chaining_possible() {
+            assert_eq!(
+                jit.mc_calls() - c0,
+                1,
+                "張り済みサイトが hook を呼んだ（末端 miss のみ許容）"
+            );
+        }
+    }
+
+    /// 遅延パッチの多形态: サイトは先着 1 ターゲットに束縛される。
+    /// 束縛先は直跳びで hook を呼ばず、別ターゲットは毎回 hook 経由で
+    /// 正しく解決されること。
+    #[test]
+    fn chain_patch_polymorphic_binds_first() {
+        // 0x100: v0 = Get(off0); Jump v0。
+        // ターゲットと同じフレームになるよう幅を揃える
+        // （frame 不足の退路があると hook 回数の差が見えなくなる）。
+        let head = Recorded {
+            entry: 0x100,
+            fall: 0x104,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Get {
+                        d: 0,
+                        off: 0,
+                        w: Wid::W64,
+                    },
+                    Inst::Jump { v: 0 },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, head),
+                (0x300, blk_jmp(0x300, 0x500, 8, 0x300, 1)),
+                (0x400, blk_jmp(0x400, 0x500, 8, 0x400, 1)),
+                (0x500, blk_fall(0x500, 0x600, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        // バックエンドを使い回してエポックを安定させる
+        // （AddressSpace ごとに space_id が違い、毎回張り替えになる）。
+        let mut got = InterpBackend::new(64);
+        // 全ブロックをコンパイル + 両 dst の経路を通しておく。
+        for &dst in &[0x300u64, 0x400] {
+            got.state.fill(0);
+            got.state[..8].copy_from_slice(&dst.to_le_bytes());
+            let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        }
+        // 本番: 各 dst を 2 回連続で回し、2 回目の hook 呼び出し数を
+        // 比べる。先着で束縛された dst は末端 miss のみ、非束縛は
+        // 多形态サイトが毎回 hook へ落ちるので多い。
+        let mut costs = HashMap::new();
+        for &dst in &[0x300u64, 0x400] {
+            for run in 0..2 {
+                got.state.fill(0);
+                got.state[..8].copy_from_slice(&dst.to_le_bytes());
+                let c0 = jit.mc_calls();
+                let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+                let mut want = InterpBackend::new(64);
+                want.state[..8].copy_from_slice(&dst.to_le_bytes());
+                let (wx, _) = oracle(&mut want, &tx, 0x100);
+                assert!(same_exit(&gx, &wx), "dst {dst:#x}: {gx:?} vs {wx:?}");
+                assert_same(&want, &got, &[]);
+                if run == 1 {
+                    costs.insert(dst, jit.mc_calls() - c0);
+                }
+            }
+        }
+        if chaining_possible() {
+            let (bound, unbound) = if costs[&0x300] < costs[&0x400] {
+                (0x300u64, 0x400u64)
+            } else {
+                (0x400u64, 0x300u64)
+            };
+            assert_eq!(costs[&bound], 1, "束縛先 {bound:#x} が hook を呼んだ");
+            assert!(
+                costs[&unbound] > costs[&bound],
+                "非束縛先が hook 経由でない: {costs:?}"
+            );
+        }
+    }
+
+    /// 遅延パッチの無効化: invalidate は全張り替えを古いエポックにする。
+    /// 解放済み番地へ跳ばないよう、張り済みサイトは hook 退路へ落ち、
+    /// 新しいエポックで張り直される。ckey 対応の翻訳器で
+    /// secondary キャッシュ経由の「同じ Compiled の再利用」を通す。
+    #[test]
+    fn chain_patch_epoch_kills_stale_jumps() {
+        /// 内容鍵を持つ翻訳器（secondary キャッシュの再利用を通す）。
+        struct TxCk {
+            map: HashMap<u64, Recorded>,
+        }
+        impl Translate for TxCk {
+            fn key(&self, _b: &InterpBackend, pc: u64) -> u64 {
+                pc
+            }
+            fn record(&self, _b: &mut InterpBackend, entry: u64) -> Option<Recorded> {
+                self.map.get(&entry).cloned()
+            }
+            fn ckey(&self, _b: &InterpBackend, pc: u64) -> Option<u64> {
+                Some(pc)
+            }
+        }
+        let tx = TxCk {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, blk_fall(0x200, 0x300, 2)),
+                (0x300, blk_jmp(0x300, 0x400, 8, 9, 1)),
+            ]),
+        };
+        let txo = Tx {
+            map: tx.map.clone(),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // sec_find の内容ハッシュが読めるようブロック範囲を写像する。
+        got.mem.map(VirtAddr(0x0), 1, Perms::RX).unwrap();
+        // コンパイル + 全サイト張り替え。
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let p0 = jit.mc_patched();
+        // ブロックを全捨て → エポックが進む。secondary が同じ
+        // Compiled（= 同じ張り済みサイト）を再利用する経路を通す。
+        jit.invalidate();
+        got.state.fill(0);
+        // 1 回目: 古いエポックの張り替えは発火せず、全遷移が hook 経由。
+        // （ターゲットが blocks に戻るのは段階的なので張り直しも後追い。）
+        let c0 = jit.mc_calls();
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        want.mem.map(VirtAddr(0x0), 1, Perms::RX).unwrap();
+        let (wx, _) = oracle(&mut want, &txo, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[0x0]);
+        if chaining_possible() {
+            assert_eq!(
+                jit.mc_calls() - c0,
+                3,
+                "無効化後に古いエポックの張り替えが発火した"
+            );
+        }
+        // 2 回目: blocks が埋まり、古いサイトが新しいエポックで張り直される。
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        if chaining_possible() {
+            assert!(jit.mc_patched() > p0, "無効化後に張り直されていない");
+        }
+        // 3 回目: 張り直し後は再び hook を呼ばない（末端 miss のみ）。
+        got.state.fill(0);
+        let c1 = jit.mc_calls();
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        if chaining_possible() {
+            assert_eq!(jit.mc_calls() - c1, 1, "張り直し後も hook を呼んでいる");
+        }
+    }
+
+    /// エポックが交互するサイトは張り替えを打ち切る。generation を
+    /// 往復させると chain_epoch が毎回変わるので、放任では遷移ごとに
+    /// 張り替え（書き込み窓）が走る。打ち止め後は束縛側のエポックだけ
+    /// 直跳びし、もう片側は hook で正しく解決され続けること。
+    #[test]
+    fn chain_patch_throttles_epoch_thrash() {
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, blk_fall(0x200, 0x300, 2)),
+                (0x300, blk_jmp(0x300, 0x400, 8, 9, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // コンパイル + 張り替え。
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        // generation を 2 値で往復: chain_epoch が毎回変わり、放任
+        // ではサイトが run ごとに張り替わる。
+        for i in 0..40u64 {
+            got.mem.set_generation(1 + (i & 1));
+            got.state.fill(0);
+            let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+            let mut want = InterpBackend::new(64);
+            want.mem.set_generation(1 + (i & 1));
+            let (wx, _) = oracle(&mut want, &tx, 0x100);
+            assert!(same_exit(&gx, &wx), "iter {i}: {gx:?} vs {wx:?}");
+            assert_same(&want, &got, &[]);
+        }
+        if chaining_possible() {
+            // 3 サイト × 上限 16 が張り替えの天井。放任なら交互する
+            // 40 run で 100 回を超える。
+            assert!(
+                jit.mc_patched() <= 3 * 16,
+                "張り替えが打ち切られていない: {}",
+                jit.mc_patched()
+            );
+        }
+        // 打ち止め後も実行は正しい: 束縛側エポックの run は直跳び
+        // （末端 miss のみ）、もう片側は全遷移が hook 経由（3 回）。
+        for g in [1u64, 2] {
+            got.mem.set_generation(g);
+            got.state.fill(0);
+            let c0 = jit.mc_calls();
+            let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+            let mut want = InterpBackend::new(64);
+            want.mem.set_generation(g);
+            let (wx, _) = oracle(&mut want, &tx, 0x100);
+            assert!(same_exit(&gx, &wx));
+            if chaining_possible() {
+                let calls = jit.mc_calls() - c0;
+                assert!(
+                    (1..=3).contains(&calls),
+                    "gen={g}: 末端 miss 以外の hook: {calls}"
+                );
+            }
+        }
     }
 }

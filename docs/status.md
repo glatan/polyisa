@@ -70,7 +70,7 @@
 
 ## 横断課題の要約
 
-詳細は [横断的な未実装・暫定課題](known-issues.md) にある。未着手は 4 件、暫定は 16 件である。
+詳細は [横断的な未実装・暫定課題](known-issues.md) にある。未着手は 4 件、暫定は 17 件である。
 
 | ID | 区分 | 関連文書 |
 |---|---|---|
@@ -94,3 +94,4 @@
 | GAP-0100 | 未着手 | [CLI・トレース・GDB 接続](architecture/cli-debug.md) |
 | GAP-0101 | 暫定 | [CPU モデルとバージョン](architecture/cpu-models.md) |
 | GAP-0102 | 暫定 | [命令意味論・実行エンジン・JIT](architecture/execution.md) |
+| GAP-0103 | 暫定 | [命令意味論・実行エンジン・JIT](architecture/execution.md) |

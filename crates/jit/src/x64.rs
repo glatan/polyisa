@@ -96,6 +96,37 @@ impl Compiled {
     pub fn req_frame(&self) -> u32 {
         self.req_frame
     }
+
+    /// 遅延パッチ: `rx` がこのブロック内のサイト番地なら RW に開けて
+    /// `f` にサイト先頭のポインタを渡す（戻すとき RX へ）。
+    /// `rx` は生成コードが `lea` で渡すサイト先頭。
+    pub fn patch_at(&self, rx: usize, f: impl FnOnce(*mut u8)) -> Option<()> {
+        let base = self.mem.ptr() as usize;
+        let end = base + self.mem.len();
+        if rx < base || rx + crate::ctx::chain_site::LEN > end {
+            return None;
+        }
+        // SAFETY: rx+LEN は検査済みで `f` はサイト内しか触らない約束。
+        self.mem.patch(|w| unsafe { f(w.add(rx - base)) })
+    }
+
+    /// サイトのデータフィールドを読むだけの検査。RW に開けず RX の
+    /// まま読むので、張り替えが不要かの判断に安く使える。
+    /// `rx` はサイト先頭、`off` は `chain_site` のオフセット。
+    #[must_use]
+    pub fn site_read(&self, rx: usize, off: usize) -> Option<u64> {
+        let base = self.mem.ptr() as usize;
+        let end = base + self.mem.len();
+        if rx < base
+            || rx + crate::ctx::chain_site::LEN > end
+            || off + 8 > crate::ctx::chain_site::LEN
+        {
+            return None;
+        }
+        // SAFETY: 範囲は検査済み。RX のまま読むだけなので書き込み窓は
+        // 要らない。
+        Some(unsafe { ((rx + off) as *const u64).read_unaligned() })
+    }
 }
 
 /// `Recorded` を機械語にする。実行可能メモリが取れなければ `None`。
@@ -231,7 +262,7 @@ impl Em {
     }
     /// `pos` の rel32 を `target` の位置へ向かせる。
     fn patch_to(&mut self, pos: usize, target: usize) {
-        let rel = target - pos - 4;
+        let rel = target as isize - pos as isize - 4;
         self.c[pos..pos + 4].copy_from_slice(&(rel as i32).to_le_bytes());
     }
 
@@ -587,6 +618,68 @@ impl Em {
     fn call_rax(&mut self) {
         self.u8(0xFF);
         self.u8(0xD0);
+    }
+    /// `cmp r64, [rip+rel32]`。rel32 の位置を返す。
+    fn cmp_rip(&mut self, r: u8) -> usize {
+        self.rex(true, r, 0);
+        self.u8(0x3B);
+        self.u8((r & 7) << 3 | 5);
+        let p = self.pos();
+        self.i32(0);
+        p
+    }
+    /// `lea r, [rip+rel32]`。rel32 の位置を返す。
+    fn lea_rip(&mut self, r: u8) -> usize {
+        self.rex(true, r, 0);
+        self.u8(0x8D);
+        self.u8((r & 7) << 3 | 5);
+        let p = self.pos();
+        self.i32(0);
+        p
+    }
+    /// `jmp qword [rip+rel32]`（絶対番地の間接 jmp）。rel32 の位置を返す。
+    fn jmp_rip(&mut self) -> usize {
+        self.u8(0xFF);
+        self.u8(0x25);
+        let p = self.pos();
+        self.i32(0);
+        p
+    }
+    /// disp32 固定の `[base+off]` modrm+disp（patch site で命令長を
+    /// フィールド番地に依らず固定するため）。
+    fn rm_mem32(&mut self, reg: u8, base: u8, off: i32) {
+        self.u8(2 << 6 | (reg & 7) << 3 | if base & 7 == 4 { 4 } else { base & 7 });
+        if base & 7 == 4 {
+            self.u8(0x20 | (base & 7));
+        }
+        self.i32(off);
+    }
+    /// `mov r64, [base+off]`（disp32 固定）。
+    fn mov_rm32d(&mut self, r: u8, base: u8, off: i32) {
+        self.rex(true, r, base);
+        self.u8(0x8B);
+        self.rm_mem32(r, base, off);
+    }
+    /// `add/sub/and/or/xor r64, [base+off]`（disp32 固定）。
+    fn alu_rm32d(&mut self, opcode: u8, r: u8, base: u8, off: i32) {
+        self.rex(true, r, base);
+        self.u8(opcode);
+        self.rm_mem32(r, base, off);
+    }
+    /// `cmp byte [base+off], 0`（disp32 固定）。
+    fn cmp8_m32(&mut self, base: u8, off: i32) {
+        self.u8(0x80);
+        self.rm_mem32(7, base, off);
+        self.u8(0);
+    }
+    /// `add qword [base+off], imm32`（disp32 固定）。imm32 の位置を返す。
+    fn add_mi32(&mut self, base: u8, off: i32, v: i32) -> usize {
+        self.rex(true, 0, base);
+        self.u8(0x81);
+        self.rm_mem32(0, base, off);
+        let p = self.pos();
+        self.i32(v);
+        p
     }
     /// `test r64, r64`。
     fn test_rr(&mut self, a: u8, b: u8) {
@@ -1071,10 +1164,12 @@ impl Gen<'_> {
         self.gen_ops(&ops);
         // フォールスルー出口。pc = ctrl, next = ctrl, code = 0。
         if self.chain {
+            use crate::ctx::chain_site as s;
             // 機械連結: dirty フィールドを state へ戻し（連結先が
             // r12-r15 を自前のフィールドで読み直すため）、pc を書いて
-            // から hook を呼ぶ。連結先の chain entry が返れば直接
-            // jmp し、0 なら従来どおりホストへ戻る。
+            // 遅延パッチサイトへ入る。サイトは hook が一度解決した
+            // 遷移を (ctrl,epoch) 検査つきの直跳びに張り替え、検査が
+            // 合わなければ hook 経路（従来の完全鍵 lookup）へ落ちる。
             for (i, ((off, w), r)) in self.cache.clone().iter().enumerate() {
                 if self.dirty[i] {
                     self.e.store(RBP, *off as i32, *r, *w);
@@ -1082,22 +1177,65 @@ impl Gen<'_> {
             }
             self.e.mov_rm(RAX, RSP, 0);
             self.e.mov_mr(RBX, coff!(pc), RAX);
+            let site = self.e.pos();
+            self.e.cmp8_m32(RBX, coff!(invalidate));
+            let miss1 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
+            let r_exp = self.e.cmp_rip(RAX);
+            let hook1 = self.e.jcc(0x5); // jne: 未パッチ/多形态の別先
+            self.e.mov_rm32d(RDX, RBX, coff!(chain_epoch));
+            let r_epo = self.e.cmp_rip(RDX);
+            let hook2 = self.e.jcc(0x5); // jne: エポックが古い（invalidate 等）
+            self.e.mov_rm32d(RDX, RBX, coff!(chain_frame));
+            let r_req = self.e.cmp_rip(RDX);
+            let hook3 = self.e.jcc(0x2); // jb: フレームが足りない
+            self.e.mov_rm32d(RDX, RBX, coff!(chain_insns));
+            self.e.alu_rm32d(0x3B, RDX, RBX, coff!(chain_budget));
+            let miss2 = self.e.jcc(0x3); // jae: 量子を使い切った
+            let p_insns = self.e.add_mi32(RBX, coff!(chain_insns), 0);
+            self.e.add_mi32(RBX, coff!(chain_ran), 1);
+            let r_tgt = self.e.jmp_rip();
+            debug_assert_eq!(p_insns - site, s::INSNS);
+            let exp = self.e.pos();
+            debug_assert_eq!(exp - site, s::EXP);
+            self.e.u64(0); // EXP
+            debug_assert_eq!(self.e.pos() - site, s::EPO);
+            self.e.u64(0); // EPO
+            debug_assert_eq!(self.e.pos() - site, s::REQ);
+            self.e.u64(0); // REQ
+            debug_assert_eq!(self.e.pos() - site, s::TGT);
+            self.e.u64(0); // TGT
+            debug_assert_eq!(self.e.pos() - site, s::CNT);
+            self.e.u64(0); // CNT
+            debug_assert_eq!(self.e.pos() - site, s::LEN);
+            // サイト内の rip-relative 参照をデータフィールドへ向ける。
+            self.e.patch_to(r_exp, exp);
+            self.e.patch_to(r_epo, exp + 8);
+            self.e.patch_to(r_req, exp + 16);
+            self.e.patch_to(r_tgt, exp + 24);
+            // hook 経路: 未解決・検査不一致は従来どおり hook を呼ぶ。
+            // hook は site と src_entry を手がかりに遅延パッチを試みる。
+            let hook = self.e.pos();
             self.e.mov_rm(RAX, RBX, coff!(chain_hook));
             self.e.test_rr(RAX, RAX);
-            let miss1 = self.e.jcc(0x4); // jz: hook なし
-            self.e.cmp8_m(RBX, coff!(invalidate));
-            let miss2 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
+            let miss3 = self.e.jcc(0x4); // jz: hook なし
             self.e.mov_rr(RDI, RBX);
             self.e.mov_rm(RSI, RSP, 0);
+            let r_site = self.e.lea_rip(RDX);
+            self.e.mov_ri(RCX, self.rec.entry);
             self.e.call_rax();
             self.e.test_rr(RAX, RAX);
-            let miss3 = self.e.jcc(0x4); // jz: 連結不可
+            let miss4 = self.e.jcc(0x4); // jz: 連結不可
             self.e.jmp_rax();
+            self.e.patch_to(r_site, site);
             // miss 退路: pc は書き済み、next = ctrl, code = 0。
             let miss = self.e.pos();
             self.e.patch_to(miss1, miss);
             self.e.patch_to(miss2, miss);
             self.e.patch_to(miss3, miss);
+            self.e.patch_to(miss4, miss);
+            self.e.patch_to(hook1, hook);
+            self.e.patch_to(hook2, hook);
+            self.e.patch_to(hook3, hook);
             self.e.mov_rm(RAX, RSP, 0);
             self.e.mov_mr(RBX, coff!(next), RAX);
             self.e.mov_ri(RAX, 0);

@@ -34,6 +34,7 @@
 | GAP-0100 | [CLI・トレース・GDB 接続](architecture/cli-debug.md) | `gdbstub` が RISC-V Linux ELF の最小集合に限られる。ウォッチポイント、複数スレッド一覧・切替、シグナル停止報告、他 ISA レジスタ表、detach 継続、NAK 再送、非同期割込み（`0x03`）、および `trace::format_syscall` 配線が未実装 | 未着手 | ウォッチポイント用のメモリアクセス観測点、複数スレッド・シグナル報告、他 ISA のレジスタ表を追加する |
 | GAP-0101 | [CPU モデルとバージョン](architecture/cpu-models.md) | aarch64（lse）・arm（v7）・s390（zarch/long-disp/ext-imm/dfp/hfp）・hexagon（v5–v79）で世代・拡張の機能旗が命令の `when` 条件に接続されておらず、CPU モデル間で命令の利用可否が変わらない。ISA ごとの具体的な状態は各ゲスト文書を参照 | 暫定 | 各 ISA の機能旗を命令の `when` 条件に接続し、モデル間で命令の利用可否が変わることを bare テストで検証する |
 | GAP-0102 | [命令意味論・実行エンジン・JIT](architecture/execution.md) | JIT の content-keyed secondary cache は上限到達後に登録を止めるだけで eviction がなく、記録できない入口の負の結果はキャッシュしない（世代ごとに再記録する）。また verify をコンパイル後に有効化した場合、二次キャッシュ経由で再利用されるブロックは記録を保持しないため照合を飛ばす | 暫定 | 実行可能メモリを勘定した eviction/LRU、負の結果のキャッシュ、verify 有効化時の二次キャッシュ取り扱いを実装する |
+| GAP-0103 | [命令意味論・実行エンジン・JIT](architecture/execution.md) | 機械連結は `POLYISA_JIT_MC` 後ろの opt-in で verify 中は無効。遅延パッチのサイトはエポック 1 つ・ターゲット 1 つにしか束縛できず、fs/gs が交互するコンテキストや多形态サイトの未束縛側は毎回 hook 経由になる。張り替えはサイトごと 16 回で打ち切り、以後は束縛側のみ直跳びする | 暫定 | 複数束縛サイトまたは文脈別サイトで多形态・多文脈の直跳びを実現し、epilogue 省略（段階2）と既定化を計測のうえ判断する |
 
 ## 設計判断が未確定の事項
 

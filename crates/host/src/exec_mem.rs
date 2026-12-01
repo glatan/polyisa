@@ -6,6 +6,10 @@
 //! docs/architecture/execution.md「実行可能メモリ」）。命令キャッシュの同期は
 //! ホスト命令が x86-64 の間は不要（他アーチの JIT はまだ持たない）。
 
+const PROT_READ: i32 = 1;
+const PROT_WRITE: i32 = 2;
+const PROT_EXEC: i32 = 4;
+
 /// コード置き場。`new` で確保し、`write` で機械語を置き、
 /// `finalize` で実行可能にする。
 pub struct ExecMem {
@@ -71,7 +75,8 @@ pub struct FinalMem {
 
 // SAFETY: 領域は独立に確保され、内容はコードだけ。
 unsafe impl Send for FinalMem {}
-// SAFETY: 読み取りと実行だけが可能で、中身の書き換え経路は持たない。
+// SAFETY: 通常経路は読み取りと実行のみ。書き換えは `patch` 経由で
+// 呼び出し側が排他を保証する範囲でのみ行う。
 unsafe impl Sync for FinalMem {}
 
 impl FinalMem {
@@ -92,6 +97,18 @@ impl FinalMem {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    /// 公開後の一時的な書き換え。`f` に書き込み可能な先頭ポインタを渡し、
+    /// 書き込みの間だけ RW、終わったら RX に戻す（同時に W と X は
+    /// 持たない）。遅延パッチで生成コードの遷移先を張り替えるために使う。
+    /// `ptr` から `cap` バイトが範囲。
+    pub fn patch(&self, f: impl FnOnce(*mut u8)) -> Option<()> {
+        imp::protect(self.ptr, self.cap, PROT_READ | PROT_WRITE)?;
+        f(self.ptr);
+        imp::protect(self.ptr, self.cap, PROT_READ | PROT_EXEC)?;
+        imp::sync_icache(self.ptr, self.len);
+        Some(())
+    }
 }
 
 impl Drop for FinalMem {
@@ -104,9 +121,8 @@ impl Drop for FinalMem {
 mod imp {
     use std::ffi::c_void;
 
-    const PROT_READ: i32 = 1;
-    const PROT_WRITE: i32 = 2;
-    const PROT_EXEC: i32 = 4;
+    use super::{PROT_EXEC, PROT_READ, PROT_WRITE};
+
     const MAP_PRIVATE: i32 = 2;
     #[cfg(target_os = "linux")]
     const MAP_ANON: i32 = 0x20;
@@ -150,8 +166,14 @@ mod imp {
 
     /// `ptr` の `len` を R|X に変える。
     pub fn make_rx(ptr: *mut u8, len: usize) -> Option<()> {
+        protect(ptr, len, PROT_READ | PROT_EXEC)
+    }
+
+    /// `ptr` の `len` のプロテクションを変える。公開済み領域の
+    /// 一時的な書き換え（RW に戻してから RX へ戻す）に使う。
+    pub fn protect(ptr: *mut u8, len: usize, prot: i32) -> Option<()> {
         // SAFETY: ptr,len は map_rw が確保した範囲。
-        let r = unsafe { mprotect(ptr.cast(), len, PROT_READ | PROT_EXEC) };
+        let r = unsafe { mprotect(ptr.cast(), len, prot) };
         if r == 0 { Some(()) } else { None }
     }
 
@@ -172,6 +194,9 @@ mod imp {
         None
     }
     pub fn make_rx(_ptr: *mut u8, _len: usize) -> Option<()> {
+        None
+    }
+    pub fn protect(_ptr: *mut u8, _len: usize, _prot: i32) -> Option<()> {
         None
     }
     pub fn unmap(_ptr: *mut u8, _len: usize) {}
