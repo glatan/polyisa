@@ -12,7 +12,7 @@
 
 | モジュール・機能 | 用途 | 実装方式 |
 |---|---|---|
-| `host::exec_mem` | JIT 用の実行可能メモリ（W^X 切替） | Unix で `mmap` / `mprotect` / `munmap` の FFI 宣言 |
+| `host::exec_mem` | JIT 用の実行可能メモリ（W^X 切替・共有 arena） | Unix で `mmap` / `mprotect` / `munmap` の FFI 宣言。Linux では `memfd` の RX/RW 二重写像による bump arena |
 | `host::sock` | ホストソケット操作（`socket`・`bind`・`connect`・`listen`・`accept4`・`send`/`recv`・`getsockopt`/`setsockopt`・`fcntl` 非阻止・`poll`・`socketpair`） | Unix で C ライブラリの `extern "C"` FFI を `SockFd` で安全な型に包む |
 | `host` 本体（`lib.rs`） | `symlink`・`utimensat`・端末属性・メタデータ補助など `std` に欠ける Unix 補助 | 自前 FFI 宣言または `std::os::unix` 補助を安全な関数で公開 |
 

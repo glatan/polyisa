@@ -2,20 +2,50 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 実行可能メモリ。JIT が生成したコードを置く領域。
 //!
-//! 書き込み中は RW、公開時に RX へ変える（W^X を同時には持たない、
-//! docs/architecture/execution.md「実行可能メモリ」）。命令キャッシュの同期は
-//! ホスト命令が x86-64 の間は不要（他アーチの JIT はまだ持たない）。
+//! ブロックは共有 arena に bump 確保で置く。chunk は 1 つの backing
+//! （Linux では memfd）を RX と RW に二重写像したもので、コードの
+//! 書き込みと遅延パッチは RW 側へ、実行と読み出しは RX 側へ向ける。
+//! 各写像はそれぞれ W^X を保ち、ブロック単位の mmap/mprotect は
+//! 要らない（chunk ごとの確保だけ）。arena を使えない環境や
+//! `POLYISA_JIT_NOARENA` では従来どおりブロックごとの RW→RX 写像に
+//! 落ちる（そちらは書き込み中 RW、公開時 RX、patch の間だけ一時 RW）。
+//! 命令キャッシュの同期はホスト命令が x86-64 の間は不要（他アーチの
+//! JIT はまだ持たない）。
+
+use std::sync::Arc;
 
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
 const PROT_EXEC: i32 = 4;
 
+/// 領域の持ち方。`Owned` はブロック専用の写像（従来経路）、
+/// `Slot` は共有 arena の chunk に確保した bump スロット。
+enum Hold {
+    Owned { ptr: *mut u8, cap: usize },
+    Slot(Arc<arena::Chunk>),
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        // Slot は Arc が chunk を解放する。bump は戻さない（ブロックの
+        // 破棄で arena 内の領域は再利用しない。chunk 全体は最後の
+        // スロットが死んだときにまとめて解除される）。
+        if let Self::Owned { ptr, cap } = self {
+            imp::unmap(*ptr, *cap);
+        }
+    }
+}
+
 /// コード置き場。`new` で確保し、`write` で機械語を置き、
 /// `finalize` で実行可能にする。
 pub struct ExecMem {
-    ptr: *mut u8,
+    /// 実行側（RX 写像）の先頭。
+    xptr: *mut u8,
+    /// 書き込み側の先頭。`Owned` では `xptr` と同じ番地。
+    wptr: *mut u8,
     len: usize,
     cap: usize,
+    hold: Option<Hold>,
 }
 
 impl ExecMem {
@@ -23,11 +53,29 @@ impl ExecMem {
     /// ホストが実行可能メモリを持てないなら `None`。
     #[must_use]
     pub fn new(cap: usize) -> Option<Self> {
+        let cap = cap.max(1);
+        if let Some((ch, off)) = arena::slot(cap) {
+            // SAFETY: slot が返した off..off+cap は chunk の内側。
+            let (xptr, wptr) = unsafe { (ch.rx.add(off), ch.rw.add(off)) };
+            return Some(Self {
+                xptr,
+                wptr,
+                len: 0,
+                cap,
+                hold: Some(Hold::Slot(ch)),
+            });
+        }
         let ptr = imp::map_rw(cap)?;
         if ptr.is_null() {
             return None;
         }
-        Some(Self { ptr, len: 0, cap })
+        Some(Self {
+            xptr: ptr,
+            wptr: ptr,
+            len: 0,
+            cap,
+            hold: Some(Hold::Owned { ptr, cap }),
+        })
     }
 
     /// `code` を領域へ書く。`finalize` 前だけ書ける。
@@ -35,42 +83,35 @@ impl ExecMem {
         if code.len() > self.cap {
             return None;
         }
-        // SAFETY: ptr は cap バイトの RW 領域で code はその内側に収まる。
+        // SAFETY: wptr は cap バイト書き込める領域で code はその内側に収まる。
         unsafe {
-            core::ptr::copy_nonoverlapping(code.as_ptr(), self.ptr, code.len());
+            core::ptr::copy_nonoverlapping(code.as_ptr(), self.wptr, code.len());
         }
         self.len = code.len();
         Some(())
     }
 
-    /// 領域を読み取り・実行専用に変える。以後 `write` は失敗する。
-    pub fn finalize(self) -> Option<FinalMem> {
-        imp::make_rx(self.ptr, self.cap)?;
-        imp::sync_icache(self.ptr, self.len);
-        let m = FinalMem {
-            ptr: self.ptr,
-            len: self.len,
-            cap: self.cap,
-        };
-        // Drop で解除しないよう所有権を FinalMem へ移す。
-        core::mem::forget(self);
-        Some(m)
-    }
-}
-
-impl Drop for ExecMem {
-    fn drop(&mut self) {
-        if !self.ptr.is_null() {
-            imp::unmap(self.ptr, self.cap);
+    /// 領域を実行可能にする。arena スロットは RX 写像が既にあるので
+    /// 何もしない（`Owned` は RX へ切り替え、以後 `write` は失敗する）。
+    pub fn finalize(mut self) -> Option<FinalMem> {
+        if let Some(Hold::Owned { ptr, cap }) = &self.hold {
+            imp::make_rx(*ptr, *cap)?;
         }
+        imp::sync_icache(self.xptr, self.len);
+        Some(FinalMem {
+            ptr: self.xptr,
+            len: self.len,
+            hold: self.hold.take().expect("finalize は一度だけ"),
+        })
     }
 }
 
 /// 実行可能になった領域。`ptr` から `len` バイトが機械語。
 pub struct FinalMem {
+    /// RX 側の先頭（エントリポイント）。
     ptr: *mut u8,
     len: usize,
-    cap: usize,
+    hold: Hold,
 }
 
 // SAFETY: 領域は独立に確保され、内容はコードだけ。
@@ -98,22 +139,111 @@ impl FinalMem {
         self.len == 0
     }
 
-    /// 公開後の一時的な書き換え。`f` に書き込み可能な先頭ポインタを渡し、
-    /// 書き込みの間だけ RW、終わったら RX に戻す（同時に W と X は
-    /// 持たない）。遅延パッチで生成コードの遷移先を張り替えるために使う。
-    /// `ptr` から `cap` バイトが範囲。
+    /// 公開後の一時的な書き換え。`f` に書き込み可能な先頭ポインタを渡す。
+    /// 遅延パッチで生成コードの遷移先を張り替えるために使う。
+    /// arena スロットは RW 写像へ素通しで書く。`Owned` は書き込みの
+    /// 間だけ `cap` バイトを RW、終わったら RX に戻す（同時に W と X
+    /// は持たない）。
     pub fn patch(&self, f: impl FnOnce(*mut u8)) -> Option<()> {
-        imp::protect(self.ptr, self.cap, PROT_READ | PROT_WRITE)?;
-        f(self.ptr);
-        imp::protect(self.ptr, self.cap, PROT_READ | PROT_EXEC)?;
+        match &self.hold {
+            Hold::Slot(ch) => {
+                // SAFETY: ptr は ch の rx 写像の内側。rw は同じ backing の
+                // 別写像なので同じオフセットが書き込み側の番地になる。
+                let off = unsafe { self.ptr.offset_from(ch.rx) };
+                f(unsafe { ch.rw.offset(off) });
+            }
+            Hold::Owned { ptr, cap } => {
+                imp::protect(*ptr, *cap, PROT_READ | PROT_WRITE)?;
+                f(*ptr);
+                imp::protect(*ptr, *cap, PROT_READ | PROT_EXEC)?;
+            }
+        }
         imp::sync_icache(self.ptr, self.len);
         Some(())
     }
 }
 
-impl Drop for FinalMem {
-    fn drop(&mut self) {
-        imp::unmap(self.ptr, self.cap);
+/// コード arena。大きめの chunk を確保してブロックを bump 配置する。
+/// chunk は同一 backing を RX/RW に写像したペア（`imp::dual_map`）で、
+/// 書き込み・パッチは RW 側へそのまま書ける。`POLYISA_JIT_NOARENA`
+/// で切れる（比較検証用）。
+mod arena {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use super::imp;
+
+    /// 1 つの chunk: 同一 backing の RX 写像と RW 写像。
+    /// `rx`/`rw` は同じ物理ページの別番地。
+    pub struct Chunk {
+        pub rx: *mut u8,
+        pub rw: *mut u8,
+        pub cap: usize,
+    }
+
+    // SAFETY: 各スロットは排他に割り当てられ、書き込みは保持者だけが
+    // 行う（`FinalMem::patch` の契約）。
+    unsafe impl Send for Chunk {}
+    // SAFETY: 同上。読み・実行は共有でよい。
+    unsafe impl Sync for Chunk {}
+
+    impl Drop for Chunk {
+        fn drop(&mut self) {
+            imp::unmap(self.rx, self.cap);
+            imp::unmap(self.rw, self.cap);
+        }
+    }
+
+    /// 確保中の chunk と bump 位置。Jit インスタンスを跨いで共有する
+    /// （プロセス内のブロックは全部同じ arena に載る）。
+    struct Cursor {
+        ch: Option<Arc<Chunk>>,
+        off: usize,
+    }
+
+    static CUR: Mutex<Cursor> = Mutex::new(Cursor { ch: None, off: 0 });
+
+    /// `POLYISA_JIT_NOARENA` で arena を切って従来経路（ブロックごとの
+    /// 写像）に戻す。
+    fn disabled() -> bool {
+        static V: OnceLock<bool> = OnceLock::new();
+        *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOARENA").is_some())
+    }
+
+    /// chunk のサイズ。`POLYISA_JIT_ARENA_KB` で変えられる（試験用）。
+    fn chunk_size() -> usize {
+        static V: OnceLock<usize> = OnceLock::new();
+        *V.get_or_init(|| {
+            std::env::var("POLYISA_JIT_ARENA_KB")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .map_or(4 << 20, |k| (k << 10).max(64 << 10))
+        })
+    }
+
+    /// `cap` バイトのスロットを切り出す。arena を使わない・使えない
+    /// 場合は `None`（呼び出し側は専用写像に落ちる）。
+    pub fn slot(cap: usize) -> Option<(Arc<Chunk>, usize)> {
+        if disabled() {
+            return None;
+        }
+        let size = chunk_size();
+        // chunk の半分を超える巨大ブロックは専用写像のほうが損失が少ない。
+        if cap > size / 2 {
+            return None;
+        }
+        let mut cur = CUR.lock().ok()?;
+        loop {
+            if let Some(ch) = cur.ch.clone() {
+                let off = (cur.off + 15) & !15;
+                if off + cap <= ch.cap {
+                    cur.off = off + cap;
+                    return Some((ch, off));
+                }
+            }
+            let (rx, rw, c) = imp::dual_map(size)?;
+            cur.ch = Some(Arc::new(Chunk { rx, rw, cap: c }));
+            cur.off = 0;
+        }
     }
 }
 
@@ -124,6 +254,8 @@ mod imp {
     use super::{PROT_EXEC, PROT_READ, PROT_WRITE};
 
     const MAP_PRIVATE: i32 = 2;
+    #[cfg(target_os = "linux")]
+    const MAP_SHARED: i32 = 1;
     #[cfg(target_os = "linux")]
     const MAP_ANON: i32 = 0x20;
     #[cfg(not(target_os = "linux"))]
@@ -141,6 +273,12 @@ mod imp {
         ) -> *mut c_void;
         fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
         fn munmap(addr: *mut c_void, len: usize) -> i32;
+        #[cfg(target_os = "linux")]
+        fn memfd_create(name: *const u8, flags: u32) -> i32;
+        #[cfg(target_os = "linux")]
+        fn ftruncate(fd: i32, len: i64) -> i32;
+        #[cfg(target_os = "linux")]
+        fn close(fd: i32) -> i32;
     }
 
     /// 匿名の RW 領域を `cap` バイト確保する。
@@ -164,6 +302,64 @@ mod imp {
         }
     }
 
+    /// 同一 backing の `cap` バイトを RX と RW に二重写像する。
+    /// (rx, rw, cap) を返す。memfd 相当の backing を持てない
+    /// ホストでは `None`。
+    #[cfg(target_os = "linux")]
+    pub fn dual_map(cap: usize) -> Option<(*mut u8, *mut u8, usize)> {
+        const MFD_CLOEXEC: u32 = 1;
+        // SAFETY: name は NUL 終端。返り値は検査する。
+        let fd = unsafe { memfd_create(c"polyisa-jit".as_ptr().cast(), MFD_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+        let out = (|| {
+            // SAFETY: fd は上で得た有効な fd。
+            if unsafe { ftruncate(fd, cap as i64) } != 0 {
+                return None;
+            }
+            // SAFETY: 同一 fd を MAP_SHARED で二度写像するので
+            // RW 側の書き込みは RX 側から見える。
+            let rx = unsafe {
+                mmap(
+                    core::ptr::null_mut(),
+                    cap,
+                    PROT_READ | PROT_EXEC,
+                    MAP_SHARED,
+                    fd,
+                    0,
+                )
+            };
+            if rx.is_null() || rx as isize == -1 {
+                return None;
+            }
+            let rw = unsafe {
+                mmap(
+                    core::ptr::null_mut(),
+                    cap,
+                    PROT_READ | PROT_WRITE,
+                    MAP_SHARED,
+                    fd,
+                    0,
+                )
+            };
+            if rw.is_null() || rw as isize == -1 {
+                unmap(rx.cast(), cap);
+                return None;
+            }
+            Some((rx.cast(), rw.cast(), cap))
+        })();
+        // 写像は backing を掴んでいるので fd は閉じてよい。
+        unsafe { close(fd) };
+        out
+    }
+
+    /// backing による二重写像を持たないホストでは `None`。
+    #[cfg(all(unix, not(target_os = "linux")))]
+    pub fn dual_map(_cap: usize) -> Option<(*mut u8, *mut u8, usize)> {
+        None
+    }
+
     /// `ptr` の `len` を R|X に変える。
     pub fn make_rx(ptr: *mut u8, len: usize) -> Option<()> {
         protect(ptr, len, PROT_READ | PROT_EXEC)
@@ -178,7 +374,7 @@ mod imp {
     }
 
     pub fn unmap(ptr: *mut u8, len: usize) {
-        // SAFETY: ptr,len は map_rw が確保した範囲。
+        // SAFETY: ptr,len は map_rw/dual_map が確保した範囲。
         unsafe { munmap(ptr.cast(), len.max(1)) };
     }
 
@@ -191,6 +387,9 @@ mod imp {
 mod imp {
     /// Unix 以外は v1 では実行可能メモリを持たない。
     pub fn map_rw(_cap: usize) -> Option<*mut u8> {
+        None
+    }
+    pub fn dual_map(_cap: usize) -> Option<(*mut u8, *mut u8, usize)> {
         None
     }
     pub fn make_rx(_ptr: *mut u8, _len: usize) -> Option<()> {
