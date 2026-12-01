@@ -21537,14 +21537,6 @@ pub fn run_elf_x86_64_root_captured(
 /// 重いので a64/arm より小さく取る。
 const MAX_BLOCK_INSNS: usize = 16;
 
-/// POLYISA_JIT_NOOPT: record の optimize を止める診断フラグ。
-/// record ごとの env 読みを避けるため起動時解決。
-fn jit_noopt() -> bool {
-    use std::sync::OnceLock;
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOOPT").is_some())
-}
-
 /// POLYISA_JIT_DUMP_IR: IR dump の対象指定（"all" または pc）。起動時解決。
 fn jit_dump_ir() -> Option<&'static str> {
     use std::sync::OnceLock;
@@ -21896,7 +21888,6 @@ impl polyisa_jit::Translate for X86Tx {
         };
         let mut t_decode = 0u64;
         let mut t_emit = 0u64;
-        let mut t_opt = 0u64;
         let mut irb = polyisa_ir::IrBackend::new();
         // 挙動パラメータは記録時に定数として読まれ、枝が畳まれる。
         polyisa_guest_x86::install_params(&mut irb, &self.params);
@@ -21994,14 +21985,6 @@ impl polyisa_jit::Translate for X86Tx {
         }
         if irb.ir.ops.is_empty() {
             return None;
-        }
-        let t0 = tick(prof);
-        if !jit_noopt() {
-            polyisa_ir::optimize(&mut irb.ir);
-        }
-        t_opt += tick(prof).wrapping_sub(t0);
-        if prof {
-            polyisa_jit::PROF_R_OPT.fetch_add(t_opt, core::sync::atomic::Ordering::Relaxed);
         }
         // 診断: 指定アドレスの block の IR を dump する。
         if let Some(dump) = jit_dump_ir()

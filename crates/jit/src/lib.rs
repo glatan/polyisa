@@ -685,6 +685,15 @@ impl Jit {
         if n < self.threshold
             && let Some(r) = self.ircache.get(&key)
         {
+            let warm = warm_opt();
+            if warm != 0 && u64::from(n) == warm && !r.ir.opt {
+                // 暖まったブロックは 1 度だけ最適化してキャッシュを
+                // 差し替える。冷たいまま終わるブロックの optimize を
+                // 払わないための遅延化。
+                let rr = opt_rec(r);
+                self.ircache.insert(key, std::rc::Rc::clone(&rr));
+                return Some(self.exec_ir(b, &rr));
+            }
             let r = r.clone();
             return Some(self.exec_ir(b, &r));
         }
@@ -789,6 +798,10 @@ impl Jit {
                 }
             },
         };
+        // 遅延最適化: 記録は未最適化のままキャッシュされるので、翻訳の
+        // 直前に最適化を保証する。暖機済み（あるいは二次キャッシュ由来の
+        // 最適化済み）なら `Ir::opt` で no-op になり二重適用は起きない。
+        let r = opt_rec(&r);
         // 機械連結対応でコンパイルするのは実行側でも連結し得るとき
         // だけ。verify 中は連結しないので従来形でよい。
         let mc = self.mc && !self.verify && !verify_enabled();
@@ -1084,6 +1097,38 @@ fn verify_fail(entry: u64) -> ! {
 fn verify_fail_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_VERIFY").is_some_and(|v| v == "fail"))
+}
+
+/// POLYISA_JIT_WARMOPT: IR 解釈のまま `n` 回実行されたブロックを
+/// 最適化する閾値（既定 0=暖機最適化なし）。記録時の一律 optimize だと翻訳されない
+/// 冷たいブロックにまで全額払うことになり、暖機中の最適化も 8-63 回しか
+/// 実行されないブロックでは解釈の高速化を回収できない（ctest cold 計測:
+/// warm=8 で r_opt 48G ticks vs warm=0 で 11G、IR 解釈の増加は +20G に留まる）。
+/// 翻訳時だけの最適化が最良なので既定は 0。起動時解決。
+fn warm_opt() -> u64 {
+    static ONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        std::env::var("POLYISA_JIT_WARMOPT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+/// `rc` の IR が未最適化なら複製して最適化した新しい `Rc` を返す。
+/// 最適化済みなら元をそのまま返す。`Ir::opt` フラグで冪等。
+fn opt_rec(rc: &std::rc::Rc<polyisa_ir::Recorded>) -> std::rc::Rc<polyisa_ir::Recorded> {
+    if rc.ir.opt {
+        return std::rc::Rc::clone(rc);
+    }
+    let mut rr = (**rc).clone();
+    let t0 = host_tsc();
+    polyisa_ir::optimize(&mut rr.ir);
+    PROF_R_OPT.fetch_add(
+        host_tsc().wrapping_sub(t0),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    std::rc::Rc::new(rr)
 }
 
 /// POLYISA_JIT_IRONLY: 全ブロックを IR 解釈だけで実行する診断。
@@ -2056,6 +2101,7 @@ mod fuzz_tests {
             let nw = next_id as usize;
             #[allow(clippy::needless_update)]
             let mut ir = Ir {
+                opt: false,
                 ops,
                 wids: {
                     // wids は id ごとの幅。id 順に並べる
@@ -2366,6 +2412,7 @@ mod chain_tests {
             entry,
             fall: entry + 4,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Const {
@@ -2522,6 +2569,7 @@ mod chain_tests {
             entry: 0x100,
             fall: 0x104,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64],
                 ops: vec![
                     Inst::Get {
@@ -2579,6 +2627,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x204,
             ir: Ir {
+                opt: false,
                 wids: vec![],
                 ops: vec![Inst::Exit {
                     e,
@@ -2617,6 +2666,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x204,
             ir: Ir {
+                opt: false,
                 wids: vec![],
                 ops: vec![Inst::Unimpl { pc: 0x200 }],
             },
@@ -2650,6 +2700,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x204,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Const {
@@ -2706,6 +2757,7 @@ mod chain_tests {
             entry: 0x100,
             fall: 0x200,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Const {
@@ -2774,6 +2826,7 @@ mod chain_tests {
             entry: 0x100,
             fall: 0x200,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Const {
@@ -2804,6 +2857,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x300,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64, Wid::W1, Wid::W64, Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Const {
@@ -2959,6 +3013,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x300,
             ir: Ir {
+                opt: false,
                 wids: big_wids,
                 ops: big_ops,
             },
@@ -2995,6 +3050,7 @@ mod chain_tests {
             entry: 0x200,
             fall: 0x204,
             ir: Ir {
+                opt: false,
                 wids: vec![],
                 ops: vec![Inst::Exit {
                     e,
@@ -3099,6 +3155,7 @@ mod chain_tests {
             entry: 0x100,
             fall: 0x104,
             ir: Ir {
+                opt: false,
                 wids: vec![Wid::W64, Wid::W64],
                 ops: vec![
                     Inst::Get {

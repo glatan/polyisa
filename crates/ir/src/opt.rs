@@ -107,6 +107,12 @@ fn lap(on: bool, t0: &mut std::time::Instant, i: usize) {
 
 /// ブロック内の最適化を全部行う。
 pub fn optimize(ir: &mut Ir) {
+    // 遅延最適化では同じ IR に暖機時と翻訳時の両方から来得るので
+    // 冪等にする。pass は意味を保つので一度適用した IR はそのまま使える。
+    if ir.opt {
+        return;
+    }
+    ir.opt = true;
     // POLYISA_OPT_MASK で pass を選べる（診断用）。bit0=simplify bit1=cse
     // bit2=dse bit3=dce bit4=flags_chain。未指定は全部。
     let mask = opt_mask();

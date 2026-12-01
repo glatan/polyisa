@@ -368,6 +368,10 @@ impl Inst {
 pub struct Ir {
     pub wids: Vec<Wid>,
     pub ops: Vec<Inst>,
+    /// `optimize` 適用済みか。遅延最適化では記録時は未最適化のまま
+    /// キャッシュし、熱くなってから（あるいは翻訳の直前に）最適化する。
+    /// `optimize` はこのフラグで冪等になり、二重適用を防ぐ。
+    pub opt: bool,
 }
 
 impl Ir {

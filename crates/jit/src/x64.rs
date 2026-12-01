@@ -3309,6 +3309,7 @@ mod tests {
                 entry: 0x100,
                 fall: 0x104,
                 ir: polyisa_ir::Ir {
+                    opt: false,
                     wids: g.wids,
                     ops: g.ops,
                 },
