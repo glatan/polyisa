@@ -138,20 +138,20 @@ def shards_mode(base_path, outdir):
     for cls in (1, 2, 3, 4):
         items = diff_cls[cls]
         print(f"  class{cls}({CLS_NAME[cls]}): {len(items)}")
-        for k in items[:10]:
+        for k in items[:200]:
             print(f"    {k}: base={base_t[k]} emu={emu_t[k]}")
 
     print(f"missing(emu に無い): {sum(missing.values())} "
           f"extra: {sum(extra.values())}")
-    for k in list(missing)[:10]:
+    for k in list(missing)[:300]:
         print(f"  missing: {k}")
     if incomplete:
         print(f"incomplete(crash/中断で隠れた失敗の可能性): {len(incomplete)}")
-        for n in incomplete[:10]:
+        for n in incomplete[:100]:
             print(f"  {n}")
     if errors:
         print(f"error(出力なし/起動失敗): {len(errors)}")
-        for n in errors[:10]:
+        for n in errors[:100]:
             print(f"  {n}")
 
     # 成功基準: class1/class2 の不一致ゼロ・incomplete ゼロ・missing ゼロ。
