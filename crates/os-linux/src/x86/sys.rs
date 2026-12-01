@@ -1014,6 +1014,18 @@ impl Linux {
     /// 実行できない理由を一度報告する。
     fn note_deadlock(&self) {
         eprintln!("run: deadlock");
+        // ブロック状態でない残留タスクも出す。wait を持たないまま
+        // 走れないスレッドの存在が deadlock の手がかりになる。
+        for task in &self.queue.0.borrow().parked {
+            eprintln!(
+                "run: parked pid {} tgid {} wait={} pipe={} fd={}",
+                task.linux.pid,
+                task.linux.tgid,
+                task.linux.wait.is_some(),
+                task.linux.pipe_wait.is_some(),
+                task.linux.fd_wait.is_some()
+            );
+        }
         for (id, wait) in self.queue.0.borrow().meta.blocked() {
             match wait {
                 polyisa_kernel::ThreadWait::Child { which } => {
