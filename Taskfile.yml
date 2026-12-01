@@ -109,3 +109,29 @@ tasks:
         -e RUST_BACKTRACE
         $(env | sed -n 's/^\(POLYISA_[A-Za-z0-9_]*\)=.*/-e \1/p')
         localhost/polyisa-dev {{.CLI_ARGS | default "task --list"}}
+
+  # --- エミュレーション内 selftest(x86-64 ホスト専用)---
+  # polyisa 自身の cargo test を polyisa エミュレーション内で実行する。
+  # 他 arch ホストは outer JIT がなく実用にならないため、runner が明示エラーにする。
+  # 変数:
+  #   EMU_STEPS   ゲスト命令ステップ予算(既定 400000000000)
+  #   EMU_JOBS    形態B のホスト並列数(memory-aware に小さく始めること)
+  test:emulated:fixture:
+    desc: "fixture cargo test をエミュレーション内で実行する回帰ゲート"
+    cmds:
+      - cargo build --release -p polyisa-cli
+      - tools/selftest/run-emulated.sh .testdata/emu-ctest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ctest/Cargo.toml"
+      - tools/selftest/run-emulated.sh .testdata/emu-ptest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ptest/Cargo.toml"
+
+  test:emulated:build:
+    desc: "指定クレートの cargo check をエミュレーション内で実行する(ビルドラダー)"
+    cmds:
+      - cargo build --release -p polyisa-cli
+      - tools/selftest/run-emulated.sh ".testdata/emu-build-{{.CRATE}}" -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" check -p "{{.CRATE}}"
+    requires:
+      vars: [CRATE]
+
+  test:emulated:report:
+    desc: "エミュレーション結果と native baseline のカウント対称性を報告する"
+    cmds:
+      - 'echo "TODO: 対称性レポート集計(P5 で実装)。baseline は .local/selftest/ にある"'

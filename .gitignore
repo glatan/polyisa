@@ -19,3 +19,4 @@ target/nextest/
 *.swp
 *~
 .cache/
+/crates/cli/-h
