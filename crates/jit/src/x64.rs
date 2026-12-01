@@ -134,24 +134,28 @@ impl Compiled {
 /// 共通 ABI（r12-r15 常時退避・chain_sp/chain_frame 公開・Next 出口の
 /// hook 呼び出し）で生成され、`chain_addr` が有効になる。
 pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
-    // パス 1: 捨て emission でキャッシュシミュレーションを回し、
-    // スロットが一度も読まれない値を洗い出す。ストアの有無は
-    // キャッシュの状態遷移に影響しないので、パス 2 と同じ
-    // シミュレーションになる。
+    // deadstore 解析: emission を伴わない状態遷移の走査でパス 2 の
+    // 値レジスタキャッシュを再現し、スロットが一度も読まれない値を
+    // 洗い出す（旧来は捨て emission の Gen::build で同じ
+    // シミュレーションを回していた）。
     let t0 = unsafe { core::arch::x86_64::_rdtsc() };
+    let tabs = scan_tables(&rec.ir);
     let deadstore = if std::env::var_os("POLYISA_JIT_NODEADSTORE").is_some() {
         None
     } else {
-        let mut g1 = Gen::new(rec);
-        let _ = g1.build();
-        let mut ds = vec![false; rec.ir.wids.len()];
-        for (i, d) in ds.iter_mut().enumerate() {
-            *d = !g1.escaped[i] && !g1.slotread[i];
+        let ds = dead_scan(&rec.ir, &tabs);
+        if dscheck_enabled() {
+            assert_eq!(
+                deadstore_by_emission(rec),
+                ds,
+                "deadstore 解析が emission シミュレーションとずれる (entry={:#x})",
+                rec.entry
+            );
         }
         Some(ds)
     };
     let t1 = unsafe { core::arch::x86_64::_rdtsc() };
-    let mut g = Gen::new(rec);
+    let mut g = Gen::new(rec, tabs, false);
     g.deadstore = deadstore.clone();
     g.e.deadstore = deadstore;
     g.chain = chain;
@@ -181,10 +185,6 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     })
 }
 
-/// 値レジスタキャッシュに使うスクラッチレジスタ。
-/// rbx/rbp/r12-r15 は ctx/state/固定フィールドなので対象外。
-const VREGS: [u8; 7] = [RAX, RCX, RDX, RSI, RDI, R8, R9];
-
 /// コード生成の状態。
 struct Gen<'a> {
     e: Em,
@@ -201,8 +201,13 @@ struct Gen<'a> {
     /// 正しく、これは読み出しの省略だけに使う。SSA で値は再定義
     /// されないので、レジスタが上書きされない限り有効。
     vreg: Vec<Option<u8>>,
-    /// 逆引き（レジスタ → 値）。
-    rval: [Option<Id>; 16],
+    /// レジスタ→そのレジスタを保持する値の連結リスト頭。
+    /// 値に別名（Ext の再利用などで同じレジスタを指す値）が
+    /// ありうるので 1 本とは限らない。vclobber を常駐値分だけに
+    /// するためのもので、emission 結果には影響しない。
+    rhead: [u32; 16],
+    /// 値→同じレジスタを保持する次の値（rhead のチェイン）。
+    vnext: Vec<u32>,
     /// 定数値の写像。Const op で定義される値は被演算子として
     /// メモリやレジスタを介さず即値で使える。
     kmap: Vec<Option<u128>>,
@@ -219,13 +224,18 @@ struct Gen<'a> {
     depth: u32,
     /// 破壊的 emission の可否（POLYISA_JIT_NODESTRUCT で off）。
     destruct: bool,
-    /// パス 1 の記録: スロットが読まれた値（キャッシュミス・
-    /// メモリ被演算子・非 aware 経路の読み出し）。
+    /// 記録: スロットが読まれた値（キャッシュミス・メモリ被演算子・
+    /// 非 aware 経路の読み出し）。`track` のときだけ確保する。
     slotread: Vec<bool>,
     /// 静的エスケープ解析: aware な Bin の被演算子以外で使われる値。
     /// エスケープした値はスロットが通信路なのでストアを消せない。
     escaped: Vec<bool>,
-    /// パス 2 で使う除去計画。None ならパス 1（記録のみ）。
+    /// clobber を `rhead` ではなく `vreg` 全走査で行う。
+    /// deadstore 計画の照合用オラクル（`deadstore_by_emission`）が
+    /// `Sim` の連結リストとは別実装として意味論を交差検査する
+    /// ためのもの。普通の生成経路では false。
+    naive: bool,
+    /// `dead_scan` の除去計画。立っている値のストアを消す。
     deadstore: Option<Vec<bool>>,
     /// 機械連結対応の共通 ABI で生成するか。立つと push/pop が
     /// 常に 6 個、epilogue は chain_sp 復元、Next 出口は hook 呼び出し。
@@ -1094,37 +1104,67 @@ enum Arg {
     Scratch,
 }
 
+/// 前計算表。deadstore 解析（`Sim`）と `Gen` で共有する。
+struct ScanTabs {
+    /// 固定レジスタに載せるフィールド（`pick_cache`）。
+    cache: Vec<((u32, Wid), u8)>,
+    /// 定数値の写像。
+    kmap: Vec<Option<u128>>,
+    /// 値ごとの使用回数。
+    uses: Vec<u32>,
+    /// 値ごとの最終使用位置。
+    lastuse: Vec<u32>,
+}
+
+fn scan_tables(ir: &polyisa_ir::Ir) -> ScanTabs {
+    let mut kmap = vec![None; ir.wids.len()];
+    for i in &ir.ops {
+        if let Inst::Const { d, v, .. } = *i {
+            kmap[d as usize] = Some(v);
+        }
+    }
+    let mut uses = vec![0u32; ir.wids.len()];
+    for i in &ir.ops {
+        count_uses(i, &mut uses);
+    }
+    ScanTabs {
+        cache: pick_cache(ir),
+        kmap,
+        uses,
+        lastuse: compute_lastuse(ir),
+    }
+}
+
 impl Gen<'_> {
-    fn new(rec: &Recorded) -> Gen<'_> {
-        let cache = pick_cache(&rec.ir);
-        let mut kmap = vec![None; rec.ir.wids.len()];
-        for i in &rec.ir.ops {
-            if let Inst::Const { d, v, .. } = *i {
-                kmap[d as usize] = Some(v);
-            }
-        }
-        let mut uses = vec![0u32; rec.ir.wids.len()];
-        for i in &rec.ir.ops {
-            count_uses(i, &mut uses);
-        }
+    /// `track` を立てると `slotread`/`escaped` を記録する
+    /// （emission シミュレーションによる deadstore 計画用）。
+    /// パス 2 の通常生成では不要なので空のままにする。
+    fn new(rec: &Recorded, t: ScanTabs, track: bool) -> Gen<'_> {
+        let n = rec.ir.wids.len();
         Gen {
             e: Em::new(),
             rec,
-            cache,
+            cache: t.cache,
             dirty: [false; 4],
             epi: Vec::new(),
             frame: 0,
-            vreg: vec![None; rec.ir.wids.len()],
-            rval: [None; 16],
-            kmap,
-            uses,
+            vreg: vec![None; n],
+            rhead: [u32::MAX; 16],
+            vnext: vec![u32::MAX; n],
+            kmap: t.kmap,
+            uses: t.uses,
             prot: 0,
-            lastuse: compute_lastuse(&rec.ir),
+            lastuse: t.lastuse,
             pos: 0,
             depth: 0,
             destruct: std::env::var_os("POLYISA_JIT_NODESTRUCT").is_none(),
-            slotread: vec![false; rec.ir.wids.len()],
-            escaped: scan_escape(&rec.ir),
+            slotread: if track { vec![false; n] } else { Vec::new() },
+            escaped: if track {
+                scan_escape(&rec.ir)
+            } else {
+                Vec::new()
+            },
+            naive: false,
             deadstore: None,
             chain: false,
             chain_off: 0,
@@ -1502,6 +1542,7 @@ impl Gen<'_> {
                         self.e.store(RSP, slot(d), fr, w);
                     }
                     self.vreg[d as usize] = Some(fr);
+                    self.track(d, fr);
                 } else {
                     self.get_field(off, w);
                     self.vclobber(RAX);
@@ -2135,23 +2176,44 @@ impl Gen<'_> {
     /// レジスタを黙って壊すものの前で呼ぶ。write-through なので
     /// 落とすだけで正しさは保たれる。
     fn vflush(&mut self) {
-        for r in VREGS {
-            self.rval[r as usize] = None;
+        if self.naive {
+            for v in self.vreg.iter_mut() {
+                *v = None;
+            }
+            self.rhead = [u32::MAX; 16];
+            return;
         }
-        for v in self.vreg.iter_mut() {
-            *v = None;
+        for r in 0..16u8 {
+            self.vclobber(r);
         }
     }
     /// レジスタ `r` の追跡だけを消す（r が壊れたとき）。
     /// 値は複数のエイリアスを持ち得る（Ext の no-op 化など）ので
-    /// 逆引きに頼らず全走査で消す。コンパイル時の処理なので安い。
+    /// 1 本とは限らない `rhead` のチェインを辿って消す。
+    /// `naive` では `vreg` の全走査で消す（照合用）。
     fn vclobber(&mut self, r: u8) {
-        for v in self.vreg.iter_mut() {
-            if *v == Some(r) {
-                *v = None;
+        if self.naive {
+            for v in self.vreg.iter_mut() {
+                if *v == Some(r) {
+                    *v = None;
+                }
             }
+            self.rhead[r as usize] = u32::MAX;
+            return;
         }
-        self.rval[r as usize] = None;
+        let mut v = self.rhead[r as usize];
+        while v != u32::MAX {
+            self.vreg[v as usize] = None;
+            v = self.vnext[v as usize];
+        }
+        self.rhead[r as usize] = u32::MAX;
+    }
+    /// `vreg[id] = Some(r)` の連結リスト側への反映。値→レジスタ
+    /// の代入は常にキャッシュにいない値にだけ起きる（def は新規、
+    /// cload はミス時のみ）ので push で整合する。
+    fn track(&mut self, id: Id, r: u8) {
+        self.vnext[id as usize] = self.rhead[r as usize];
+        self.rhead[r as usize] = id;
     }
     /// `id` の値を優先レジスタで返す。キャッシュにあれば
     /// そのレジスタを返し、なければ prefer に読んで記憶する。
@@ -2200,7 +2262,7 @@ impl Gen<'_> {
             self.slotread[id as usize] = true;
         }
         self.vreg[id as usize] = Some(r);
-        self.rval[r as usize] = Some(id);
+        self.track(id, r);
         r
     }
     /// 破壊的 reuse が許されるレジスタか。r12-r15 はフィールド
@@ -2236,7 +2298,7 @@ impl Gen<'_> {
         // 同じ値を保持していた他レジスタの記憶を消す
         // （重複はないはずだが幅違いの読みに備えて単独にする）。
         self.vreg[id as usize] = Some(r);
-        self.rval[r as usize] = Some(id);
+        self.track(id, r);
     }
     /// `id` がキャッシュにあるときのレジスタ。
     fn cached(&self, id: Id) -> Option<u8> {
@@ -2575,11 +2637,15 @@ impl Gen<'_> {
                     if rb != dst {
                         self.e.alu_rr_w(wide, opcode, dst, rb);
                     } else {
-                        self.slotread[b as usize] = true;
+                        if (b as usize) < self.slotread.len() {
+                            self.slotread[b as usize] = true;
+                        }
                         self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
                     }
                 } else {
-                    self.slotread[b as usize] = true;
+                    if (b as usize) < self.slotread.len() {
+                        self.slotread[b as usize] = true;
+                    }
                     self.e.alu_rm_w(wide, opcode, dst, RSP, slot(b));
                 }
                 // 演算は dst を壊す（a の値はスロットから読み直せる）。
@@ -2679,6 +2745,418 @@ impl Gen<'_> {
     }
 }
 
+/// POLYISA_JIT_DSCHECK: deadstore 解析の結果を旧来の捨て emission
+/// シミュレーションと照合する診断。ずれたら panic（意味論一致の
+/// 検査は正しさの要点なので黙って進めない）。
+fn dscheck_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_DSCHECK").is_some())
+}
+
+/// deadstore 解析: `Gen` が emission 中に回している値レジスタ
+/// キャッシュ（`vreg`）の状態遷移だけを再生し、スロットを読む値を
+/// `slotread` に記録する。バイトは出さない。
+/// `gen_ops`/`gen_inst`/`gen_bin`/`gen_cmp`/`Sel` の分岐構造と
+/// 状態効果を 1 対 1 で対応させることが正しさの要点。対応関係は
+/// `dead_scan_matches_emission`（テスト）と POLYISA_JIT_DSCHECK
+/// （実 IR での実行時照合）が検査する。
+/// `Gen` の `vclobber`/`vflush` は値に別レジスタの別名が載りうる
+/// （Ext の再利用など）ために `vreg` 全走査で消しており、それが
+/// パス 1 のコストの本体だった。ここではレジスタ→値の連結リスト
+/// （`rhead`/`vnext`）を別途持って clobber を常駐値分だけにする。
+/// 値→レジスタの代入は常に空の値にだけ起きる（def は新規・cload
+/// はミス時のみ）ので、代入点で push・消去点でリストを辿って
+/// 消せば `vreg` と整合する。`Gen` 側の `rval` は emission で
+/// 読まれないので持たない。
+struct Sim<'a> {
+    t: &'a ScanTabs,
+    /// 値レジスタキャッシュ（`Gen::vreg` に対応）。
+    vreg: Vec<Option<u8>>,
+    /// レジスタ→そのレジスタを保持する値の連結リスト頭。
+    rhead: [u32; 16],
+    /// 値→同じレジスタを保持する次の値（rhead のチェイン）。
+    vnext: Vec<u32>,
+    /// スロットが読まれた値（`Gen::slotread` に対応）。
+    slotread: Vec<bool>,
+    /// 永続レジスタの round-robin 指針。
+    prot: usize,
+    /// いま処理している op の位置（トップレベル番号）。
+    pos: u32,
+    /// If 本体のネスト深さ。
+    depth: u32,
+    /// 破壊的 emission の可否（POLYISA_JIT_NODESTRUCT で off）。
+    destruct: bool,
+    /// 破壊的 emission の位置上限（POLYISA_JIT_DESTRUCT_MAXPOS）。
+    maxpos: u32,
+    /// POLYISA_JIT_GETALIAS。
+    getalias: bool,
+    /// POLYISA_JIT_NOSEL。
+    nosel: bool,
+}
+
+impl<'a> Sim<'a> {
+    fn new(ir: &polyisa_ir::Ir, t: &'a ScanTabs) -> Self {
+        Sim {
+            t,
+            vreg: vec![None; ir.wids.len()],
+            rhead: [u32::MAX; 16],
+            vnext: vec![u32::MAX; ir.wids.len()],
+            slotread: vec![false; ir.wids.len()],
+            prot: 0,
+            pos: 0,
+            depth: 0,
+            destruct: std::env::var_os("POLYISA_JIT_NODESTRUCT").is_none(),
+            maxpos: std::env::var("POLYISA_JIT_DESTRUCT_MAXPOS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(u32::MAX),
+            getalias: std::env::var_os("POLYISA_JIT_GETALIAS").is_some(),
+            nosel: std::env::var_os("POLYISA_JIT_NOSEL").is_some(),
+        }
+    }
+
+    /// `id` のスロット読み出しを記録する。
+    fn mark_read(&mut self, id: Id) {
+        if (id as usize) < self.slotread.len() {
+            self.slotread[id as usize] = true;
+        }
+    }
+
+    /// `Gen::vflush` に対応。rt_call・未変換の op などレジスタを
+    /// 黙って壊すものの前のキャッシュ破棄。フィールドレジスタへの
+    /// エイリアスも落ちるので 16 本すべてを辿る。
+    fn vflush(&mut self) {
+        for r in 0..16u8 {
+            self.vclobber(r);
+        }
+    }
+    /// `Gen::vclobber` に対応。r が壊れたときの追跡消去。
+    /// `rhead` のチェインを辿るので保持値の数だけで済む。
+    fn vclobber(&mut self, r: u8) {
+        let mut v = self.rhead[r as usize];
+        while v != u32::MAX {
+            self.vreg[v as usize] = None;
+            v = self.vnext[v as usize];
+        }
+        self.rhead[r as usize] = u32::MAX;
+    }
+    /// `vreg[id] = Some(r)` の rmap 側への反映。
+    fn track(&mut self, id: Id, r: u8) {
+        self.vnext[id as usize] = self.rhead[r as usize];
+        self.rhead[r as usize] = id;
+    }
+    /// `Gen::cload` に対応。
+    fn cload(&mut self, prefer: u8, id: Id) -> u8 {
+        self.cload_excl(prefer, id, &[])
+    }
+    /// `Gen::cload_excl` に対応。キャッシュ命中ならそのレジスタ、
+    /// ミスなら選んだレジスタに読むとして `slotread` を立てる。
+    fn cload_excl(&mut self, prefer: u8, id: Id, excl: &[u8]) -> u8 {
+        if let Some(r) = self.vreg.get(id as usize).copied().flatten() {
+            return r;
+        }
+        const PERSIST: [u8; 4] = [RSI, RDI, R8, R9];
+        let multi = self.t.uses.get(id as usize).copied().unwrap_or(0) >= 2;
+        let prefer = if excl.contains(&prefer) {
+            [RAX, RCX, RDX]
+                .into_iter()
+                .find(|r| !excl.contains(r))
+                .unwrap_or(prefer)
+        } else {
+            prefer
+        };
+        let r = if multi {
+            let mut picked = None;
+            for k in 0..PERSIST.len() {
+                let cand = PERSIST[(self.prot + k) % PERSIST.len()];
+                if !excl.contains(&cand) {
+                    picked = Some(cand);
+                    self.prot += k + 1;
+                    break;
+                }
+            }
+            picked.unwrap_or(prefer)
+        } else {
+            prefer
+        };
+        self.vclobber(r);
+        self.mark_read(id);
+        self.vreg[id as usize] = Some(r);
+        self.track(id, r);
+        r
+    }
+    /// `Gen::gtest_cond` に対応。キャッシュミスならスロットを読む。
+    fn gtest_cond(&mut self, c: Id) {
+        if self.vreg.get(c as usize).copied().flatten().is_none() {
+            self.mark_read(c);
+        }
+    }
+    /// `Gen::cstore` に対応。スロットへの書き出しは計画対象だが
+    /// キャッシュ登録は常に起きる。Gen と同じく保持中のレジスタは
+    /// 消さない（Ext 系のエイリアス経路では既保持が残る）。
+    fn cstore(&mut self, id: Id, r: u8) {
+        self.vreg[id as usize] = Some(r);
+        self.track(id, r);
+    }
+    /// `Gen::cached` に対応。
+    fn cached(&self, id: Id) -> Option<u8> {
+        self.vreg.get(id as usize).copied().flatten()
+    }
+    /// `Gen::scratch_reg` に対応。
+    fn scratch_reg(r: u8) -> bool {
+        !matches!(r, R12 | R13 | R14 | R15)
+    }
+
+    /// `Gen::gen_ops` に対応。
+    fn scan_ops(&mut self, ops: &[Inst]) {
+        self.depth += 1;
+        for (pos, i) in ops.iter().enumerate() {
+            self.pos = pos as u32;
+            // キャッシュ対応でない op はレジスタを黙って使うので
+            // 先に落とす（write-through なので落とすだけで正しい）。
+            let aware = matches!(
+                i,
+                Inst::Bin {
+                    op: BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor,
+                    w,
+                    ..
+                } if matches!(*w, Wid::W32 | Wid::W64)
+            ) || matches!(
+                i,
+                Inst::Cmp { w, .. } | Inst::Sel { w, .. } if matches!(*w, Wid::W32 | Wid::W64)
+            );
+            if !aware {
+                match i {
+                    Inst::Const { .. } => self.vclobber(RAX),
+                    // Get/Set は aware: 壊す経路は個別に処理する。
+                    Inst::Get { .. } | Inst::Set { .. } => {}
+                    _ => {
+                        for r in [RAX, RCX, RDX] {
+                            self.vclobber(r);
+                        }
+                        if op_has_rt_call(i) {
+                            self.vflush();
+                        }
+                    }
+                }
+            }
+            self.scan_inst(i);
+        }
+        self.depth -= 1;
+    }
+
+    /// `Gen::gen_inst` のキャッシュ状態効果だけを再現する。
+    /// スロットを読む非 aware 経路（rt_call 引数・vload 等）は
+    /// `scan_escape` が escape として拾うので、ここでは
+    /// aware 経路の読み出しとキャッシュ遷移だけを扱う。
+    fn scan_inst(&mut self, i: &Inst) {
+        match *i {
+            Inst::Get { d, off, w } => {
+                if w == Wid::W128 {
+                    self.vclobber(RAX);
+                } else if self.getalias
+                    && let Some(&(_, fr)) = self.t.cache.iter().find(|(f, _)| *f == (off, w))
+                {
+                    // フィールドレジスタへのエイリアス（POLYISA_JIT_GETALIAS）。
+                    self.vreg[d as usize] = Some(fr);
+                    self.track(d, fr);
+                } else {
+                    self.vclobber(RAX);
+                }
+            }
+            Inst::Set { off, w, v } => {
+                if w == Wid::W128 {
+                    self.vclobber(RAX);
+                } else {
+                    self.cload(RAX, v);
+                    // キャッシュ対象フィールドのレジスタはエイリアスして
+                    // いる値を落とす（set_field の vclobber）。
+                    if let Some(&(_, r)) = self.t.cache.iter().find(|(f, _)| *f == (off, w)) {
+                        self.vclobber(r);
+                    }
+                }
+            }
+            Inst::Bin { d, op, a, b, w } => self.scan_bin(d, op, a, b, w),
+            Inst::Cmp { d, a, b, w, .. } => self.scan_cmp(d, a, b, w),
+            Inst::Sel { d, c, t, f, w } => self.scan_sel(d, c, t, f, w),
+            Inst::Ext { d, op, a, to, .. } => {
+                if to != Wid::W128 {
+                    // Zext はキャッシュの正準形をそのまま再利用できる。
+                    let ra = matches!(op, Ext::Zext).then(|| self.cached(a)).flatten();
+                    if let Some(ra) = ra {
+                        self.cstore(d, ra);
+                    } else {
+                        self.vclobber(RAX);
+                        self.cstore(d, RAX);
+                    }
+                }
+            }
+            Inst::If { c, ref t, ref f } => {
+                // 前処理の vflush のあと条件を読むので常にミスになる。
+                self.gtest_cond(c);
+                self.scan_ops(t);
+                // 腕の境界と合流で落とす（Gen と同じく）。
+                self.vflush();
+                self.scan_ops(f);
+                self.vflush();
+            }
+            Inst::Branch { c, .. } => self.gtest_cond(c),
+            _ => {}
+        }
+    }
+
+    /// `Gen::gen_cmp` に対応。
+    fn scan_cmp(&mut self, d: Id, a: Id, b: Id, w: Wid) {
+        if w == Wid::W128 {
+            return; // ヘルパー呼び出し（前処理で flush 済み）。
+        }
+        if !matches!(w, Wid::W32 | Wid::W64) {
+            // スロット経由。結果を置く rax の追跡だけ消す。
+            self.vclobber(RAX);
+            return;
+        }
+        let wide = w == Wid::W64;
+        let ra = self.cload_excl(RAX, a, &[]);
+        // 定数被演算子の即値折り込み（Gen と同じ条件）。
+        let kb = self.t.kmap.get(b as usize).copied().flatten();
+        let imm = kb.and_then(|v| {
+            if wide {
+                let v32 = v as u64 as i64 as i32;
+                (i64::from(v32) == v as u64 as i64).then_some(v32)
+            } else {
+                Some(v as u32 as i32)
+            }
+        });
+        let rb = if imm.is_none() {
+            Some(self.cload_excl(RCX, b, &[ra]))
+        } else {
+            None
+        };
+        // 結果の置き場: dead_a/dead_b の破壊的 reuse は現状無効なので
+        // 被演算子と被らないスクラッチ（Gen と同じ選択）。
+        let rd = [RAX, RCX, RDX]
+            .into_iter()
+            .find(|r| Some(*r) != Some(ra) && Some(*r) != rb)
+            .unwrap_or(RDX);
+        self.vclobber(rd);
+        self.cstore(d, rd);
+    }
+
+    /// `Gen::gen_inst` の `Sel` 腕に対応。
+    fn scan_sel(&mut self, d: Id, c: Id, t: Id, f: Id, w: Wid) {
+        if w == Wid::W128 || self.nosel {
+            // W128 はスロット直読み、NOSEL は分岐形。どちらも
+            // キャッシュ状態効果はない（スロット読みは escape 側）。
+            return;
+        }
+        if matches!(w, Wid::W32 | Wid::W64) {
+            // aware: c がキャッシュにいるなら eviction 対象から外す
+            // （Gen が cexcl に入れるのと同じ順序で読む）。
+            let cr = self.cached(c);
+            let rf = self.cload_excl(RAX, f, &[]);
+            let mut excl = [rf, 0];
+            let mut exn = 1;
+            if let Some(cr) = cr {
+                excl[1] = cr;
+                exn = 2;
+            }
+            let rt = self.cload_excl(RCX, t, &excl[..exn]);
+            self.gtest_cond(c);
+            // dead_f/dead_t は現状無効 — 被演算子と被らないスクラッチ。
+            let rd = [RAX, RCX, RDX]
+                .into_iter()
+                .find(|r| *r != rf && *r != rt)
+                .unwrap_or(RDX);
+            self.vclobber(rd);
+            self.cstore(d, rd);
+        } else {
+            let rf = self.cload(RAX, f);
+            if rf != RAX {
+                self.vclobber(RAX);
+            }
+            let rt = self.cload(RCX, t);
+            if rt != RCX {
+                self.vclobber(RCX);
+            }
+            self.vclobber(RAX);
+            self.cstore(d, RAX);
+        }
+    }
+
+    /// `Gen::gen_bin` に対応。
+    fn scan_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
+        let arith = matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor
+        );
+        // キャッシュ対応でないパス（W128・シフト・ヘルパー）は
+        // レジスタを黙って使うので先に落とす。
+        if !(arith && w != Wid::W128) {
+            self.vflush();
+        }
+        if !(arith && matches!(w, Wid::W32 | Wid::W64)) {
+            return;
+        }
+        // aware: 定数被演算子は即値に折り込み、可換なら後ろに回す。
+        let commutative = !matches!(op, BinOp::Sub);
+        let (a, b) = if commutative
+            && self.t.kmap.get(a as usize).copied().flatten().is_some()
+            && self.t.kmap.get(b as usize).copied().flatten().is_none()
+        {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        let kb = self.t.kmap.get(b as usize).copied().flatten();
+        let imm = kb.and_then(|v| {
+            let v32 = v as u64 as i64 as i32;
+            (i64::from(v32) == v as u64 as i64).then_some(v32)
+        });
+        let ra = self.cload_excl(RAX, a, &[]);
+        let dead_a = self.destruct
+            && self.depth == 1
+            && a != b
+            && self.pos < self.maxpos
+            && Self::scratch_reg(ra)
+            && self.t.lastuse.get(a as usize).copied().unwrap_or(0) == self.pos;
+        let dst = if dead_a { ra } else { RAX };
+        if imm.is_none() && self.cached(b).is_none_or(|rb| rb == dst) {
+            // メモリ被演算子としてスロットを読む。
+            self.mark_read(b);
+        }
+        self.vclobber(dst);
+        self.cstore(d, dst);
+    }
+}
+
+/// deadstore 計画を emission なしの状態遷移走査で計算する。
+/// 戻り値の `ds[i]` は「値 `i` のスロットが一度も読まれない」
+/// （escape もスロット読み出しもない）こと。
+fn dead_scan(ir: &polyisa_ir::Ir, t: &ScanTabs) -> Vec<bool> {
+    let mut s = Sim::new(ir, t);
+    s.scan_ops(&ir.ops);
+    let esc = scan_escape(ir);
+    s.slotread
+        .iter()
+        .zip(esc.iter())
+        .map(|(&r, &e)| !r && !e)
+        .collect()
+}
+
+/// 旧来のパス 1: 捨て emission でキャッシュシミュレーションを回し、
+/// スロットが読まれた値を洗い出す。`dead_scan` の照合用（診断と
+/// テストで使う。ストアの有無はキャッシュの状態遷移に影響しない
+/// ので、パス 2 と同じシミュレーションになる）。
+fn deadstore_by_emission(rec: &Recorded) -> Vec<bool> {
+    let mut g = Gen::new(rec, scan_tables(&rec.ir), true);
+    // オラクルは `Sim` とは別実装（vreg 全走査）で意味論を再現する。
+    g.naive = true;
+    let _ = g.build();
+    (0..rec.ir.wids.len())
+        .map(|i| !g.escaped[i] && !g.slotread[i])
+        .collect()
+}
+
 /// 固定レジスタに載せるフィールドを選ぶ。条件：
 /// - 幅が 64 ビット以下
 /// - 同じ範囲を別の幅で読み書きしない（重複を避ける）
@@ -2769,5 +3247,462 @@ mod tests {
         let mut e = Em::new();
         e.alu_ri32(0x03, R8, 7); // add r8d, 7
         assert_eq!(e.c[0], 0x41, "REX.B: {:02x?}", e.c);
+    }
+
+    /// deadstore 解析の意味論一致検査: emission を伴わない状態遷移
+    /// 走査（`dead_scan`）が、捨て emission の旧シミュレーション
+    /// （`deadstore_by_emission`）と全値で同じ計画を返すことを、
+    /// 乱択した IR 列で照合する。一致しないとパス 2 のストア省略が
+    /// 生成コードの読み出しと矛盾しうる。
+    /// 環境変数の別経路（GETALIAS/NOSEL 等）はフラグを立てて同じ
+    /// テストを回せば同様に照合できる。
+    #[test]
+    fn dead_scan_matches_emission() {
+        let niter = std::env::var("DSSCAN_ITER")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(400);
+        let mut seed = std::env::var("DSSCAN_SEED")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0x9e37_79b9_7f4a_7c15);
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let ws = [Wid::W8, Wid::W16, Wid::W32, Wid::W64, Wid::W128];
+        let offs = [0u32, 8, 16, 24, 32, 40];
+        let mut dead_seen = 0usize;
+        for it in 0..niter {
+            let mut g = IrGen::default();
+            // 初期値: フィールド読みと定数をまく。
+            for _ in 0..6 {
+                let (off, w) = (
+                    offs[(rnd() as usize) % offs.len()],
+                    ws[(rnd() as usize) % 4],
+                );
+                let d = g.def(w);
+                g.ops.push(Inst::Get { d, off, w });
+            }
+            for _ in 0..3 {
+                let w = ws[(rnd() as usize) % ws.len()];
+                let d = g.def(w);
+                g.ops.push(Inst::Const {
+                    d,
+                    w,
+                    v: rnd() as u128 | (rnd() as u128) << 64,
+                });
+            }
+            let nops = 24 + rnd() % 40;
+            for _ in 0..nops {
+                g.op(&mut rnd, &ws, &offs, 0);
+            }
+            // 末尾に分岐を混ぜる（条件を読む経路のカバー）。
+            if let Some(c) = g.pick(Wid::W1, rnd()) {
+                g.ops.push(Inst::Branch { c, target: 0x200 });
+            }
+            // optimize は載らない op×幅の組合せがあるので生のまま使う
+            // （計画の一致は IR の形だけに依存する）。
+            let rec = Recorded {
+                entry: 0x100,
+                fall: 0x104,
+                ir: polyisa_ir::Ir {
+                    wids: g.wids,
+                    ops: g.ops,
+                },
+                insns: 1,
+            };
+            let scan = dead_scan(&rec.ir, &scan_tables(&rec.ir));
+            let emit = deadstore_by_emission(&rec);
+            dead_seen += scan.iter().filter(|&&d| d).count();
+            if scan != emit {
+                for (i, op) in rec.ir.ops.iter().enumerate() {
+                    eprintln!("{i}: {op:?}");
+                }
+                let diff: Vec<usize> = scan
+                    .iter()
+                    .zip(emit.iter())
+                    .enumerate()
+                    .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                    .collect();
+                panic!("iter={it}: deadstore plan mismatch at ids {diff:?}");
+            }
+        }
+        assert!(dead_seen > 0, "deadstore が一度も立たず検査が空振り");
+    }
+
+    /// 乱択 IR 生成。`wids` 順の `Id` を種類別に引けるだけの簡単な
+    /// ヘルパー（意味の正しさは要らず、形の多様性だけを追う）。
+    #[derive(Default)]
+    struct IrGen {
+        ops: Vec<Inst>,
+        wids: Vec<Wid>,
+        by: [Vec<Id>; 6],
+    }
+
+    fn wi(w: Wid) -> usize {
+        match w {
+            Wid::W1 => 0,
+            Wid::W8 => 1,
+            Wid::W16 => 2,
+            Wid::W32 => 3,
+            Wid::W64 => 4,
+            Wid::W128 => 5,
+        }
+    }
+
+    impl IrGen {
+        fn def(&mut self, w: Wid) -> Id {
+            let d = self.wids.len() as Id;
+            self.wids.push(w);
+            self.by[wi(w)].push(d);
+            d
+        }
+        fn pick(&self, w: Wid, r: u64) -> Option<Id> {
+            let v = &self.by[wi(w)];
+            if v.is_empty() {
+                None
+            } else {
+                Some(v[(r as usize) % v.len()])
+            }
+        }
+        /// 幅 `w` の被演算子を調達する。なければ Const で作る。
+        fn arg(&mut self, w: Wid, rnd: &mut impl FnMut() -> u64) -> Id {
+            if let Some(id) = self.pick(w, rnd()) {
+                return id;
+            }
+            let d = self.def(w);
+            self.ops.push(Inst::Const {
+                d,
+                w,
+                v: rnd() as u128 & w.mask(),
+            });
+            d
+        }
+        fn w1(&mut self, rnd: &mut impl FnMut() -> u64) -> Id {
+            if let Some(id) = self.pick(Wid::W1, rnd()) {
+                return id;
+            }
+            // 比較で W1 を作る。
+            let w = [Wid::W32, Wid::W64][(rnd() as usize) % 2];
+            let (a, b) = (self.arg(w, rnd), self.arg(w, rnd));
+            let d = self.def(Wid::W1);
+            self.ops.push(Inst::Cmp {
+                d,
+                op: Cmp::Eq,
+                a,
+                b,
+                w,
+            });
+            d
+        }
+        fn mem_acc(
+            kind: polyisa_mem::AccessKind,
+            rnd: &mut impl FnMut() -> u64,
+        ) -> polyisa_mem::Access {
+            polyisa_mem::Access {
+                endian: if rnd().is_multiple_of(4) {
+                    polyisa_mem::Endian::Be
+                } else {
+                    polyisa_mem::Endian::Le
+                },
+                align: if rnd().is_multiple_of(3) {
+                    polyisa_mem::Align::Natural
+                } else {
+                    polyisa_mem::Align::Unaligned
+                },
+                kind,
+            }
+        }
+        fn op(
+            &mut self,
+            rnd: &mut impl FnMut() -> u64,
+            ws: &[Wid; 5],
+            offs: &[u32; 6],
+            depth: u32,
+        ) {
+            let w = ws[(rnd() as usize) % ws.len()];
+            match rnd() % 24 {
+                0 => {
+                    let d = self.def(w);
+                    self.ops.push(Inst::Const {
+                        d,
+                        w,
+                        v: (rnd() as u128 | (rnd() as u128) << 64) & w.mask(),
+                    });
+                }
+                1 => {
+                    let (off, w) = (
+                        offs[(rnd() as usize) % offs.len()],
+                        ws[(rnd() as usize) % ws.len()],
+                    );
+                    let d = self.def(w);
+                    self.ops.push(Inst::Get { d, off, w });
+                }
+                2 | 3 => {
+                    let (off, w) = (
+                        offs[(rnd() as usize) % offs.len()],
+                        ws[(rnd() as usize) % 4],
+                    );
+                    let v = self.arg(w, rnd);
+                    self.ops.push(Inst::Set { off, w, v });
+                }
+                4..=9 => {
+                    // bin。幅を揃えた被演算子 2 つ。
+                    let ops = [
+                        BinOp::Add,
+                        BinOp::Sub,
+                        BinOp::And,
+                        BinOp::Or,
+                        BinOp::Xor,
+                        BinOp::Shl,
+                        BinOp::ShrL,
+                        BinOp::ShrA,
+                        BinOp::Udiv,
+                        BinOp::Urem,
+                        BinOp::Mul,
+                        BinOp::Mulh,
+                        BinOp::Mulhu,
+                        BinOp::Sdiv,
+                    ];
+                    let op = ops[(rnd() as usize) % ops.len()];
+                    let (a, b) = (self.arg(w, rnd), self.arg(w, rnd));
+                    let d = self.def(w);
+                    self.ops.push(Inst::Bin { d, op, a, b, w });
+                }
+                10 => {
+                    let ops = [Cmp::Eq, Cmp::Ne, Cmp::LtS, Cmp::GeU, Cmp::LtU, Cmp::GeS];
+                    let op = ops[(rnd() as usize) % ops.len()];
+                    let (a, b) = (self.arg(w, rnd), self.arg(w, rnd));
+                    let d = self.def(Wid::W1);
+                    self.ops.push(Inst::Cmp { d, op, a, b, w });
+                }
+                11 => {
+                    let c = self.w1(rnd);
+                    let (t, f) = (self.arg(w, rnd), self.arg(w, rnd));
+                    let d = self.def(w);
+                    self.ops.push(Inst::Sel { d, c, t, f, w });
+                }
+                12 => {
+                    let op = [Ext::Zext, Ext::Sext, Ext::Trunc][(rnd() as usize) % 3];
+                    let from = ws[(rnd() as usize) % 4];
+                    let to = ws[(rnd() as usize) % ws.len()];
+                    let a = self.arg(from, rnd);
+                    let d = self.def(to);
+                    self.ops.push(Inst::Ext { d, op, a, from, to });
+                }
+                13 => {
+                    let op = [UnOp::Not, UnOp::Fsqrt, UnOp::Fclass][(rnd() as usize) % 3];
+                    let a = self.arg(w, rnd);
+                    let d = self.def(w);
+                    self.ops.push(Inst::Un { d, op, a, w });
+                }
+                14 => {
+                    let (a, b, c) = (self.arg(w, rnd), self.arg(w, rnd), self.arg(w, rnd));
+                    let (d, dc, dv) = (self.def(w), self.def(Wid::W1), self.def(Wid::W1));
+                    self.ops.push(Inst::Adc {
+                        d,
+                        dc,
+                        dv,
+                        a,
+                        b,
+                        c,
+                        w,
+                    });
+                }
+                15 => {
+                    let (a, b, c) = (self.arg(w, rnd), self.arg(w, rnd), self.arg(w, rnd));
+                    let d = self.def(w);
+                    self.ops.push(Inst::Tri {
+                        d,
+                        op: polyisa_ir::TriOp::Fmadd,
+                        a,
+                        b,
+                        c,
+                        w,
+                    });
+                }
+                16 => {
+                    let (a, b) = (self.arg(w, rnd), self.arg(w, rnd));
+                    let d = self.def(Wid::W1);
+                    self.ops.push(Inst::FpCmp {
+                        d,
+                        op: polyisa_ir::FpCmp::Flt,
+                        a,
+                        b,
+                        w,
+                    });
+                }
+                17 => {
+                    let addr = self.arg(Wid::W64, rnd);
+                    let (d, w) = (self.def(w), w);
+                    self.ops.push(Inst::Load {
+                        d,
+                        addr,
+                        w,
+                        acc: Self::mem_acc(polyisa_mem::AccessKind::DataRead, rnd),
+                        pc: 0x100,
+                        next: 0x104,
+                    });
+                }
+                18 => {
+                    let (addr, v) = (self.arg(Wid::W64, rnd), self.arg(w, rnd));
+                    self.ops.push(Inst::Store {
+                        addr,
+                        v,
+                        w,
+                        acc: Self::mem_acc(polyisa_mem::AccessKind::DataWrite, rnd),
+                        pc: 0x100,
+                        next: 0x104,
+                    });
+                }
+                19 => {
+                    let v = self.arg(Wid::W64, rnd);
+                    self.ops.push(Inst::Jump { v });
+                }
+                20 => {
+                    let c = self.w1(rnd);
+                    self.ops.push(Inst::Branch { c, target: 0x200 });
+                }
+                21 => {
+                    let v = self.arg(w, rnd);
+                    self.ops.push(Inst::Hint { key: 0, v });
+                }
+                22 => {
+                    if depth < 2 && rnd().is_multiple_of(2) {
+                        // If: 腕の中でも状態遷移する列を入れる。
+                        let c = self.w1(rnd);
+                        let mut t = Vec::new();
+                        let mut f = Vec::new();
+                        for _ in 0..1 + rnd() % 4 {
+                            let saved = core::mem::take(&mut self.ops);
+                            self.op(rnd, ws, offs, depth + 1);
+                            t.append(&mut core::mem::replace(&mut self.ops, saved));
+                        }
+                        for _ in 0..1 + rnd() % 4 {
+                            let saved = core::mem::take(&mut self.ops);
+                            self.op(rnd, ws, offs, depth + 1);
+                            f.append(&mut core::mem::replace(&mut self.ops, saved));
+                        }
+                        self.ops.push(Inst::If { c, t, f });
+                    } else {
+                        let (a, b, v) = (self.arg(w, rnd), self.arg(w, rnd), self.arg(w, rnd));
+                        let d = self.def(Wid::W32);
+                        self.ops.push(Inst::FlagsX86 {
+                            d,
+                            kind: (rnd() % 3) as u8,
+                            x: a,
+                            y: b,
+                            v,
+                            w,
+                        });
+                    }
+                }
+                _ => match rnd() % 8 {
+                    0 => {
+                        let (addr, old, new) =
+                            (self.arg(Wid::W64, rnd), self.arg(w, rnd), self.arg(w, rnd));
+                        let d = self.def(w);
+                        self.ops.push(Inst::Cmpx {
+                            d,
+                            addr,
+                            old,
+                            new,
+                            w,
+                            acc: Self::mem_acc(polyisa_mem::AccessKind::DataRead, rnd),
+                            pc: 0x100,
+                            next: 0x104,
+                        });
+                    }
+                    1 => {
+                        let addr = self.arg(Wid::W64, rnd);
+                        self.ops.push(Inst::Probe {
+                            addr,
+                            len: rnd() as u32 % 64,
+                            acc: Self::mem_acc(polyisa_mem::AccessKind::DataRead, rnd),
+                            pc: 0x100,
+                            next: 0x104,
+                        });
+                    }
+                    2 => {
+                        let addr = self.arg(Wid::W64, rnd);
+                        let d = self.def(w);
+                        self.ops.push(Inst::LdRes {
+                            d,
+                            addr,
+                            w,
+                            acc: Self::mem_acc(polyisa_mem::AccessKind::DataRead, rnd),
+                            pc: 0x100,
+                            next: 0x104,
+                        });
+                    }
+                    3 => {
+                        let (addr, v) = (self.arg(Wid::W64, rnd), self.arg(w, rnd));
+                        let d = self.def(Wid::W1);
+                        self.ops.push(Inst::StCond {
+                            d,
+                            addr,
+                            v,
+                            w,
+                            acc: Self::mem_acc(polyisa_mem::AccessKind::DataWrite, rnd),
+                            pc: 0x100,
+                            next: 0x104,
+                        });
+                    }
+                    4 => {
+                        let ix = self.arg(Wid::W32, rnd);
+                        let d = self.def(w);
+                        self.ops.push(Inst::GetIx {
+                            d,
+                            base: 64,
+                            stride: 16,
+                            ix,
+                            w,
+                        });
+                    }
+                    5 => {
+                        let (ix, v) = (self.arg(Wid::W32, rnd), self.arg(w, rnd));
+                        self.ops.push(Inst::SetIx {
+                            base: 64,
+                            stride: 16,
+                            ix,
+                            v,
+                            w,
+                        });
+                    }
+                    6 => {
+                        let to = ws[(rnd() as usize) % 4];
+                        let a = self.arg(w, rnd);
+                        let d = self.def(to);
+                        self.ops.push(Inst::Cvt {
+                            d,
+                            op: polyisa_ir::Cvt::S64,
+                            a,
+                            from: w,
+                            to,
+                            rm: 0,
+                        });
+                    }
+                    _ => {
+                        if rnd().is_multiple_of(2) {
+                            self.ops.push(Inst::Unimpl { pc: 0x100 });
+                        } else {
+                            self.ops.push(Inst::Exit {
+                                e: polyisa_sem::GuestException {
+                                    kind: polyisa_sem::ExceptionKind::Undefined,
+                                    code: 0,
+                                    addr: None,
+                                    in_delay_slot: false,
+                                },
+                                pc: 0x100,
+                                next: 0x104,
+                            });
+                        }
+                    }
+                },
+            }
+        }
     }
 }
