@@ -37,18 +37,29 @@ runone() {
 }
 export -f runone 2>/dev/null || true
 
-GLOBS=("$@")
-[ ${#GLOBS[@]} -eq 0 ] && GLOBS=("$ROOT"/target/debug/deps/polyisa_*)
-BINS=()
-for g in ${GLOBS[@]+"${GLOBS[@]}"}; do
-  for f in $g; do
-    case "$f" in
-      *.d|*.so|*.rlib|*.o|*.*) continue;;
-    esac
-    [ -x "$f" ] && BINS+=("$f")
-  done
-done
-echo "[shard-run] ${#BINS[@]} binaries"
+mapfile -t BINS < <(python3 - "$ROOT" <<'PYEND'
+import glob, os, re, sys
+root = sys.argv[1]
+pats = sys.argv[2:] if len(sys.argv) > 2 else [root + "/target/debug/deps/polyisa_*", root + "/target/debug/deps/bare_*", root + "/target/debug/deps/sem_unit-*", root + "/target/debug/deps/heavy_*"]
+cand = []
+for p in pats:
+    for f in glob.glob(p):
+        base = os.path.basename(f)
+        if "." in base:
+            continue
+        if os.path.isfile(f) and os.access(f, os.X_OK):
+            cand.append(f)
+# stem ごとに最新のみ
+best = {}
+for f in cand:
+    stem = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(f))
+    if stem not in best or os.path.getmtime(f) > os.path.getmtime(best[stem]):
+        best[stem] = f
+for f in sorted(best.values()):
+    print(f)
+PYEND
+)
+echo "[shard-run] ${#BINS[@]} binaries(after dedup)"
 
 active=0
 for bin in ${BINS[@]+"${BINS[@]}"}; do
