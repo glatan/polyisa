@@ -107,7 +107,30 @@ fn lld() -> PathBuf {
     PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld")
 }
 
+/// コンパイル出力の content-keyed キャッシュ(heavy_jit_diff と同じ
+/// パターン。B1b)。native 実行で埋まり emu 内では toolchain 不要。
+fn compile_cache_key(tag: &str, name: &str, source: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in tag.bytes().chain(name.bytes()).chain(source.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn compile_cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("POLYISA_COMPILE_CACHE") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/compile-cache")
+}
+
 fn compile64(dir: &Path, lld: &Path, name: &str, source: &str) -> PathBuf {
+    let key = compile_cache_key("sparc64-unknown-linux-gnu", name, source);
+    let cached = compile_cache_dir().join(format!("{name}-{key:016x}.elf"));
+    if cached.is_file() {
+        return cached;
+    }
     let src = dir.join(format!("{name}.c"));
     let elf = dir.join(format!("{name}.elf"));
     std::fs::write(&src, source).unwrap();
@@ -130,6 +153,13 @@ fn compile64(dir: &Path, lld: &Path, name: &str, source: &str) -> PathBuf {
         .status()
         .expect("clang");
     assert!(status.success(), "clang sparc64 failed");
+    let cache_dir = compile_cache_dir();
+    if std::fs::create_dir_all(&cache_dir).is_ok() {
+        let tmp = cache_dir.join(format!(".{name}-{key:016x}.tmp"));
+        if std::fs::copy(&elf, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+    }
     elf
 }
 
@@ -169,7 +199,6 @@ fn s64_generic_prints_hi() {
 #[test]
 fn s64_fib_recursion_prints_55() {
     let lld = lld();
-    assert!(lld.is_file(), "rust-lld が必要");
     let dir = std::env::temp_dir().join("polyisa-heavy-program-sparc");
     std::fs::create_dir_all(&dir).unwrap();
     let elf = compile64(&dir, &lld, "sparc64-fib", SRC_FIB64);
