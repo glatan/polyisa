@@ -38,6 +38,13 @@ MAX_JOBS_MEM=$(( TOTAL_MEM_GIB / RSS_PER_JOB_GIB ))
 [ "$JOBS" -lt 1 ] && JOBS=1
 echo "[shard-run] jobs=$JOBS (mem cap $MAX_JOBS_MEM, total ${TOTAL_MEM_GIB}GiB)"
 
+# riscv-tests の artifact を host で事前ビルドする。テストは artifact が
+# あれば emu 内で toolchain を呼ばない(形態B の再定義: B1a)。
+if [ -x tools/selftest/prebuild-rv-tests.sh ]; then
+  tools/selftest/prebuild-rv-tests.sh >/dev/null 2>&1 || \
+    echo "[shard-run] warn: rv-tests prebuild に失敗(テストは従来経路で動く)"
+fi
+
 # バイナリ stem から crate root を引く(cargo test は crate root が cwd)。
 # 対応がなければ repo root のままにする。
 cwddir() {

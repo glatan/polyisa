@@ -91,12 +91,45 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// 事前ビルド済みの artifact を探す。形態B(エミュレーション内実行)で
+/// emu 内コンパイルを避けるため、host でビルドした ELF を使う。
+/// ソースより新しいものだけを採用する(freshness)。
+fn prebuilt_elf(sub: &str, name: &str) -> Option<Vec<u8>> {
+    let root = testdata();
+    let src = root.join("isa").join(sub).join(format!("{name}.S"));
+    let src_mtime = std::fs::metadata(&src).and_then(|m| m.modified()).ok()?;
+    let mut bases = Vec::new();
+    if let Ok(d) = std::env::var("POLYISA_RV_ARTIFACTS") {
+        bases.push(PathBuf::from(d));
+    }
+    bases.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/rv-test-artifacts"));
+    for base in bases {
+        let elf = base.join(format!("{sub}_{name}.elf"));
+        let Ok(meta) = std::fs::metadata(&elf) else {
+            continue;
+        };
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        if mtime < src_mtime {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&elf) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
 /// 1件をビルドして ELF のバイト列を返す。道具がなければ None。
 fn build_elf_in(sub: &str, name: &str) -> Option<Vec<u8>> {
     let root = testdata();
     let src = root.join("isa").join(sub).join(format!("{name}.S"));
     if !src.exists() {
         return None;
+    }
+    if let Some(bytes) = prebuilt_elf(sub, name) {
+        return Some(bytes);
     }
     let cc = bin(&["clang", "/usr/sbin/clang", "/usr/bin/clang"])?;
     let lld = rust_lld()?;
