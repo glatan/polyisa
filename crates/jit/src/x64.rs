@@ -347,9 +347,9 @@ impl Em {
         self.u8(0x89);
         self.rm_mem(r, base, off);
     }
-    /// `mov [base+off], r8`。
+    /// `mov [base+off], r8`。sil/dil/spl/bpl（r>=4）は REX 必須。
     fn mov_mr8(&mut self, base: u8, off: i32, r: u8) {
-        self.rex(false, r, base);
+        self.rex_b(r, base);
         self.u8(0x88);
         self.rm_mem(r, base, off);
     }
@@ -393,9 +393,9 @@ impl Em {
         self.u8(0x63);
         self.rm_mem(r, base, off);
     }
-    /// `mov [base+off], r8`。
+    /// `mov [base+off], r8`。sil/dil/spl/bpl（r>=4）は REX 必須。
     fn st8(&mut self, base: u8, off: i32, r: u8) {
-        self.rex(false, r, base);
+        self.rex_b(r, base);
         self.u8(0x88);
         self.rm_mem(r, base, off);
     }

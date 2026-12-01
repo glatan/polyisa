@@ -26,19 +26,11 @@ impl Gpr {
         Self(0)
     }
 
-    /// CPU 状態の対応する要素を指す。8 以上は拡張レジスタの下位32ビットを指す。
+    /// CPU 状態の対応する要素の下位32ビットを指す。64ビット格納の
+    /// 先頭4バイトを指すので、書き込みは上位32ビットを変えない
+    /// （x86-64 のゼロ拡張は `clear_hi` が担う）。
     pub fn state(self) -> StateRef<W32> {
-        if self.0 < 8 {
-            StateRef::<W32>::from_offset(core::mem::offset_of!(CpuState, g) + (self.0 as usize) * 4)
-        } else if self.0 < 16 {
-            StateRef::<W32>::from_offset(
-                core::mem::offset_of!(CpuState, x) + ((self.0 - 8) as usize) * 8,
-            )
-        } else {
-            StateRef::<W32>::from_offset(
-                core::mem::offset_of!(CpuState, x2) + ((self.0 - 16) as usize) * 8,
-            )
-        }
+        StateRef::<W32>::from_offset(q_ref(self).offset())
     }
 }
 
@@ -103,9 +95,23 @@ pub fn misc_enable_ref() -> StateRef<W64> {
     StateRef::<W64>::from_offset(core::mem::offset_of!(CpuState, misc_enable))
 }
 
-/// 汎用レジスタの上位32ビットを指す（x86-64 用、0-7 のみ）。
+/// 64ビット汎用レジスタを指す。0-7 は q、8-15 は x、16-31 は x2。
+pub fn q_ref(r: Gpr) -> StateRef<W64> {
+    if r.0 < 8 {
+        StateRef::<W64>::from_offset(core::mem::offset_of!(CpuState, q) + (r.0 as usize) * 8)
+    } else if r.0 < 16 {
+        StateRef::<W64>::from_offset(core::mem::offset_of!(CpuState, x) + ((r.0 - 8) as usize) * 8)
+    } else {
+        StateRef::<W64>::from_offset(
+            core::mem::offset_of!(CpuState, x2) + ((r.0 - 16) as usize) * 8,
+        )
+    }
+}
+
+/// 汎用レジスタの上位32ビットを指す（64ビット格納の後半4バイト）。
+/// 32ビット書き込みのゼロ拡張（`clear_hi`）がここへ 0 を書く。
 pub fn hi_ref(r: Gpr) -> StateRef<W32> {
-    StateRef::<W32>::from_offset(core::mem::offset_of!(CpuState, h) + (r.0 as usize) * 4)
+    StateRef::<W32>::from_offset(q_ref(r).offset() + 4)
 }
 
 /// 拡張レジスタ R8-R31 を指す。
@@ -197,46 +203,20 @@ pub fn xcomp_perm_ref() -> StateRef<W64> {
     StateRef::<W64>::from_offset(core::mem::offset_of!(CpuState, xcomp_perm))
 }
 
-/// 64ビットレジスタを読む（0-7 は上位 h と下位 g を結合し、8-15 は x を読む）。
+/// 64ビットレジスタを読む。格納は 64 ビット連続なので直接読める。
 pub fn read64<B: Backend>(b: &mut B, r: Gpr) -> B::V<W64> {
-    if r.0 < 8 {
-        let lo32 = read(b, r);
-        let lo = b.zext::<W32, W64>(lo32);
-        let hi32 = b.get(hi_ref(r));
-        let hi = b.zext::<W32, W64>(hi32);
-        let n = b.konst::<W64>(32);
-        let hi_sh = b.shl::<W64>(hi, n);
-        b.or::<W64>(hi_sh, lo)
-    } else {
-        b.get(x_ref(r))
-    }
+    b.get(q_ref(r))
 }
 
-/// 64ビットレジスタに書く（0-7 は上位 h と下位 g に分割し、8-15 は x に書く）。
+/// 64ビットレジスタに書く。
 pub fn write64<B: Backend>(b: &mut B, rd: Gpr, v: B::V<W64>) {
-    if rd.0 < 8 {
-        let lo: B::V<W32> = b.trunc::<W64, W32>(v);
-        write(b, rd, lo);
-        let n = b.konst::<W64>(32);
-        let hi64 = b.shr_l::<W64>(v, n);
-        let hi: B::V<W32> = b.trunc::<W64, W32>(hi64);
-        b.set(hi_ref(rd), hi);
-    } else {
-        b.set(x_ref(rd), v);
-    }
+    b.set(q_ref(rd), v);
 }
 
 /// 32ビット書き込みのゼロ拡張（x86-64 で下位32ビット書き込みは上位を消す）。
 pub fn clear_hi<B: Backend>(b: &mut B, rd: Gpr) {
-    if rd.0 < 8 {
-        let zero = b.konst::<W32>(0);
-        b.set(hi_ref(rd), zero);
-    } else {
-        let cur: B::V<W64> = b.get(x_ref(rd));
-        let mask = b.konst::<W64>(0xffff_ffff);
-        let cleared = b.and::<W64>(cur, mask);
-        b.set(x_ref(rd), cleared);
-    }
+    let zero = b.konst::<W32>(0);
+    b.set(hi_ref(rd), zero);
 }
 
 /// EFLAGS のビット位置（x86 共通）。
@@ -534,16 +514,11 @@ pub fn or_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
 
 /// AND AX,imm16 (66 25)。AX のみ書き換え、上位16ビットは保持. 5 旗を更新する.
 pub fn and_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
-    let x32 = read(b, Gpr(0));
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
     let v = b.and::<W16>(x, y);
     // AX のみ書き換え、上位は保持.
-    let mask = b.konst::<W32>(0xFFFF_0000);
-    let preserved = b.and::<W32>(x32, mask);
-    let ext32 = b.zext::<W16, W32>(v);
-    let nv = b.or::<W32>(preserved, ext32);
-    write(b, Gpr(0), nv);
+    write16(b, Gpr(0), v);
     update_logic_flags(b, v);
     Ok(())
 }
@@ -551,13 +526,7 @@ pub fn and_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
 /// CMP r/m16,imm16 (66 81 /7 mod=11)。下位16ビットを比較し 6 旗を更新する (dst 不変).
 pub fn cmp_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
-    let x = if dst.0 < 8 {
-        let x32 = read(b, dst);
-        b.trunc::<W32, W16>(x32)
-    } else {
-        let x64 = read64(b, dst);
-        b.trunc::<W64, W16>(x64)
-    };
+    let x = read16(b, dst);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
     Ok(())
@@ -566,13 +535,7 @@ pub fn cmp_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
 /// CMP r16,imm8 (66 83 /7 mod=11)。imm8 は符号拡張する。レジスタは変えない。iostat 0x4bea1d 対応.
 pub fn cmp_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
     let y = b.konst::<W16>(imm as i16 as u16);
-    let x = if dst.0 < 8 {
-        let x32 = read(b, dst);
-        b.trunc::<W32, W16>(x32)
-    } else {
-        let x64 = read64(b, dst);
-        b.trunc::<W64, W16>(x64)
-    };
+    let x = read16(b, dst);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
     Ok(())
@@ -580,8 +543,7 @@ pub fn cmp_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
 
 /// CMP AX,imm16 (66 3D)。AX と imm16 を比較し 6 旗を更新する (dst 不変).
 pub fn cmp_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
-    let x32 = read(b, Gpr(0));
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
@@ -591,54 +553,20 @@ pub fn cmp_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
 /// ADD r/m16,imm16 (66 81 /0 mod=11)。下位16ビットのみ書き換え、上位は保持. 6 旗を更新する.
 pub fn add_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
-    if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x: B::V<W16> = b.trunc::<W32, W16>(x32);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext32 = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    } else {
-        let x64 = read64(b, dst);
-        let x: B::V<W16> = b.trunc::<W64, W16>(x64);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext64 = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        write64(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    }
+    let x = read16(b, dst);
+    let v = b.add::<W16>(x, y);
+    write16(b, dst, v);
+    update_add_flags(b, x, y, v);
     Ok(())
 }
 
 /// AND r/m16,imm16 (66 81 /4 mod=11)。下位16ビットのみ書き換え、上位は保持. 5 旗を更新する.
 pub fn and_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
-    if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x: B::V<W16> = b.trunc::<W32, W16>(x32);
-        let v = b.and::<W16>(x, y);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext32 = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, dst, nv);
-        update_logic_flags(b, v);
-    } else {
-        let x64 = read64(b, dst);
-        let x: B::V<W16> = b.trunc::<W64, W16>(x64);
-        let v = b.and::<W16>(x, y);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext64 = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        write64(b, dst, nv);
-        update_logic_flags(b, v);
-    }
+    let x = read16(b, dst);
+    let v = b.and::<W16>(x, y);
+    write16(b, dst, v);
+    update_logic_flags(b, v);
     Ok(())
 }
 
@@ -1044,20 +972,30 @@ pub fn test_rm64_imm_sibd<B: Backend>(
     Ok(())
 }
 
+/// 8ビット GPR の番地を指す。`high` は上位8ビット (AH/CH/DH/BH) で、
+/// 64ビット格納の 2 バイト目を指す（REX 命令では high は立たない）。
+pub(crate) fn byte_ref(r: Gpr, high: bool) -> StateRef<W8> {
+    StateRef::<W8>::from_offset(q_ref(r).offset() + usize::from(high))
+}
+
+/// 16ビット GPR の下位半分を指す。
+fn w16_ref(r: Gpr) -> StateRef<W16> {
+    StateRef::<W16>::from_offset(q_ref(r).offset())
+}
+
+/// 16ビット GPR を読む。
+pub(crate) fn read16<B: Backend>(b: &mut B, r: Gpr) -> B::V<W16> {
+    b.get(w16_ref(r))
+}
+
+/// 16ビット GPR に書く（上位は保持）。
+pub(crate) fn write16<B: Backend>(b: &mut B, r: Gpr, v: B::V<W16>) {
+    b.set(w16_ref(r), v);
+}
+
 /// 8ビット GPR を読む。REX ありは低8ビット、REX なしの 4-7 は上位8ビット (AH/CH/DH/BH).
 pub(crate) fn read8<B: Backend>(b: &mut B, r: Gpr, high: bool) -> B::V<W8> {
-    if high {
-        let v32 = read(b, r);
-        let n = b.konst::<W32>(8);
-        let shifted = b.shr_l::<W32>(v32, n);
-        b.trunc::<W32, W8>(shifted)
-    } else if r.0 < 8 {
-        let v32 = read(b, r);
-        b.trunc::<W32, W8>(v32)
-    } else {
-        let v64: B::V<W64> = b.get(x_ref(r));
-        b.trunc::<W64, W8>(v64)
-    }
+    b.get(byte_ref(r, high))
 }
 
 /// TEST r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst は変えない.
@@ -1082,8 +1020,7 @@ pub fn test_eax_imm<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
 
 /// TEST AX,imm16 (66 A9)。下位16の AND で旗を更新し、レジスタは変えない。
 pub fn test_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
-    let x32 = read(b, Gpr(0));
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
@@ -1283,30 +1220,7 @@ pub fn test_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flo
 
 /// 8ビット GPR に書く。REX ありは低8ビット、REX なしの 4-7 は上位8ビット.
 pub(crate) fn write8<B: Backend>(b: &mut B, r: Gpr, high: bool, v: B::V<W8>) {
-    if high {
-        let cur32 = read(b, r);
-        let low_mask = b.konst::<W32>(0xffff_00ff);
-        let preserved = b.and::<W32>(cur32, low_mask);
-        let ext32 = b.zext::<W8, W32>(v);
-        let sh = b.konst::<W32>(8);
-        let shifted = b.shl::<W32>(ext32, sh);
-        let nv = b.or::<W32>(preserved, shifted);
-        write(b, r, nv);
-    } else if r.0 < 8 {
-        let cur32 = read(b, r);
-        let mask = b.konst::<W32>(0xffff_ff00);
-        let preserved = b.and::<W32>(cur32, mask);
-        let ext32 = b.zext::<W8, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, r, nv);
-    } else {
-        let curv: B::V<W64> = b.get(x_ref(r));
-        let mask = b.konst::<W64>(0xffff_ffff_ffff_ff00);
-        let preserved = b.and::<W64>(curv, mask);
-        let ext64 = b.zext::<W8, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        b.set(x_ref(r), nv);
-    }
+    b.set(byte_ref(r, high), v);
 }
 
 /// AND r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）.
@@ -3644,15 +3558,10 @@ pub fn and_eax<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
 
 /// OR AX,imm16 (66 0D)。AX のみ書き換え、上位16ビットは保持. seq 0x4d74c9 対応.
 pub fn or_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
-    let x32 = read(b, Gpr(0));
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
     let v = b.or::<W16>(x, y);
-    let mask = b.konst::<W32>(0xFFFF_0000);
-    let preserved = b.and::<W32>(x32, mask);
-    let ext32 = b.zext::<W16, W32>(v);
-    let nv = b.or::<W32>(preserved, ext32);
-    write(b, Gpr(0), nv);
+    write16(b, Gpr(0), v);
     update_logic_flags(b, v);
     Ok(())
 }
@@ -3764,27 +3673,9 @@ pub fn shr_eax<B: Backend>(b: &mut B, n: u8) -> Flow<B> {
 pub fn shr_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let count_n = (n & 31) as u16;
     let count = b.konst::<W16>(count_n);
-    let (x, v) = if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x: B::V<W16> = b.trunc::<W32, W16>(x32);
-        let v = b.shr_l::<W16>(x, count);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext32 = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, dst, nv);
-        (x, v)
-    } else {
-        let x64 = read64(b, dst);
-        let x: B::V<W16> = b.trunc::<W64, W16>(x64);
-        let v = b.shr_l::<W16>(x, count);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext64 = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        write64(b, dst, nv);
-        (x, v)
-    };
+    let x = read16(b, dst);
+    let v = b.shr_l::<W16>(x, count);
+    write16(b, dst, v);
     let old: B::V<W32> = b.get(eflags_ref());
     let zero = b.konst::<W16>(0);
     let active = b.cmp::<W16>(Cmp::Ne, count, zero);
@@ -4284,20 +4175,8 @@ pub fn cmp_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
 
 /// CMP r/m16, r16 (66 39 /r mod=11)。下位16ビットを比較し 6 旗を更新する。レジスタは変えない。fgrep 0x401227 対応.
 pub fn cmp_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
-    let x = if dst.0 < 8 {
-        let x32 = read(b, dst);
-        b.trunc::<W32, W16>(x32)
-    } else {
-        let x64 = read64(b, dst);
-        b.trunc::<W64, W16>(x64)
-    };
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let x = read16(b, dst);
+    let y = read16(b, src);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
     Ok(())
@@ -4354,13 +4233,7 @@ pub fn cmp_m16_r16_sib<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let y = read16(b, src);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
     Ok(())
@@ -4471,13 +4344,7 @@ pub fn cmp_m16_r16_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B> 
     use polyisa_sem::W16;
     let addr = read64(b, base);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let y = read16(b, src);
     let v = b.sub::<W16>(x, y);
     update_sub_flags(b, x, y, v);
     Ok(())
@@ -4725,33 +4592,10 @@ pub fn sub_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
 
 /// XOR r16, r16 (66 31 /r mod=11)。下位 16 ビットだけ排他的論理和し、上位は残す。pgrep 0x44b572 対応.
 pub fn xor_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
-    let read_low = |b: &mut B, g: Gpr| -> B::V<W16> {
-        if g.0 < 8 {
-            let w = read(b, g);
-            b.trunc::<W32, W16>(w)
-        } else {
-            let w = read64(b, g);
-            b.trunc::<W64, W16>(w)
-        }
-    };
-    let x = read_low(b, dst);
-    let y = read_low(b, src);
+    let x = read16(b, dst);
+    let y = read16(b, src);
     let v = b.xor::<W16>(x, y);
-    if dst.0 < 8 {
-        let cur = read(b, dst);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(cur, mask);
-        let ext = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext);
-        write(b, dst, nv);
-    } else {
-        let cur = read64(b, dst);
-        let mask = b.konst::<W64>(!0u64 << 16);
-        let preserved = b.and::<W64>(cur, mask);
-        let ext = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext);
-        write64(b, dst, nv);
-    }
+    write16(b, dst, v);
     update_logic_flags(b, v);
     Ok(())
 }
@@ -4825,8 +4669,7 @@ pub fn movsxd_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
 /// CWDE (0x98)。AX を符号拡張して EAX に置く.
 pub fn cwde<B: Backend>(b: &mut B) -> Flow<B> {
     use polyisa_sem::W16;
-    let x32 = read(b, Gpr(0));
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, Gpr(0));
     let v = b.sext::<W16, W32>(x);
     write(b, Gpr(0), v);
     Ok(())
@@ -6049,13 +5892,7 @@ pub fn sub_rm32_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -
 pub fn sub_m16_r16_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let y = read16(b, src);
     let v = b.sub::<W16>(x, y);
     b.store::<W16>(addr, v, DATA_WRITE)?;
     update_sub_flags(b, x, y, v);
@@ -6665,8 +6502,7 @@ pub fn imul_rm64<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
 /// 0 除算と商あふれは実機の #DE に相当する DivZero で退出する。フラグは変えない。
 pub fn div_rm8<B: Backend>(b: &mut B, eip: u32, rm: Gpr) -> Flow<B> {
     use polyisa_sem::{W8, W16};
-    let eax = read(b, Gpr(0));
-    let ax: B::V<W16> = b.trunc::<W32, W16>(eax);
+    let ax = read16(b, Gpr(0));
     let src = read(b, rm);
     let src8: B::V<W8> = b.trunc::<W32, W8>(src);
     let dvd = b.zext::<W16, W64>(ax);
@@ -6680,13 +6516,10 @@ pub fn div_rm8<B: Backend>(b: &mut B, eip: u32, rm: Gpr) -> Flow<B> {
     let qhi = b.shr_l::<W64>(q64, eight);
     let over = b.cmp::<W64>(Cmp::Ne, qhi, zero);
     b.if_then(over, |b| Err(div0(b, eip)))?;
-    let rax = read64(b, Gpr(0));
-    let mask = b.konst::<W64>(0xffff_ffff_ffff_0000);
-    let preserved = b.and::<W64>(rax, mask);
     let rem = b.shl::<W64>(r64, eight);
     let low = b.or::<W64>(rem, q64);
-    let v = b.or::<W64>(preserved, low);
-    write64(b, Gpr(0), v);
+    let v16: B::V<W16> = b.trunc::<W64, W16>(low);
+    write16(b, Gpr(0), v16);
     Ok(())
 }
 
@@ -9329,27 +9162,10 @@ pub fn add_r16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
     let y: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x = b.trunc::<W32, W16>(x32);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext32 = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    } else {
-        let x64 = read64(b, dst);
-        let x = b.trunc::<W64, W16>(x64);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext64 = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        write64(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    }
+    let x = read16(b, dst);
+    let v = b.add::<W16>(x, y);
+    write16(b, dst, v);
+    update_add_flags(b, x, y, v);
     Ok(())
 }
 
@@ -9358,27 +9174,10 @@ pub fn add_r16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
     let y: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x = b.trunc::<W32, W16>(x32);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext32 = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext32);
-        write(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    } else {
-        let x64 = read64(b, dst);
-        let x = b.trunc::<W64, W16>(x64);
-        let v = b.add::<W16>(x, y);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext64 = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext64);
-        write64(b, dst, nv);
-        update_add_flags(b, x, y, v);
-    }
+    let x = read16(b, dst);
+    let v = b.add::<W16>(x, y);
+    write16(b, dst, v);
+    update_add_flags(b, x, y, v);
     Ok(())
 }
 
@@ -9622,13 +9421,7 @@ pub fn add_m16_r16_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr) 
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let y = read16(b, src);
     let v = b.add::<W16>(x, y);
     b.store::<W16>(addr, v, DATA_WRITE)?;
     update_add_flags(b, x, y, v);
@@ -9647,13 +9440,7 @@ pub fn add_m16_r16_sibd32<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp, base, idx);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let y = if src.0 < 8 {
-        let y32 = read(b, src);
-        b.trunc::<W32, W16>(y32)
-    } else {
-        let y64 = read64(b, src);
-        b.trunc::<W64, W16>(y64)
-    };
+    let y = read16(b, src);
     let v = b.add::<W16>(x, y);
     b.store::<W16>(addr, v, DATA_WRITE)?;
     update_add_flags(b, x, y, v);
@@ -10251,15 +10038,10 @@ pub fn and_r16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
     let y: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let x: B::V<W16> = b.trunc::<W32, W16>(cur32);
+    let x = read16(b, dst);
     let v16 = b.and::<W16>(x, y);
     update_logic_flags(b, v16);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -10311,15 +10093,10 @@ pub fn and_r16_sibd32<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp, base, idx);
     let y: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let x: B::V<W16> = b.trunc::<W32, W16>(cur32);
+    let x = read16(b, dst);
     let v16 = b.and::<W16>(x, y);
     update_logic_flags(b, v16);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -11311,8 +11088,7 @@ pub fn or_r8_m8_abs<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, addr32: u32
 /// MOVSX r32,r16 reg-direct (0F BF)。16ビットを符号拡張する。32ビット書込みは上位を消す。
 pub fn movsx_r32_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     let v = b.sext::<W16, W32>(v16);
     write(b, dst, v);
     Ok(())
@@ -11321,8 +11097,7 @@ pub fn movsx_r32_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
 /// MOVSX r64,r16 reg-direct (0F BF, REX.W)。16ビットを符号拡張する。
 pub fn movsx_r64_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     let v = b.sext::<W16, W64>(v16);
     write64(b, dst, v);
     Ok(())
@@ -11331,8 +11106,7 @@ pub fn movsx_r64_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
 /// MOVZX r32,r16 reg-direct (0F B7)。16ビットを読んでゼロ拡張する.
 pub fn movzx_r32_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     let v = b.zext::<W16, W32>(v16);
     write(b, dst, v);
     Ok(())
@@ -12260,8 +12034,7 @@ pub fn mov_rip_r16<B: Backend>(b: &mut B, src: Gpr, next_rip: u64, disp: i32) ->
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
     let addr = b.add::<W64>(base, d);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -12273,12 +12046,7 @@ pub fn mov_r16_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     let d = b.konst::<W64>(disp as i64 as u64);
     let addr = b.add::<W64>(base, d);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -12564,25 +12332,10 @@ pub fn rol_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
             b.or::<W16>(l, r)
         }
     };
-    let v = if dst.0 < 8 {
-        let x32 = read(b, dst);
-        let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let v = {
+        let x = read16(b, dst);
         let v = rotate(b, x);
-        let mask = b.konst::<W32>(0xFFFF_0000);
-        let preserved = b.and::<W32>(x32, mask);
-        let ext = b.zext::<W16, W32>(v);
-        let nv = b.or::<W32>(preserved, ext);
-        write(b, dst, nv);
-        v
-    } else {
-        let x64 = read64(b, dst);
-        let x: B::V<W16> = b.trunc::<W64, W16>(x64);
-        let v = rotate(b, x);
-        let mask = b.konst::<W64>(0xFFFF_FFFF_FFFF_0000);
-        let preserved = b.and::<W64>(x64, mask);
-        let ext = b.zext::<W16, W64>(v);
-        let nv = b.or::<W64>(preserved, ext);
-        write64(b, dst, nv);
+        write16(b, dst, v);
         v
     };
     if cnt != 0 {
@@ -17164,8 +16917,7 @@ pub fn mov_m16_r16_sibd<B: Backend>(
 ) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -17182,12 +16934,7 @@ pub fn mov_r16_m16_sibd<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -17195,8 +16942,7 @@ pub fn mov_r16_m16_sibd<B: Backend>(
 pub fn mov_m16_r16_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -17205,8 +16951,7 @@ pub fn mov_m16_r16_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8) ->
 pub fn mov_m16_r16_mem32<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -17216,12 +16961,7 @@ pub fn mov_r16_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) ->
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22041,8 +21781,7 @@ pub fn movzx_r64_m16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B
 /// TEST r16,imm16 (66 F7 /0 mod=11)。16ビット AND の結果で 5 旗を更新する（CF=0、OF=0）。レジスタは変えない。
 pub fn test_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
-    let x32 = read(b, dst);
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
+    let x = read16(b, dst);
     let y = b.konst::<W16>(imm);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
@@ -22051,11 +21790,8 @@ pub fn test_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
 
 /// TEST r16,r16 (66 85 /r reg-direct)。AND 結果で 5 旗を更新する（CF=0、OF=0）.
 pub fn test_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
-    use polyisa_sem::W16;
-    let x32 = read(b, dst);
-    let y32 = read(b, src);
-    let x: B::V<W16> = b.trunc::<W32, W16>(x32);
-    let y: B::V<W16> = b.trunc::<W32, W16>(y32);
+    let x = read16(b, dst);
+    let y = read16(b, src);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
     Ok(())
@@ -22066,8 +21802,7 @@ pub fn test_m16_r16_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B>
     use polyisa_sem::W16;
     let addr = read64(b, base);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let src32 = read(b, src);
-    let y: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let y = read16(b, src);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
     Ok(())
@@ -22158,8 +21893,7 @@ pub fn test_m16_r16_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr) -
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let src32 = read(b, src);
-    let y: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let y = read16(b, src);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
     Ok(())
@@ -22170,8 +21904,7 @@ pub fn test_m16_r16_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr)
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let src32 = read(b, src);
-    let y: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let y = read16(b, src);
     let v = b.and::<W16>(x, y);
     update_logic_flags(b, v);
     Ok(())
@@ -22436,8 +22169,7 @@ pub fn xor_r64_sibd32<B: Backend>(
 pub fn mov_m16_r16_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -22453,8 +22185,7 @@ pub fn mov_m16_r16_sibd32<B: Backend>(
 ) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp, base, idx);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -22469,8 +22200,7 @@ pub fn mov_m16_r16_sib<B: Backend>(
 ) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }
@@ -22480,12 +22210,7 @@ pub fn mov_r16_m16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> 
     use polyisa_sem::W16;
     let addr = read64(b, base);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22500,12 +22225,7 @@ pub fn mov_r16_m16_sib<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22514,12 +22234,7 @@ pub fn mov_r16_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) 
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22535,12 +22250,7 @@ pub fn mov_r16_m16_sibd32<B: Backend>(
     use polyisa_sem::W16;
     let addr = sib_addr_scaled(b, shift, disp, base, idx);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22549,12 +22259,7 @@ pub fn mov_r16_m16_abs<B: Backend>(b: &mut B, dst: Gpr, disp: u32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = b.konst::<W64>(u64::from(disp));
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
-    let cur32 = read(b, dst);
-    let mask = b.konst::<W32>(0xffff_0000);
-    let preserved = b.and::<W32>(cur32, mask);
-    let ext32 = b.zext::<W16, W32>(v16);
-    let v = b.or::<W32>(preserved, ext32);
-    write(b, dst, v);
+    write16(b, dst, v16);
     Ok(())
 }
 
@@ -22562,8 +22267,7 @@ pub fn mov_r16_m16_abs<B: Backend>(b: &mut B, dst: Gpr, disp: u32) -> Flow<B> {
 pub fn mov_m16_r16_abs<B: Backend>(b: &mut B, src: Gpr, disp: u32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = b.konst::<W64>(u64::from(disp));
-    let src32 = read(b, src);
-    let v16: B::V<W16> = b.trunc::<W32, W16>(src32);
+    let v16 = read16(b, src);
     b.store::<W16>(addr, v16, DATA_WRITE)?;
     Ok(())
 }

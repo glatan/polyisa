@@ -21189,9 +21189,8 @@ fn run_image_x86_64_impl(
                 polyisa_jit::PROF_C_MEM.load(core::sync::atomic::Ordering::Relaxed)
             );
             eprintln!(
-                "stats: ir_ops={} h_ops={}",
-                polyisa_jit::PROF_IR_OPS.load(core::sync::atomic::Ordering::Relaxed),
-                polyisa_jit::PROF_IR_HOPS.load(core::sync::atomic::Ordering::Relaxed)
+                "stats: ir_ops={}",
+                polyisa_jit::PROF_IR_OPS.load(core::sync::atomic::Ordering::Relaxed)
             );
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {

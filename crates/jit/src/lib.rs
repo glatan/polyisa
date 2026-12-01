@@ -725,19 +725,6 @@ impl Jit {
         let mc = self.mc && !self.verify && !verify_enabled();
         let ct0 = unsafe { core::arch::x86_64::_rdtsc() };
         PROF_IR_OPS.fetch_add(r.ir.ops.len() as u64, core::sync::atomic::Ordering::Relaxed);
-        PROF_IR_HOPS.fetch_add(
-            r.ir.ops
-                .iter()
-                .filter(|i| {
-                    matches!(
-                        *i,
-                        polyisa_ir::Inst::Get { off, .. } | polyisa_ir::Inst::Set { off, .. }
-                        if (40..72).contains(off)
-                    )
-                })
-                .count() as u64,
-            core::sync::atomic::Ordering::Relaxed,
-        );
         let cres = backend::compile_opts(&r, mc);
         let ct1 = unsafe { core::arch::x86_64::_rdtsc() };
         PROF_COMPILE_TICKS.fetch_add(ct1 - ct0, core::sync::atomic::Ordering::Relaxed);
@@ -882,9 +869,8 @@ pub static PROF_C_PASS2: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 pub static PROF_C_MEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static PROF_COMPILE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 計測用: コンパイルした IR の総 op 数と h[] 領域への Get/Set 数。
+/// 計測用: コンパイルした IR の総 op 数。
 pub static PROF_IR_OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static PROF_IR_HOPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

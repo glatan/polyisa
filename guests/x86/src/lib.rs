@@ -31,18 +31,17 @@ impl polyisa_guest::GuestIsa for X86 {
 
 /// CPU 状態。`#[repr(C)]` で配置を固定する。
 /// レジスタ順は EAX,ECX,EDX,EBX,ESP,EBP,ESI,EDI である。
-/// 64ビット拡張の上位32ビットは `h` に置く（x86-64 の RAX..RDI に対応）。
+/// 汎用レジスタは 64 ビットの連続配置（q[8]）で、下位の部分幅アクセスは
+/// 同一オフセットへの狭い get/set で表す（上位32ビットは i386 では観測不能）。
 #[repr(C)]
 #[derive(Clone, Debug)]
 pub struct CpuState {
-    /// 汎用レジスタ 8本の下位32ビット。
-    pub g: [u32; 8],
+    /// 汎用レジスタ 8本（x86-64 の RAX..RDI の全体）。
+    pub q: [u64; 8],
     /// 命令ポインタの下位32ビット（64ビット実行でも上位は不変とする試作）。
     pub eip: u32,
     /// フラグレジスタ（CF bit0、PF bit2、AF bit4、ZF bit6、SF bit7、OF bit11 を使う）。
     pub eflags: u32,
-    /// 汎用レジスタ 8本の上位32ビット（x86-64 のみ使う）。
-    pub h: [u32; 8],
     /// 拡張レジスタ R8-R15（64ビット、x86-64 のみ使う）。
     pub x: [u64; 8],
     /// XMM レジスタ 16本。下位・上位の u64 ずつ置く（x86-64 のみ使う）。
@@ -149,10 +148,9 @@ impl Default for CpuState {
         // ほとんどのフィールドは 0 初期化。タイル領域が大きいので
         // derive ではなく手実装にする。
         Self {
-            g: Default::default(),
+            q: Default::default(),
             eip: 0,
             eflags: 0,
-            h: Default::default(),
             x: Default::default(),
             xmm: Default::default(),
             fcw: 0,
@@ -207,18 +205,14 @@ mod tests {
 
     #[test]
     fn state_layout_pinned() {
-        assert_eq!(core::mem::offset_of!(CpuState, g), 0);
-        assert_eq!(core::mem::offset_of!(CpuState, eip), 8 * 4);
-        assert_eq!(core::mem::offset_of!(CpuState, eflags), 8 * 4 + 4);
-        assert_eq!(core::mem::offset_of!(CpuState, h), 8 * 4 + 4 + 4);
-        assert_eq!(core::mem::offset_of!(CpuState, x), 8 * 4 + 4 + 4 + 8 * 4);
-        assert_eq!(
-            core::mem::offset_of!(CpuState, xmm),
-            8 * 4 + 4 + 4 + 8 * 4 + 8 * 8
-        );
+        assert_eq!(core::mem::offset_of!(CpuState, q), 0);
+        assert_eq!(core::mem::offset_of!(CpuState, eip), 8 * 8);
+        assert_eq!(core::mem::offset_of!(CpuState, eflags), 8 * 8 + 4);
+        assert_eq!(core::mem::offset_of!(CpuState, x), 8 * 8 + 4 + 4);
+        assert_eq!(core::mem::offset_of!(CpuState, xmm), 8 * 8 + 4 + 4 + 8 * 8);
         assert_eq!(
             core::mem::offset_of!(CpuState, fcw),
-            8 * 4 + 4 + 4 + 8 * 4 + 8 * 8 + 16 * 16
+            8 * 8 + 4 + 4 + 8 * 8 + 16 * 16
         );
         assert_eq!(core::mem::offset_of!(CpuState, top), 394);
         assert_eq!(core::mem::offset_of!(CpuState, st_exp), 396);
