@@ -303,7 +303,7 @@ pub struct Stat {
 }
 
 #[cfg(unix)]
-fn fill_stat(md: &std::fs::Metadata) -> Stat {
+fn fill_stat_impl(md: &std::fs::Metadata) -> Stat {
     use std::os::unix::fs::MetadataExt as _;
     Stat {
         dev: md.dev(),
@@ -326,7 +326,7 @@ fn fill_stat(md: &std::fs::Metadata) -> Stat {
 }
 
 #[cfg(not(unix))]
-fn fill_stat(md: &std::fs::Metadata) -> Stat {
+fn fill_stat_impl(md: &std::fs::Metadata) -> Stat {
     Stat {
         size: md.len(),
         ..Stat::default()
@@ -335,17 +335,23 @@ fn fill_stat(md: &std::fs::Metadata) -> Stat {
 
 /// `std::fs::metadata` の移植版。
 pub fn stat(path: &str) -> std::io::Result<Stat> {
-    std::fs::metadata(path).map(|m| fill_stat(&m))
+    std::fs::metadata(path).map(|m| fill_stat_impl(&m))
 }
 
 /// `std::fs::symlink_metadata` の移植版。
 pub fn lstat(path: &str) -> std::io::Result<Stat> {
-    std::fs::symlink_metadata(path).map(|m| fill_stat(&m))
+    std::fs::symlink_metadata(path).map(|m| fill_stat_impl(&m))
 }
 
 /// `File::metadata` の移植版。
 pub fn fstat(f: &std::fs::File) -> std::io::Result<Stat> {
-    f.metadata().map(|m| fill_stat(&m))
+    f.metadata().map(|m| fill_stat_impl(&m))
+}
+
+/// `std::fs::Metadata` からの変換。os-linux が stat 系 ABI を
+/// 埋めるときに使う。
+pub fn stat_of_metadata(md: &std::fs::Metadata) -> Stat {
+    fill_stat_impl(md)
 }
 
 /// `FileExt::read_at` の移植版。

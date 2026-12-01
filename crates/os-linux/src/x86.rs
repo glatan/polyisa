@@ -1384,6 +1384,17 @@ pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     st[8..16].copy_from_slice(&ino.to_le_bytes());
     st[24..28].copy_from_slice(&(kind | 0o700).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
+    // atime/mtime/ctime。x86-64 struct stat は {sec i64, nsec i64} の対を
+    // 72/88/104 に持つ。statx と一致させ cargo の fingerprint が効くようにする.
+    let hs = polyisa_host::stat_of_metadata(m);
+    for (off, sec, nsec) in [
+        (72usize, hs.atime, hs.atime_nsec),
+        (88, hs.mtime, hs.mtime_nsec),
+        (104, hs.ctime, hs.ctime_nsec),
+    ] {
+        st[off..off + 8].copy_from_slice(&sec.to_le_bytes());
+        st[off + 8..off + 16].copy_from_slice(&nsec.to_le_bytes());
+    }
     st
 }
 
@@ -1407,6 +1418,17 @@ pub fn stat64(m: &std::fs::Metadata, ino: u64) -> [u8; 96] {
     st[8..16].copy_from_slice(&ino.to_le_bytes());
     st[16..20].copy_from_slice(&(kind | 0o700).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
+    // atime/mtime/ctime。i386 stat64 は {sec u32, nsec u32} の対を
+    // 72/80/88 に持つ。statx/stat144 と同じ実時刻を入れる.
+    let hs = polyisa_host::stat_of_metadata(m);
+    for (off, sec, nsec) in [
+        (72usize, hs.atime, hs.atime_nsec),
+        (80, hs.mtime, hs.mtime_nsec),
+        (88, hs.ctime, hs.ctime_nsec),
+    ] {
+        st[off..off + 4].copy_from_slice(&(sec as u32).to_le_bytes());
+        st[off + 4..off + 8].copy_from_slice(&(nsec as u32).to_le_bytes());
+    }
     st
 }
 
