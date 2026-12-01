@@ -37,8 +37,10 @@ LOGPREFIX=$1; shift
 [ "${1:-}" = "--" ] && shift
 [ $# -ge 1 ] || { echo "usage: run-emulated.sh <log-prefix> -- <command...>" >&2; exit 2; }
 
+# JIT は polyisa-cli が host 側 env の POLYISA_JIT で判断する(opt-in)。
+# 既定で有効にするため、呼び出し側で未設定ならここで立てる。
+if [ "${POLYISA_JIT-1}" != "0" ]; then export POLYISA_JIT=1; fi
 JITENV=()
-if [ "${POLYISA_JIT:-1}" != "0" ]; then JITENV=(--env POLYISA_JIT=1); fi
 
 # host 側の診断変数(POLYISA_STATS 等)は polyisa-cli が直接読む。
 # 呼び出し側で POLYISA_STATS=1 を環境に設定しておけば自動で効く。

@@ -131,7 +131,13 @@ tasks:
     requires:
       vars: [CRATE]
 
+  test:emulated:shard:
+    desc: "形態B: host ビルドのテストバイナリをエミュレーションで分割実行する"
+    cmds:
+      - cargo test --workspace --no-run
+      - 'tools/selftest/shard-run.sh .testdata/emu-shards "{{.JOBS}}"'
+
   test:emulated:report:
     desc: "エミュレーション結果と native baseline のカウント対称性を報告する"
     cmds:
-      - 'echo "TODO: 対称性レポート集計(P5 で実装)。baseline は .local/selftest/ にある"'
+      - tools/selftest/summarize.sh .testdata/emu-shards .local/selftest/native-baseline-full.txt
