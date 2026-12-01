@@ -196,6 +196,7 @@ pub const SCHED_SETPARAM: u64 = 142;
 pub const SCHED_GETPARAM: u64 = 143;
 pub const SCHED_YIELD: u64 = 24;
 pub const LINKAT: u64 = 265;
+pub const SYMLINKAT: u64 = 266;
 pub const COPY_FILE_RANGE: u64 = 326;
 pub const SCHED_SETSCHEDULER: u64 = 144;
 pub const SCHED_GETSCHEDULER: u64 = 145;

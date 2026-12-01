@@ -2130,6 +2130,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("mknodat", sys_mknodat),
     ("rename", sys_rename),
     ("symlink", sys_symlink),
+    ("symlinkat", sys_symlinkat),
     ("link", sys_link),
     ("sync", sys_sync),
     ("rmdir", sys_rmdir),
@@ -2209,6 +2210,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("mknodat", sys_mknodat),
     ("rename", sys_rename),
     ("symlink", sys_symlink),
+    ("symlinkat", sys_symlinkat),
     ("rmdir", sys_rmdir),
     ("unlink", sys_unlink),
     ("unlinkat", sys_unlinkat),
@@ -7913,6 +7915,57 @@ fn sys_symlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
         return Some(TrapOutcome::Handled);
     };
     Some(match polyisa_host::symlink(&old_path, &new_path) {
+        Ok(()) => {
+            set64(env, Gpr(0), 0);
+            TrapOutcome::Handled
+        }
+        Err(e) => {
+            let no = match e.kind() {
+                std::io::ErrorKind::NotFound => ENOENT,
+                std::io::ErrorKind::AlreadyExists => 17,
+                std::io::ErrorKind::PermissionDenied => EACCES,
+                _ => EINVAL,
+            };
+            set64(env, Gpr(0), cx.neg(no));
+            TrapOutcome::Handled
+        }
+    })
+}
+
+fn sys_symlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // symlinkat(target, newdirfd, linkpath)。指し先は verbatim に保ち、
+    // リンクの作成先だけ newdirfd を基点に解決する。現行の libc は
+    // symlink を symlinkat で出すのでこちらが主経路（入れ子で
+    // polyisa_host::symlink が失敗していた）。
+    sys.ensure_cwd();
+    let root = sys.guest_root.clone();
+    let target_addr = get64(env, cx.r_a);
+    let newdirfd = get64(env, cx.r_b);
+    let link_addr = get64(env, cx.r_c);
+    let target = match guest_c_string(env, target_addr) {
+        Some(p) => p,
+        None => return Some(TrapOutcome::Unimplemented),
+    };
+    let link = match guest_c_string(env, link_addr) {
+        Some(p) => p,
+        None => return Some(TrapOutcome::Unimplemented),
+    };
+    let base = if cx.is_at_fdcwd(newdirfd) {
+        sys.cwd.clone()
+    } else {
+        match sys.fds.borrow().path_of(newdirfd as u32) {
+            Some(p) => p.to_string(),
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let Some(link) = crate::x86::resolve_guest_path(&root, &base, &link) else {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    };
+    Some(match polyisa_host::symlink(&target, &link) {
         Ok(()) => {
             set64(env, Gpr(0), 0);
             TrapOutcome::Handled
