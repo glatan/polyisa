@@ -21094,6 +21094,7 @@ fn run_image_x86_64_impl(
     let mut jit_stats: Option<(usize, u64, u64, u64, u64, u64)> = None;
     let mut jit_sec_stats = (0u64, 0u64);
     let mut jit_sec_entries = 0usize;
+    let mut jit_sec_evicted = 0u64;
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
         run_mode_x32_ex(&mut env, entry as u32, sys, x86_step_limit(), feats, params)
@@ -21121,6 +21122,7 @@ fn run_image_x86_64_impl(
                 ));
                 jit_sec_stats = jit.sec_stats();
                 jit_sec_entries = jit.sec_entries();
+                jit_sec_evicted += jit.sec_evicted();
                 eprintln!(
                     "stats: chains={} avg_len={:.2}",
                     jit.chains(),
@@ -21168,7 +21170,7 @@ fn run_image_x86_64_impl(
             );
             let (hit, miss) = jit_sec_stats;
             eprintln!(
-                "stats: jit_sec hit={hit} miss={miss} entries={}",
+                "stats: jit_sec hit={hit} miss={miss} entries={} evicted={jit_sec_evicted}",
                 jit_sec_entries
             );
             eprintln!(
@@ -21179,6 +21181,17 @@ fn run_image_x86_64_impl(
                 "stats: prof_compile ticks={} count={}",
                 polyisa_jit::PROF_COMPILE_TICKS.load(core::sync::atomic::Ordering::Relaxed),
                 polyisa_jit::PROF_COMPILE_COUNT.load(core::sync::atomic::Ordering::Relaxed)
+            );
+            eprintln!(
+                "stats: prof_compile_phases pass1={} pass2={} mem={}",
+                polyisa_jit::PROF_C_PASS1.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_C_PASS2.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_C_MEM.load(core::sync::atomic::Ordering::Relaxed)
+            );
+            eprintln!(
+                "stats: ir_ops={} h_ops={}",
+                polyisa_jit::PROF_IR_OPS.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_IR_HOPS.load(core::sync::atomic::Ordering::Relaxed)
             );
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {

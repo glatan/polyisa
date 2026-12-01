@@ -236,6 +236,14 @@ struct Sec {
     gs: Option<u64>,
     /// ブロックの guest 命令数。
     insns: u32,
+    /// 再利用された回数。一度も再利用されていないエントリは
+    /// プロセス終了や単発ブロックで死んでいる可能性が高く、
+    /// 上限到達時の eviction 対象にする。
+    hits: u32,
+    /// 挿入後まだ掃除世代を経ていない。若いエントリは hit していなくても
+    /// 1 回の掃除までは生き残る（挿入直後に再利用機会が来る前に
+    /// 掃除で消えるのを防ぐ）。
+    young: bool,
     /// 記録結果。機械語の再利用が効かない下位経路（IR 解釈）や
     /// verify の keep 用に残す。コンパイル済みになったら verify
     /// 以外では捨ててエントリを軽くする。`ircache`/`blocks` と
@@ -266,6 +274,10 @@ pub struct Jit {
     /// secondary のヒット/ミス（POLYISA_STATS 出力用）。
     sec_hit: u64,
     sec_miss: u64,
+    /// 一度も hit していないエントリ数。eviction の可否判断に使う。
+    sec_unhit: usize,
+    /// eviction で掃除したエントリ数（POLYISA_STATS 出力用）。
+    sec_evicted: u64,
     /// 直近に実行したブロックの guest 命令数。連鎖の量子計算に使う。
     cur_insns: u32,
     /// まだコンパイルしていない入口の呼び出し数。
@@ -323,6 +335,8 @@ impl Jit {
             sec_len: 0,
             sec_hit: 0,
             sec_miss: 0,
+            sec_unhit: 0,
+            sec_evicted: 0,
             cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
@@ -409,6 +423,11 @@ impl Jit {
 
     /// secondary cache のヒット/ミス回数。
     #[must_use]
+    /// eviction で掃除したエントリ数。
+    pub fn sec_evicted(&self) -> u64 {
+        self.sec_evicted
+    }
+
     pub fn sec_stats(&self) -> (u64, u64) {
         (self.sec_hit, self.sec_miss)
     }
@@ -619,6 +638,13 @@ impl Jit {
             }
         }
         if let Some((ck, i)) = sec {
+            {
+                let e = &mut self.secondary.get_mut(&ck).expect("sec_find が返した鍵")[i];
+                if e.hits == 0 {
+                    self.sec_unhit -= 1;
+                }
+                e.hits += 1;
+            }
             let e = &self.secondary.get(&ck).expect("sec_find が返した鍵")[i];
             if let Some(c) = &e.code {
                 // 機械語ごと再利用: 記録も翻訳も飛ばして fast cache に載せる。
@@ -698,6 +724,20 @@ impl Jit {
         // だけ。verify 中は連結しないので従来形でよい。
         let mc = self.mc && !self.verify && !verify_enabled();
         let ct0 = unsafe { core::arch::x86_64::_rdtsc() };
+        PROF_IR_OPS.fetch_add(r.ir.ops.len() as u64, core::sync::atomic::Ordering::Relaxed);
+        PROF_IR_HOPS.fetch_add(
+            r.ir.ops
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        *i,
+                        polyisa_ir::Inst::Get { off, .. } | polyisa_ir::Inst::Set { off, .. }
+                        if (40..72).contains(off)
+                    )
+                })
+                .count() as u64,
+            core::sync::atomic::Ordering::Relaxed,
+        );
         let cres = backend::compile_opts(&r, mc);
         let ct1 = unsafe { core::arch::x86_64::_rdtsc() };
         PROF_COMPILE_TICKS.fetch_add(ct1 - ct0, core::sync::atomic::Ordering::Relaxed);
@@ -770,7 +810,33 @@ impl Jit {
         code: Option<std::rc::Rc<backend::Compiled>>,
     ) {
         if self.sec_len >= sec_cap() {
-            return;
+            // 一度も再利用されていないエントリを掃除して空きを作る。
+            // 再利用実績のあるエントリは残す。全部が hit 済みなら
+            // 働いているキャッシュなので挿入を諦める（cap が実質的な
+            // 作業集合を表している）。
+            // 掃除は全走査なので、たまった未 hit が少ないうちは
+            // 挿入を諦めて償却する（最悪ケースで insert ごとの
+            // 全走査になるのを防ぐ）。
+            if self.sec_unhit < sec_cap() / 8 {
+                return;
+            }
+            let mut freed = 0usize;
+            let keys: Vec<u64> = self.secondary.keys().copied().collect();
+            for k in keys {
+                let v = self.secondary.get_mut(&k).expect("収集した鍵");
+                let before = v.len();
+                v.retain(|e| e.hits > 0 || e.young);
+                freed += before - v.len();
+                for e in v.iter_mut() {
+                    e.young = false;
+                }
+                if v.is_empty() {
+                    self.secondary.remove(&k);
+                }
+            }
+            self.sec_len -= freed;
+            self.sec_evicted += freed as u64;
+            self.sec_unhit = 0;
         }
         let Some(hash) = hash_fetch(&b.mem, pc, rec.fall) else {
             return;
@@ -784,10 +850,13 @@ impl Jit {
             fs: su.fs,
             gs: su.gs,
             insns: rec.insns,
+            hits: 0,
+            young: true,
             rec: keep_rec.then(|| std::rc::Rc::clone(rec)),
             code,
         });
         self.sec_len += 1;
+        self.sec_unhit += 1;
     }
 
     /// 記録したブロックを IR 解釈で走らせる。
@@ -808,7 +877,14 @@ pub static PROF_GUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 
 /// compile_opts に費やした rdtsc 総数と回数(診断)。
 pub static PROF_COMPILE_TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_C_PASS1: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_C_PASS2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_C_MEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static PROF_COMPILE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 計測用: コンパイルした IR の総 op 数と h[] 領域への Get/Set 数。
+pub static PROF_IR_OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_IR_HOPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

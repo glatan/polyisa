@@ -138,6 +138,7 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     // スロットが一度も読まれない値を洗い出す。ストアの有無は
     // キャッシュの状態遷移に影響しないので、パス 2 と同じ
     // シミュレーションになる。
+    let t0 = unsafe { core::arch::x86_64::_rdtsc() };
     let deadstore = if std::env::var_os("POLYISA_JIT_NODEADSTORE").is_some() {
         None
     } else {
@@ -149,11 +150,13 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
         }
         Some(ds)
     };
+    let t1 = unsafe { core::arch::x86_64::_rdtsc() };
     let mut g = Gen::new(rec);
     g.deadstore = deadstore.clone();
     g.e.deadstore = deadstore;
     g.chain = chain;
     let code = g.build();
+    let t2 = unsafe { core::arch::x86_64::_rdtsc() };
     if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
         use std::io::Write as _;
         let mut f = std::fs::OpenOptions::new()
@@ -167,6 +170,10 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     let mut mem = ExecMem::new(code.len().max(64))?;
     mem.write(&code)?;
     let mem = mem.finalize()?;
+    let t3 = unsafe { core::arch::x86_64::_rdtsc() };
+    crate::PROF_C_PASS1.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+    crate::PROF_C_PASS2.fetch_add(t2 - t1, core::sync::atomic::Ordering::Relaxed);
+    crate::PROF_C_MEM.fetch_add(t3 - t2, core::sync::atomic::Ordering::Relaxed);
     Some(Compiled {
         mem,
         chain_off: g.chain_off,
