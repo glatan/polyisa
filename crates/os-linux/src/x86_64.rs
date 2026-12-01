@@ -86,6 +86,7 @@ pub const CHOWN: u64 = 92;
 pub const FCHOWN: u64 = 93;
 pub const LCHOWN: u64 = 94;
 pub const FCHMODAT: u64 = 268;
+pub const FCHMODAT2: u64 = 452;
 pub const UMASK: u64 = 95;
 pub const FTRUNCATE: u64 = 77;
 pub const FALLOCATE: u64 = 285;

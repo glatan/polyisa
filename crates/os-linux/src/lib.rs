@@ -480,6 +480,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_64::FCHOWN => Some("fchown"),
             x86_64::LCHOWN => Some("lchown"),
             x86_64::FCHMODAT => Some("fchmodat"),
+            x86_64::FCHMODAT2 => Some("fchmodat2"),
             x86_64::UMASK => Some("umask"),
             x86_64::FTRUNCATE => Some("ftruncate"),
             x86_64::FALLOCATE => Some("fallocate"),

@@ -2151,6 +2151,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("fchown", sys_fchown),
     ("lchown", sys_lchown),
     ("fchmodat", sys_fchmodat),
+    ("fchmodat2", sys_fchmodat),
     ("umask", sys_umask),
     ("fcntl", sys_fcntl),
     ("brk", sys_brk),
