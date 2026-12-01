@@ -65,6 +65,10 @@ pub type BlockFn = unsafe extern "sysv64" fn(*mut RtCtx);
 /// コンパイル済みブロック。`mem` は RX のコード領域。
 pub struct Compiled {
     mem: polyisa_host::exec_mem::FinalMem,
+    /// chain entry（entry1）のオフセット。0 なら連結非対応のブロック。
+    chain_off: u32,
+    /// chain entry 経由で入るのに必要なフレームのバイト数。
+    req_frame: u32,
 }
 
 impl Compiled {
@@ -78,10 +82,27 @@ impl Compiled {
         let f: BlockFn = unsafe { core::mem::transmute(self.mem.ptr()) };
         unsafe { f(ctx) };
     }
+
+    /// chain entry の番地。連結非対応なら `None`。
+    /// entry1 は push・rsp 確保・ctx/state の読み込みを飛ばし、
+    /// 呼び出し元のフレーム・rbx/rbp を共有して本体に入る。
+    #[must_use]
+    pub fn chain_addr(&self) -> Option<usize> {
+        (self.chain_off != 0).then(|| self.mem.ptr() as usize + self.chain_off as usize)
+    }
+
+    /// chain entry が要求するフレームサイズ。
+    #[must_use]
+    pub fn req_frame(&self) -> u32 {
+        self.req_frame
+    }
 }
 
 /// `Recorded` を機械語にする。実行可能メモリが取れなければ `None`。
-pub fn compile(rec: &Recorded) -> Option<Compiled> {
+/// `chain` が立つとブロックは
+/// 共通 ABI（r12-r15 常時退避・chain_sp/chain_frame 公開・Next 出口の
+/// hook 呼び出し）で生成され、`chain_addr` が有効になる。
+pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     // パス 1: 捨て emission でキャッシュシミュレーションを回し、
     // スロットが一度も読まれない値を洗い出す。ストアの有無は
     // キャッシュの状態遷移に影響しないので、パス 2 と同じ
@@ -100,6 +121,7 @@ pub fn compile(rec: &Recorded) -> Option<Compiled> {
     let mut g = Gen::new(rec);
     g.deadstore = deadstore.clone();
     g.e.deadstore = deadstore;
+    g.chain = chain;
     let code = g.build();
     if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
         use std::io::Write as _;
@@ -114,7 +136,11 @@ pub fn compile(rec: &Recorded) -> Option<Compiled> {
     let mut mem = ExecMem::new(code.len().max(64))?;
     mem.write(&code)?;
     let mem = mem.finalize()?;
-    Some(Compiled { mem })
+    Some(Compiled {
+        mem,
+        chain_off: g.chain_off,
+        req_frame: g.frame as u32,
+    })
 }
 
 /// 値レジスタキャッシュに使うスクラッチレジスタ。
@@ -163,6 +189,11 @@ struct Gen<'a> {
     escaped: Vec<bool>,
     /// パス 2 で使う除去計画。None ならパス 1（記録のみ）。
     deadstore: Option<Vec<bool>>,
+    /// 機械連結対応の共通 ABI で生成するか。立つと push/pop が
+    /// 常に 6 個、epilogue は chain_sp 復元、Next 出口は hook 呼び出し。
+    chain: bool,
+    /// chain entry（entry1）のオフセット。0=連結非対応。
+    chain_off: u32,
 }
 
 /// エミッタ。
@@ -546,6 +577,11 @@ impl Em {
         let p = self.pos();
         self.i32(0);
         p
+    }
+    /// `jmp rax`。
+    fn jmp_rax(&mut self) {
+        self.u8(0xFF);
+        self.u8(0xE0);
     }
     /// `call rax`。
     fn call_rax(&mut self) {
@@ -990,6 +1026,8 @@ impl Gen<'_> {
             slotread: vec![false; rec.ir.wids.len()],
             escaped: scan_escape(&rec.ir),
             deadstore: None,
+            chain: false,
+            chain_off: 0,
         }
     }
 
@@ -1001,8 +1039,9 @@ impl Gen<'_> {
         self.e.push(RBX);
         self.e.push(RBP);
         // r12-r15 はフィールドキャッシュ専用。キャッシュが無い
-        // ブロックでは退避自体を省く。
-        let use_hi = !self.cache.is_empty();
+        // ブロックでは退避自体を省く。連結対応では push/pop を chain
+        // 頭と末端で一致させる必要があるため常に退避する。
+        let use_hi = !self.cache.is_empty() || self.chain;
         if use_hi {
             self.e.push(R12);
             self.e.push(R13);
@@ -1011,7 +1050,16 @@ impl Gen<'_> {
         }
         self.e.mov_rr(RBX, RDI);
         self.e.mov_rm(RBP, RBX, coff!(state));
+        if self.chain {
+            // 連結中は entry1 がこれらを読み飛ばすため、復元に要る
+            // 情報を ctx に公開する。chain_sp は push 直後の値。
+            self.e.mov_mr(RBX, coff!(chain_sp), RSP);
+            self.st_ctx_imm(coff!(chain_frame), u64::from(self.frame as u32));
+        }
         self.sub_rsp();
+        // chain entry: rbx=ctx・rbp=state・フレーム確保済みで入れる
+        // 入口。chain 頭が push したレジスタはそのまま使い回す。
+        self.chain_off = u32::try_from(self.e.pos()).unwrap_or(0) * u32::from(self.chain);
         // ctrl = fall
         self.e.mov_ri(RAX, self.rec.fall);
         self.e.mov_mr(RSP, 0, RAX);
@@ -1022,11 +1070,45 @@ impl Gen<'_> {
         let ops = self.rec.ir.ops.clone();
         self.gen_ops(&ops);
         // フォールスルー出口。pc = ctrl, next = ctrl, code = 0。
-        self.e.mov_rm(RAX, RSP, 0);
-        self.e.mov_mr(RBX, coff!(pc), RAX);
-        self.e.mov_mr(RBX, coff!(next), RAX);
-        self.e.mov_ri(RAX, 0);
-        self.e.mov_mr(RBX, coff!(code), RAX);
+        if self.chain {
+            // 機械連結: dirty フィールドを state へ戻し（連結先が
+            // r12-r15 を自前のフィールドで読み直すため）、pc を書いて
+            // から hook を呼ぶ。連結先の chain entry が返れば直接
+            // jmp し、0 なら従来どおりホストへ戻る。
+            for (i, ((off, w), r)) in self.cache.clone().iter().enumerate() {
+                if self.dirty[i] {
+                    self.e.store(RBP, *off as i32, *r, *w);
+                }
+            }
+            self.e.mov_rm(RAX, RSP, 0);
+            self.e.mov_mr(RBX, coff!(pc), RAX);
+            self.e.mov_rm(RAX, RBX, coff!(chain_hook));
+            self.e.test_rr(RAX, RAX);
+            let miss1 = self.e.jcc(0x4); // jz: hook なし
+            self.e.cmp8_m(RBX, coff!(invalidate));
+            let miss2 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
+            self.e.mov_rr(RDI, RBX);
+            self.e.mov_rm(RSI, RSP, 0);
+            self.e.call_rax();
+            self.e.test_rr(RAX, RAX);
+            let miss3 = self.e.jcc(0x4); // jz: 連結不可
+            self.e.jmp_rax();
+            // miss 退路: pc は書き済み、next = ctrl, code = 0。
+            let miss = self.e.pos();
+            self.e.patch_to(miss1, miss);
+            self.e.patch_to(miss2, miss);
+            self.e.patch_to(miss3, miss);
+            self.e.mov_rm(RAX, RSP, 0);
+            self.e.mov_mr(RBX, coff!(next), RAX);
+            self.e.mov_ri(RAX, 0);
+            self.e.mov_mr(RBX, coff!(code), RAX);
+        } else {
+            self.e.mov_rm(RAX, RSP, 0);
+            self.e.mov_mr(RBX, coff!(pc), RAX);
+            self.e.mov_mr(RBX, coff!(next), RAX);
+            self.e.mov_ri(RAX, 0);
+            self.e.mov_mr(RBX, coff!(code), RAX);
+        }
         // エピローグ。汚れた固定レジスタを状態へ戻す。
         let epi = self.e.pos();
         for p in core::mem::take(&mut self.epi) {
@@ -1037,7 +1119,13 @@ impl Gen<'_> {
                 self.e.store(RBP, *off as i32, *r, *w);
             }
         }
-        self.add_rsp();
+        if self.chain {
+            // 連結中はフレームが chain 頭のものなので、自前の
+            // frame ではなく退避した rsp へ戻る。
+            self.e.mov_rm(RSP, RBX, coff!(chain_sp));
+        } else {
+            self.add_rsp();
+        }
         if use_hi {
             self.e.pop(R15);
             self.e.pop(R14);

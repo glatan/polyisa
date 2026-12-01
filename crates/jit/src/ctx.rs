@@ -33,6 +33,22 @@ pub struct RtCtx {
     pub invalidate: u64,
     /// メモリの shadow TLB の先頭。load の高速経路が直接引く。
     pub tlb_base: u64,
+    /// 連結フック（`fn(*mut RtCtx, pc) -> entry1 or 0`）。0 なら連結しない。
+    /// 生成コードは Next 出口でこれを呼び、0 以外なら返った番地へ
+    /// 直接 jmp する（遷移でホストへ帰らない機械連結）。
+    pub chain_hook: usize,
+    /// `chain_hook` の読む不透明データ。`Jit` が ChainScope を指す。
+    pub chain_data: usize,
+    /// 連鎖の頭が push 直後に退避した rsp。epilogue はここから戻す。
+    pub chain_sp: u64,
+    /// 現在のフレームのバイト数。連結先はこれ以下を要求する。
+    pub chain_frame: u64,
+    /// この連鎖で消費した guest 命令数。フックが遷移ごとに加算する。
+    pub chain_insns: u64,
+    /// 連鎖の命令数上限（software 連結の量子と同じ）。
+    pub chain_budget: u64,
+    /// フック経由で実行したブロック数（`ran` 統計への加算用）。
+    pub chain_ran: u64,
 }
 
 /// 例外を起こした命令の情報を `RtCtx` に書く。

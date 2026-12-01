@@ -50,10 +50,20 @@ mod backend {
         /// # 安全性
         /// `Compiled` を得る経路がない。
         pub unsafe fn call(&self, _ctx: *mut RtCtx) {}
+
+        /// 実体がないため常に `None`。
+        pub fn chain_addr(&self) -> Option<usize> {
+            None
+        }
+
+        /// 実体がないため 0。
+        pub fn req_frame(&self) -> u32 {
+            0
+        }
     }
 
     /// 対応ホストのバックエンドがないため常に `None`。
-    pub fn compile(_rec: &Recorded) -> Option<Compiled> {
+    pub fn compile_opts(_rec: &Recorded, _chain: bool) -> Option<Compiled> {
         None
     }
 }
@@ -272,6 +282,12 @@ pub struct Jit {
     /// モード。env の POLYISA_JIT_VERIFY はプロセス全体に効くが、
     /// これはインスタンス単位で、テストが明示的に有効化するためのもの。
     verify: bool,
+    /// 機械連結: Next 出口でホストへ戻らず、生成コードから hook を
+    /// 呼んで連結先ブロックの chain entry へ直接 jmp する。
+    /// POLYISA_JIT_MC で初期化し、`set_mc` で切り替える。
+    mc: bool,
+    /// 機械連結（hook）で実行したブロックの累計。
+    mc_ran: u64,
 }
 
 impl Default for Jit {
@@ -305,6 +321,8 @@ impl Jit {
             ircache: FastMap::default(),
             ninv: 0,
             verify: false,
+            mc: mc_enabled(),
+            mc_ran: 0,
         }
     }
 
@@ -328,6 +346,19 @@ impl Jit {
         if on {
             VERIFY_GLOBAL.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// 機械連結を切り替える。連結対応の ABI はコンパイル時に決まる
+    /// ため、有効化後にコンパイルされるブロックから chain entry を
+    /// 持つ。verify 有効時は実行側の条件で連結しない。
+    pub fn set_mc(&mut self, on: bool) {
+        self.mc = on;
+    }
+
+    /// 機械連結（hook 経由の直接 jmp）で実行したブロックの累計。
+    #[must_use]
+    pub fn mc_ran(&self) -> u64 {
+        self.mc_ran
     }
 
     /// コンパイル済みブロック数。
@@ -379,10 +410,13 @@ impl Jit {
     /// 入口の命令が記録できないときは `None`（呼び出し側はインタプリタ
     /// で 1 命令進める）。
     ///
-    /// 連結は lookup ベースのソフトウェア連結で、ターゲットごとに
-    /// key を計算し直すので fs/gs ベースの変化にも正しい。上限は
-    /// preemption と step 予算の粒度を保つためのもので、スピンする
-    /// ブロック（自己ループ）でも連結が永久に回らないようにする。
+    /// 連結は lookup ベース。機械連結（`set_mc`/POLYISA_JIT_MC）では
+    /// 生成コードが Next 出口から hook を呼び、連結先の chain entry
+    /// へホストを介さず直接 jmp する。どちらの経路でもターゲット
+    /// ごとに key を計算し直すので fs/gs ベースの変化にも正しい。
+    /// 上限は preemption と step 予算の粒度を保つためのもので、
+    /// スピンするブロック（自己ループ）でも連結が永久に回らない
+    /// ようにする。
     pub fn exec_block<T: Translate>(
         &mut self,
         b: &mut InterpBackend,
@@ -390,8 +424,6 @@ impl Jit {
         pc: u64,
     ) -> Option<(BlockExit, u64)> {
         self.chains += 1;
-        let first = self.exec_one(b, t, pc)?;
-        let mut exit = first;
         // 連鎖の予算は guest 命令数で計る。ブロック数だと最大 16 命令の
         // ブロックが 512 連なって scheduler の量子を大きく破壊するので
         // 実命令数に比例させる。既定は 512 命令。
@@ -399,10 +431,31 @@ impl Jit {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(512);
-        let mut total = u64::from(self.cur_insns.max(1));
         // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
         let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
         let prof = std::env::var_os("POLYISA_JIT_PROF").is_some();
+        // 機械連結の状態。verify 中は hook を立てず、ブロック単位の
+        // 照合を守る（X4: verify 有効時は chain 無効化の約束）。
+        let scope = ChainScope {
+            blocks: &raw const self.blocks,
+            t,
+        };
+        let mut chain =
+            (self.mc && !nochain && !verify_enabled() && !self.verify).then(|| ChainIo {
+                hook: chain_lookup::<T> as *const () as usize,
+                data: core::ptr::from_ref(&scope) as usize,
+                budget,
+                insns: 0,
+                ran: 0,
+            });
+        let first = self.exec_one(b, t, pc, &mut chain)?;
+        let mut exit = first;
+        // total は guest 命令数。機械連結の内側で消費した分は
+        // ctx.chain_insns 経由で ch.insns に戻る。
+        let mut total = match &chain {
+            Some(ch) if ch.insns != 0 => ch.insns,
+            _ => u64::from(self.cur_insns.max(1)),
+        };
         while total < budget && !nochain {
             let BlockExit::Next(target) = exit else {
                 break;
@@ -412,28 +465,37 @@ impl Jit {
                 break;
             };
             let insns = *insns;
-            if prof {
+            // シード = このブロックを含めた累計。連結が内側で伸びた分は
+            // 戻り値として上書きされる。
+            if let Some(ch) = chain.as_mut() {
+                ch.insns = total + u64::from(insns.max(1));
+            }
+            let (x, inv) = if prof {
                 unsafe {
                     let t0 = core::arch::x86_64::_rdtsc();
-                    let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
+                    let r = run_verified(b, c, keep.as_deref(), self.verify, &mut chain);
                     let t1 = core::arch::x86_64::_rdtsc();
                     PROF_GUEST.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
-                    self.ran += 1;
-                    total += u64::from(insns.max(1));
-                    if inv {
-                        self.invalidate();
-                    }
-                    exit = x;
+                    r
                 }
             } else {
-                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
-                self.ran += 1;
-                total += u64::from(insns.max(1));
-                if inv {
-                    self.invalidate();
-                }
-                exit = x;
+                run_verified(b, c, keep.as_deref(), self.verify, &mut chain)
+            };
+            self.ran += 1;
+            total = match &chain {
+                Some(ch) => ch.insns,
+                None => total + u64::from(insns.max(1)),
+            };
+            if inv {
+                self.invalidate();
             }
+            exit = x;
+        }
+        if let Some(ch) = chain {
+            // 機械連結で実行したブロックも ran に数える
+            // （avg_len = ran/chains が実連鎖長を映すように）。
+            self.ran += ch.ran;
+            self.mc_ran += ch.ran;
         }
         Some((exit, total))
     }
@@ -444,6 +506,7 @@ impl Jit {
         b: &mut InterpBackend,
         t: &T,
         pc: u64,
+        chain: &mut Option<ChainIo>,
     ) -> Option<BlockExit> {
         let key = t.key(b, pc);
         if self.cold.contains(&key) {
@@ -468,7 +531,10 @@ impl Jit {
         }
         if let Some((c, keep, insns)) = self.blocks.get(&key) {
             self.cur_insns = *insns;
-            let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
+            if let Some(ch) = chain.as_mut() {
+                ch.insns = u64::from(self.cur_insns.max(1));
+            }
+            let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
             self.ran += 1;
             if chain_measure_enabled()
                 && let BlockExit::Next(target) = x
@@ -508,7 +574,10 @@ impl Jit {
                 self.cur_insns = insns;
                 self.blocks.insert(key, (c, keep, insns));
                 let (c, keep, _) = self.blocks.get(&key).expect("直前に挿入");
-                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
+                if let Some(ch) = chain.as_mut() {
+                    ch.insns = u64::from(insns.max(1));
+                }
+                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -568,7 +637,10 @@ impl Jit {
                 }
             },
         };
-        match backend::compile(&r) {
+        // 機械連結対応でコンパイルするのは実行側でも連結し得るとき
+        // だけ。verify 中は連結しないので従来形でよい。
+        let mc = self.mc && !self.verify && !verify_enabled();
+        match backend::compile_opts(&r, mc) {
             Some(c) => {
                 let c = std::rc::Rc::new(c);
                 if let Some(ck) = ck {
@@ -596,7 +668,10 @@ impl Jit {
                 let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 let keep = keep.clone();
                 let c = &self.blocks.get(&key).expect("直前に挿入").0;
-                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
+                if let Some(ch) = chain.as_mut() {
+                    ch.insns = u64::from(r.insns.max(1));
+                }
+                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -704,9 +779,10 @@ fn run_verified(
     c: &backend::Compiled,
     ir: Option<&polyisa_ir::Recorded>,
     fail: bool,
+    chain: &mut Option<ChainIo>,
 ) -> (BlockExit, bool) {
     let Some(rec) = ir else {
-        return call_block(b, c);
+        return call_block(b, c, chain);
     };
     // Store を含むブロックは照合できない: compiled の store がメモリを
     // 変えたあと IR 解釈が同じ番地を読むと入力がずれる。load-only の
@@ -816,7 +892,7 @@ fn run_verified(
             }
         }
     };
-    let (x, inv) = call_block(b, c);
+    let (x, inv) = call_block(b, c, &mut None);
     polyisa_ir::exec::MEMLOG.with(|l| l.borrow_mut().clear());
     polyisa_ir::exec::MEMLOG_PRE.with(|l| l.borrow_mut().clear());
     let BlockExit::Next(mc_pc) = x else {
@@ -976,9 +1052,77 @@ fn run_verified(
     (x, inv)
 }
 
+/// `chain_hook` が触るもの。生成コードの実行中は読み出しだけを
+/// 行う（`blocks` への挿入・invalidate は呼び出しの合間にホスト側で
+/// 起こるので、実行中に参照するマップは不変）。
+struct ChainScope<T: Translate> {
+    blocks: *const FastMap<u64, BlockCell>,
+    t: *const T,
+}
+
+/// `exec_block` から生成コードへ渡す機械連結の状態。
+/// `insns` はこの呼び出しまでの累計 guest 命令数のシードで、
+/// `call_block` が ctx へ移し、連結した分を足して戻す。
+struct ChainIo {
+    /// `chain_lookup::<T>` の番地。0 なら生成コードは連結を試みない。
+    hook: usize,
+    /// `ChainScope<T>` へのポインタ。
+    data: usize,
+    /// 連鎖の命令数上限。
+    budget: u64,
+    /// シード → 戻りの累計 guest 命令数。
+    insns: u64,
+    /// hook 経由で実行したブロックの累計。
+    ran: u64,
+}
+
+/// Next 出口から生成コードが呼ぶ連結先探索。`pc` のブロックの
+/// chain entry を返し、連結できなければ 0 を返す。
+/// 完全鍵を毎回引くので世代・空間・fs/gs・モードの違いは lookup の
+/// 不命中として正しく処理される（遷移ごとの鍵検証を兼ねる）。
+///
+/// # 安全性
+/// `ctx` は生成コードの実行中だけ有効な `RtCtx` で、`ctx.chain_data`
+/// は呼び出し側が生かしている `ChainScope<T>` を指す。
+unsafe extern "sysv64" fn chain_lookup<T: Translate>(ctx: *mut RtCtx, pc: u64) -> u64 {
+    // SAFETY: 上記。hook は `call` でしか呼ばれず、ctx/backend は
+    // 生きたものを指す。
+    let ctx = unsafe { &mut *ctx };
+    ctx.pc = pc;
+    if ctx.invalidate != 0 {
+        return 0;
+    }
+    let sc = unsafe { &*(ctx.chain_data as *const ChainScope<T>) };
+    let b = unsafe { &mut *(ctx.backend as *mut InterpBackend) };
+    let key = unsafe { &*sc.t }.key(b, pc);
+    let Some((c, _, insns)) = unsafe { &*sc.blocks }.get(&key) else {
+        return 0;
+    };
+    let Some(addr) = c.chain_addr() else { return 0 };
+    // フレームは連結元のまま使い回すので、収まらないターゲットと
+    // 量子超過はホスト側のソフトウェア連結へ任せる。
+    if u64::from(c.req_frame()) > ctx.chain_frame || ctx.chain_insns >= ctx.chain_budget {
+        return 0;
+    }
+    ctx.chain_insns += u64::from((*insns).max(1));
+    ctx.chain_ran += 1;
+    addr as u64
+}
+
+/// POLYISA_JIT_MC: 機械連結（Next 出口でホストへ戻らず直接 jmp）。
+fn mc_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_MC").is_some())
+}
+
 /// コンパイル済みブロックを実行し、`RtCtx` の出口を `BlockExit` にする。
 /// 2 番目の返り値はブロックの破棄要求（コードのページへの書き込み）。
-fn call_block(b: &mut InterpBackend, c: &backend::Compiled) -> (BlockExit, bool) {
+fn call_block(
+    b: &mut InterpBackend,
+    c: &backend::Compiled,
+    chain: &mut Option<ChainIo>,
+) -> (BlockExit, bool) {
+    let ch = chain.as_mut();
     let mut ctx = RtCtx {
         backend: core::ptr::from_mut(b) as usize,
         state: b.state.as_mut_ptr() as usize,
@@ -991,10 +1135,21 @@ fn call_block(b: &mut InterpBackend, c: &backend::Compiled) -> (BlockExit, bool)
         exc_addr: 0,
         invalidate: 0,
         tlb_base: b.mem.jit_tlb_ptr() as u64,
+        chain_hook: ch.as_ref().map_or(0, |x| x.hook),
+        chain_data: ch.as_ref().map_or(0, |x| x.data),
+        chain_sp: 0,
+        chain_frame: 0,
+        chain_insns: ch.as_ref().map_or(0, |x| x.insns),
+        chain_budget: ch.as_ref().map_or(0, |x| x.budget),
+        chain_ran: 0,
     };
     // SAFETY: ctx はこの呼び出しの間だけ有効で、backend/state は
     // 生きた InterpBackend を指す。生成コードは ctx 経由だけが触る。
     unsafe { c.call(&mut ctx) };
+    if let Some(ch) = ch {
+        ch.insns = ctx.chain_insns;
+        ch.ran += ctx.chain_ran;
+    }
     let x = match ctx.code {
         0 => BlockExit::Next(ctx.pc),
         1 => BlockExit::Raise {
@@ -1052,10 +1207,10 @@ mod tests {
         want.set(StateRef::<W64>::from_offset(0), 3);
         let out = polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
         // 生成コード側。
-        let c = backend::compile(&rec).expect("コンパイルできる");
+        let c = backend::compile_opts(&rec, false).expect("コンパイルできる");
         let mut got = InterpBackend::new(64);
         got.set(StateRef::<W64>::from_offset(0), 3);
-        let (x, _inv) = call_block(&mut got, &c);
+        let (x, _inv) = call_block(&mut got, &c, &mut None);
         assert_eq!(
             got.get(StateRef::<W64>::from_offset(8)),
             want.get(StateRef::<W64>::from_offset(8)),
@@ -1086,9 +1241,9 @@ mod tests {
             ir: irb.ir,
             insns: 1,
         };
-        let c = backend::compile(&rec).expect("コンパイルできる");
+        let c = backend::compile_opts(&rec, false).expect("コンパイルできる");
         let mut b = InterpBackend::new(64);
-        let (x, _inv) = call_block(&mut b, &c);
+        let (x, _inv) = call_block(&mut b, &c, &mut None);
         match x {
             BlockExit::Raise { e, pc, next } => {
                 assert_eq!(e.kind, polyisa_sem::ExceptionKind::Undefined);
@@ -1157,11 +1312,11 @@ mod shift_tests {
         want.set(StateRef::<W64>::from_offset(0), data);
         want.set(StateRef::<W64>::from_offset(8), count);
         polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
-        let c = backend::compile(&rec).expect("コンパイルできる");
+        let c = backend::compile_opts(&rec, false).expect("コンパイルできる");
         let mut got = InterpBackend::new(64);
         got.set(StateRef::<W64>::from_offset(0), data);
         got.set(StateRef::<W64>::from_offset(8), count);
-        call_block(&mut got, &c);
+        call_block(&mut got, &c, &mut None);
         let wv = want.get(StateRef::<W64>::from_offset(16));
         let gv = got.get(StateRef::<W64>::from_offset(16));
         assert_eq!(
@@ -1541,10 +1696,10 @@ mod fuzz_tests {
                 }
                 eprintln!("fall={:#x}", rec.fall);
             }
-            let Some(c) = backend::compile(&rec) else {
+            let Some(c) = backend::compile_opts(&rec, false) else {
                 continue;
             };
-            let (got_out, _) = call_block(&mut got, &c);
+            let (got_out, _) = call_block(&mut got, &c, &mut None);
             // ctrl outcome の比較 — Branch の判定が一致するか
             let want_pc = match want_out {
                 polyisa_ir::IrOutcome::Next(pc) => pc,
@@ -1643,8 +1798,8 @@ mod width_torture_tests {
             got.set(StateRef::<W64>::from_offset(*off), *v);
         }
         let _ = polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
-        let c = backend::compile(&rec).expect("コンパイルできる");
-        let (x, _inv) = call_block(&mut got, &c);
+        let c = backend::compile_opts(&rec, false).expect("コンパイルできる");
+        let (x, _inv) = call_block(&mut got, &c, &mut None);
         assert!(matches!(x, BlockExit::Next(0x104)), "{x:?}");
         for off in [0usize, 8, 16, 24, 32, 40, 48, 56] {
             assert_eq!(
@@ -1750,5 +1905,711 @@ mod width_torture_tests {
             &[(0, 0xffff_ffff)],
         );
         assert_eq!(got.get(StateRef::<W64>::from_offset(8)), 111);
+    }
+}
+
+/// 機械連結（`set_mc`）の照合。連鎖全体を IR 解釈のオラクルと比べる:
+/// 同じ初期 state/memory から連鎖全体を走らせ、最終の
+/// state/memory/出口が一致することを見る。生成コードを実行するので
+/// バックエンドを持つホスト限定。
+#[cfg(all(test, unix, target_arch = "x86_64"))]
+mod chain_tests {
+    use super::*;
+    use polyisa_ir::{Inst, Ir, Wid};
+    use polyisa_mem::{Access, AccessKind, Align, Endian, Perms, VirtAddr};
+    use polyisa_sem::{ExceptionKind, GuestException};
+
+    /// pc だけで引く翻訳器。ブロックは `map` に置いた `Recorded`。
+    struct Tx {
+        map: HashMap<u64, Recorded>,
+    }
+
+    impl Translate for Tx {
+        fn key(&self, _b: &InterpBackend, pc: u64) -> u64 {
+            pc
+        }
+        fn record(&self, _b: &mut InterpBackend, entry: u64) -> Option<Recorded> {
+            self.map.get(&entry).cloned()
+        }
+    }
+
+    /// 何もしないで `fall` へ抜けるブロック。
+    fn blk_fall(entry: u64, fall: u64, insns: u32) -> Recorded {
+        Recorded {
+            entry,
+            fall,
+            ir: Ir::default(),
+            insns,
+        }
+    }
+
+    /// `state[off] = v` して `target` へ Jump するブロック。
+    fn blk_jmp(entry: u64, target: u64, off: u32, v: u64, insns: u32) -> Recorded {
+        Recorded {
+            entry,
+            fall: entry + 4,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Const {
+                        d: 0,
+                        w: Wid::W64,
+                        v: u128::from(v),
+                    },
+                    Inst::Set {
+                        off,
+                        w: Wid::W64,
+                        v: 0,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: u128::from(target),
+                    },
+                    Inst::Jump { v: 1 },
+                ],
+            },
+            insns,
+        }
+    }
+
+    /// Jit の連鎖と同じ規則で IR 解釈を回すオラクル: `pc` から map 上の
+    /// ブロックを順に実行し、最終の出口と消費した guest 命令数を返す。
+    /// `jit_run` と同じく、連鎖の予算は exec_block の区切りに過ぎず
+    /// 呼び出し側が次の exec_block で続けるため、予算では止めない。
+    fn oracle(b: &mut InterpBackend, tx: &Tx, mut pc: u64) -> (BlockExit, u64) {
+        let mut total = 0u64;
+        loop {
+            let Some(r) = tx.map.get(&pc) else {
+                return (BlockExit::Next(pc), total);
+            };
+            total += u64::from(r.insns.max(1));
+            match polyisa_ir::exec(&r.ir, b, r.fall) {
+                IrOutcome::Next(t) if tx.map.contains_key(&t) => pc = t,
+                o => return (o.into(), total),
+            }
+        }
+    }
+
+    /// exec_block を連鎖が切れるまで回す。map に無い番地・例外・
+    /// Unimpl で止まり、最終の出口と消費した命令数の合計を返す。
+    fn jit_run(jit: &mut Jit, tx: &Tx, b: &mut InterpBackend, mut pc: u64) -> (BlockExit, u64) {
+        let mut total = 0u64;
+        for _ in 0..64 {
+            let (x, n) = jit.exec_block(b, tx, pc).expect("記録できるブロック");
+            total += n;
+            match x {
+                BlockExit::Next(t) if tx.map.contains_key(&t) => pc = t,
+                x => return (x, total),
+            }
+        }
+        panic!("連鎖が止まらない");
+    }
+
+    /// 出口の一致（`BlockExit` には PartialEq がない）。
+    fn same_exit(a: &BlockExit, b: &BlockExit) -> bool {
+        match (a, b) {
+            (BlockExit::Next(x), BlockExit::Next(y)) => x == y,
+            (
+                BlockExit::Raise {
+                    e: e1,
+                    pc: p1,
+                    next: n1,
+                },
+                BlockExit::Raise {
+                    e: e2,
+                    pc: p2,
+                    next: n2,
+                },
+            ) => e1 == e2 && p1 == p2 && n1 == n2,
+            (BlockExit::Unimpl { pc: p1 }, BlockExit::Unimpl { pc: p2 }) => p1 == p2,
+            _ => false,
+        }
+    }
+
+    /// state・予約・fp フラグ・指定ページの中身が一致するか見る。
+    fn assert_same(want: &InterpBackend, got: &InterpBackend, pages: &[u64]) {
+        assert_eq!(got.state, want.state, "state");
+        assert_eq!(got.reservation, want.reservation, "reservation");
+        assert_eq!(got.fp_flags, want.fp_flags, "fp_flags");
+        for &p in pages {
+            let mut w = [0u8; 4096];
+            let mut g = [0u8; 4096];
+            want.mem
+                .read(VirtAddr(p), &mut w, Access::DATA_LE)
+                .expect("want page");
+            got.mem
+                .read(VirtAddr(p), &mut g, Access::DATA_LE)
+                .expect("got page");
+            assert_eq!(g, w, "page {p:#x}");
+        }
+    }
+
+    /// mc 有効の Jit（ブロックは初回からコンパイル）。
+    fn mc_jit() -> Jit {
+        let mut jit = Jit::new();
+        jit.set_threshold(1);
+        jit.set_mc(true);
+        jit
+    }
+
+    /// POLYISA_JIT_VERIFY が立つ環境では機械連結は設計上無効になる
+    /// （hook が立たずブロックも連結非対応で作られる）。「連結した」
+    /// ことの主張はその環境では落とす。オラクル照合自体は有効なまま。
+    fn chaining_possible() -> bool {
+        !verify_enabled()
+    }
+
+    /// 直線連結: A→B→C と機械連結で進み、未翻訳の番地で止まる。
+    /// 全体を IR オラクルと照合する。
+    #[test]
+    fn chain_basic_matches_oracle() {
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, blk_fall(0x200, 0x300, 2)),
+                (0x300, blk_jmp(0x300, 0x400, 8, 9, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // 連結先を全てコンパイル済みにするため1周回す。
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let mc0 = jit.mc_ran();
+        let (gx, gn) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, wn) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_eq!(gn, wn, "消費命令数");
+        assert_same(&want, &got, &[]);
+        // 少なくとも2ブロックは機械連結で実行されていること。
+        if chaining_possible() {
+            assert!(jit.mc_ran() >= mc0 + 2, "機械連結が発火していない");
+        }
+    }
+
+    /// 多形态: Jump のターゲットが state 依存。両方の行き先で
+    /// 連鎖全体を IR オラクルと照合する。
+    #[test]
+    fn chain_polymorphic_matches_oracle() {
+        // 0x100: v0 = Get(off0); Jump v0.
+        let head = Recorded {
+            entry: 0x100,
+            fall: 0x104,
+            ir: Ir {
+                wids: vec![Wid::W64],
+                ops: vec![
+                    Inst::Get {
+                        d: 0,
+                        off: 0,
+                        w: Wid::W64,
+                    },
+                    Inst::Jump { v: 0 },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, head),
+                (0x300, blk_jmp(0x300, 0x500, 8, 0x300, 1)),
+                (0x400, blk_jmp(0x400, 0x500, 8, 0x400, 1)),
+                (0x500, blk_fall(0x500, 0x600, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        // 両方の経路をコンパイル済みにする。
+        for &dst in &[0x300u64, 0x400] {
+            let mut warm = InterpBackend::new(64);
+            warm.state[..8].copy_from_slice(&dst.to_le_bytes());
+            let _ = jit_run(&mut jit, &tx, &mut warm, 0x100);
+        }
+        for &dst in &[0x300u64, 0x400] {
+            let mut got = InterpBackend::new(64);
+            got.state[..8].copy_from_slice(&dst.to_le_bytes());
+            let mc0 = jit.mc_ran();
+            let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+            let mut want = InterpBackend::new(64);
+            want.state[..8].copy_from_slice(&dst.to_le_bytes());
+            let (wx, _) = oracle(&mut want, &tx, 0x100);
+            assert!(same_exit(&gx, &wx), "dst {dst:#x}: {gx:?} vs {wx:?}");
+            assert_same(&want, &got, &[]);
+            if chaining_possible() {
+                assert!(jit.mc_ran() > mc0, "dst {dst:#x}: 機械連結が発火していない");
+            }
+        }
+    }
+
+    /// 連鎖の途中で例外: 先頭ブロックは継続し、2 番目で Raise。
+    /// 例外の情報と残った state が IR オラクルと一致すること。
+    #[test]
+    fn chain_raise_mid_matches_oracle() {
+        let e = GuestException {
+            kind: ExceptionKind::Protection,
+            code: 0xdead,
+            addr: None,
+            in_delay_slot: false,
+        };
+        let boom = Recorded {
+            entry: 0x200,
+            fall: 0x204,
+            ir: Ir {
+                wids: vec![],
+                ops: vec![Inst::Exit {
+                    e,
+                    pc: 0x200,
+                    next: 0x204,
+                }],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, boom),
+                (0x300, blk_fall(0x300, 0x400, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let mc0 = jit.mc_ran();
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+        if chaining_possible() {
+            assert!(jit.mc_ran() > mc0);
+        }
+    }
+
+    /// 連鎖の途中で Unimpl: 先頭は継続し、2 番目で Unimpl。
+    #[test]
+    fn chain_unimpl_mid_matches_oracle() {
+        let boom = Recorded {
+            entry: 0x200,
+            fall: 0x204,
+            ir: Ir {
+                wids: vec![],
+                ops: vec![Inst::Unimpl { pc: 0x200 }],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([(0x100, blk_jmp(0x100, 0x200, 0, 7, 1)), (0x200, boom)]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+    }
+
+    /// 連鎖の途中のメモリフォールト: 2 番目ブロックが未写像番地へ
+    /// store して PageFault で抜ける。例外アドレスも照合する。
+    #[test]
+    fn chain_fault_mid_matches_oracle() {
+        // 0x200: [0x9_0000] = 0x11 （未写像 → フォールト）。
+        let acc = Access {
+            endian: Endian::Le,
+            align: Align::Natural,
+            kind: AccessKind::DataWrite,
+        };
+        let boom = Recorded {
+            entry: 0x200,
+            fall: 0x204,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Const {
+                        d: 0,
+                        w: Wid::W64,
+                        v: 0x9_0000,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: 0x11,
+                    },
+                    Inst::Store {
+                        addr: 0,
+                        v: 1,
+                        w: Wid::W64,
+                        acc,
+                        pc: 0x200,
+                        next: 0x204,
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([(0x100, blk_jmp(0x100, 0x200, 0, 7, 1)), (0x200, boom)]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let mc0 = jit.mc_ran();
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+        if chaining_possible() {
+            assert!(jit.mc_ran() > mc0, "フォールトまで機械連結が発火していない");
+        }
+    }
+
+    /// 連鎖の途中でコードページへの書き込み: invalidate で連鎖を切り、
+    /// ホスト側が全キャッシュを破棄して再翻訳しても最終状態が合う。
+    #[test]
+    fn chain_invalidate_mid() {
+        // 0x100: [0x1_0000] = 1; Next 0x200。0x1_0000 は code 印付き。
+        let acc = Access {
+            endian: Endian::Le,
+            align: Align::Natural,
+            kind: AccessKind::DataWrite,
+        };
+        let writer = Recorded {
+            entry: 0x100,
+            fall: 0x200,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Const {
+                        d: 0,
+                        w: Wid::W64,
+                        v: 0x1_0000,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: 1,
+                    },
+                    Inst::Store {
+                        addr: 0,
+                        v: 1,
+                        w: Wid::W64,
+                        acc,
+                        pc: 0x100,
+                        next: 0x104,
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, writer),
+                (0x200, blk_jmp(0x200, 0x300, 0, 7, 1)),
+                (0x300, blk_fall(0x300, 0x400, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        got.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
+        // code 印を付けてから1周（コンパイル）してから本番。
+        got.mem.mark_code(VirtAddr(0x1_0000));
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        got.mem
+            .write(VirtAddr(0x1_0000), &[0u8; 8])
+            .expect("reset page");
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+
+        let mut want = InterpBackend::new(64);
+        want.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[0x1_0000]);
+    }
+
+    /// 連鎖内の LdRes → StCond: 予約がブロックを跨いで正しく残る。
+    #[test]
+    fn chain_reservation_matches_oracle() {
+        let acc_lr = Access {
+            endian: Endian::Le,
+            align: Align::Natural,
+            kind: AccessKind::LoadReserved,
+        };
+        let acc_sc = Access {
+            endian: Endian::Le,
+            align: Align::Natural,
+            kind: AccessKind::StoreConditional,
+        };
+        // 0x100: d0 = LdRes([0x1_0000]); state[0] = d0; Next 0x200。
+        let ldr = Recorded {
+            entry: 0x100,
+            fall: 0x200,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Const {
+                        d: 0,
+                        w: Wid::W64,
+                        v: 0x1_0000,
+                    },
+                    Inst::LdRes {
+                        d: 1,
+                        addr: 0,
+                        w: Wid::W64,
+                        acc: acc_lr,
+                        pc: 0x100,
+                        next: 0x104,
+                    },
+                    Inst::Set {
+                        off: 0,
+                        w: Wid::W64,
+                        v: 1,
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        // 0x200: d2 = StCond([0x1_0000], 0x55)（W1）;
+        // state[8] = d2 ? 1 : 0; Next 0x300。
+        let stc = Recorded {
+            entry: 0x200,
+            fall: 0x300,
+            ir: Ir {
+                wids: vec![Wid::W64, Wid::W64, Wid::W1, Wid::W64, Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Const {
+                        d: 0,
+                        w: Wid::W64,
+                        v: 0x1_0000,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: 0x55,
+                    },
+                    Inst::StCond {
+                        d: 2,
+                        addr: 0,
+                        v: 1,
+                        w: Wid::W64,
+                        acc: acc_sc,
+                        pc: 0x200,
+                        next: 0x204,
+                    },
+                    Inst::Const {
+                        d: 3,
+                        w: Wid::W64,
+                        v: 1,
+                    },
+                    Inst::Const {
+                        d: 4,
+                        w: Wid::W64,
+                        v: 0,
+                    },
+                    Inst::Sel {
+                        d: 5,
+                        c: 2,
+                        t: 3,
+                        f: 4,
+                        w: Wid::W64,
+                    },
+                    Inst::Set {
+                        off: 8,
+                        w: Wid::W64,
+                        v: 5,
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, ldr),
+                (0x200, stc),
+                (0x300, blk_fall(0x300, 0x400, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        got.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
+        got.mem.write(VirtAddr(0x1_0000), &[7u8; 8]).unwrap();
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        // 本番: 予約を初期状態へ戻してから機械連結で回す。
+        got.state.fill(0);
+        got.reservation = polyisa_mem::Reservation::empty();
+        got.mem.write(VirtAddr(0x1_0000), &[7u8; 8]).unwrap();
+        let mc0 = jit.mc_ran();
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+
+        let mut want = InterpBackend::new(64);
+        want.mem.map(VirtAddr(0x1_0000), 1, Perms::RW).unwrap();
+        want.mem.write(VirtAddr(0x1_0000), &[7u8; 8]).unwrap();
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[0x1_0000]);
+        if chaining_possible() {
+            assert!(jit.mc_ran() > mc0);
+        }
+    }
+
+    /// 命令数予算: 100 命令のブロック 8 個は 512 で 6 個目までしか
+    /// 連鎖しない。途中で切れたところから host 側が再開して全体は
+    /// オラクルと一致する。
+    #[test]
+    fn chain_budget_matches_oracle() {
+        let mut map = HashMap::new();
+        for i in 0..8u64 {
+            let pc = 0x100 + i * 0x100;
+            map.insert(pc, blk_fall(pc, pc + 0x100, 100));
+        }
+        let tx = Tx { map };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // 全ブロックをコンパイル済みにする。
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+
+        // 本番: 1 回の exec_block で 0x100 から 0x600 まで進み、
+        // 予算で Next(0x700) を返すはず（600 >= 512 で hook が切る）。
+        let mc0 = jit.mc_ran();
+        let (x, n) = jit.exec_block(&mut got, &tx, 0x100).unwrap();
+        assert!(matches!(x, BlockExit::Next(0x700)), "{x:?}");
+        assert_eq!(n, 600);
+        if chaining_possible() {
+            assert!(jit.mc_ran() >= mc0 + 5, "機械連結が発火していない");
+        }
+
+        // 残りも回して全体をオラクルと照合する。
+        let mut got2 = InterpBackend::new(64);
+        let (gx, gn) = jit_run(&mut jit, &tx, &mut got2, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, wn) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_eq!(gn, wn, "消費命令数");
+        assert_same(&want, &got2, &[]);
+    }
+
+    /// フレーム不適合の退路: 大きなフレームを要するターゲットは
+    /// 機械連結を断って host 側で実行し、全体はオラクルと一致する。
+    #[test]
+    fn chain_frame_fallback_matches_oracle() {
+        // 0x200 は 64 個の W128 値を持つ大きなフレームのブロック。
+        let mut big_wids = Vec::new();
+        let mut big_ops = Vec::new();
+        for i in 0..64u32 {
+            big_wids.push(Wid::W128);
+            big_ops.push(Inst::Const {
+                d: i,
+                w: Wid::W128,
+                v: u128::from(i) << 64 | u128::from(i),
+            });
+        }
+        // 最後の値を state へ書いて確認できるようにする。
+        big_wids.push(Wid::W64);
+        big_ops.push(Inst::Const {
+            d: 64,
+            w: Wid::W64,
+            v: 0xbeef,
+        });
+        big_ops.push(Inst::Set {
+            off: 0,
+            w: Wid::W64,
+            v: 64,
+        });
+        let big = Recorded {
+            entry: 0x200,
+            fall: 0x300,
+            ir: Ir {
+                wids: big_wids,
+                ops: big_ops,
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 8, 7, 1)),
+                (0x200, big),
+                (0x300, blk_fall(0x300, 0x400, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+    }
+
+    /// 例外の in_delay_slot とアドレスが連鎖を跨いでも失われない。
+    #[test]
+    fn chain_exception_fields_match_oracle() {
+        let e = GuestException {
+            kind: ExceptionKind::PageFault,
+            code: 0x1234,
+            addr: Some(0x7777_0000),
+            in_delay_slot: true,
+        };
+        let boom = Recorded {
+            entry: 0x200,
+            fall: 0x204,
+            ir: Ir {
+                wids: vec![],
+                ops: vec![Inst::Exit {
+                    e,
+                    pc: 0x1ff,
+                    next: 0x203,
+                }],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([(0x100, blk_jmp(0x100, 0x200, 0, 3, 1)), (0x200, boom)]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        got.state.fill(0);
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "exit {gx:?} vs {wx:?}");
+        match gx {
+            BlockExit::Raise { e: ge, .. } => assert_eq!(ge, e, "例外フィールド"),
+            x => panic!("Raise を期待したが {x:?}"),
+        }
+    }
+
+    /// verify 有効時は機械連結しない（X4: verify ⇒ chain 無効の約束）。
+    /// `set_verify` で有効化した Jit では hook が立たず、ブロックも
+    /// 連結非対応の ABI でコンパイルされる。
+    #[test]
+    fn chain_disabled_when_verify() {
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x200, 0, 7, 1)),
+                (0x200, blk_fall(0x200, 0x300, 2)),
+            ]),
+        };
+        let mut jit = Jit::new();
+        jit.set_threshold(1);
+        jit.set_mc(true);
+        jit.set_verify(true);
+        let mut got = InterpBackend::new(64);
+        let _ = jit_run(&mut jit, &tx, &mut got, 0x100);
+        assert_eq!(jit.mc_ran(), 0, "verify 中に機械連結した");
+        let mut want = InterpBackend::new(64);
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        let mut got2 = InterpBackend::new(64);
+        let (gx, _) = jit_run(&mut jit, &tx, &mut got2, 0x100);
+        assert!(same_exit(&gx, &wx));
+        assert_same(&want, &got2, &[]);
+        assert_eq!(jit.mc_ran(), 0, "verify 中に機械連結した");
     }
 }

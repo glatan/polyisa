@@ -21091,7 +21091,7 @@ fn run_image_x86_64_impl(
         .set(polyisa_guest_x86::sem::xcomp_perm_ref(), static_supp);
     install_cpuid(&mut env, features, ident);
     let wall_start = std::time::Instant::now();
-    let mut jit_stats: Option<(usize, u64, u64)> = None;
+    let mut jit_stats: Option<(usize, u64, u64, u64)> = None;
     let mut jit_sec_stats = (0u64, 0u64);
     let mut jit_sec_entries = 0usize;
     let out = if x32 {
@@ -21111,7 +21111,7 @@ fn run_image_x86_64_impl(
                     jit,
                 );
                 let (ran, ir) = jit.stats();
-                jit_stats = Some((jit.compiled(), ran, ir));
+                jit_stats = Some((jit.compiled(), ran, ir, jit.mc_ran()));
                 jit_sec_stats = jit.sec_stats();
                 jit_sec_entries = jit.sec_entries();
                 eprintln!(
@@ -21155,7 +21155,10 @@ fn run_image_x86_64_impl(
             env.steps as f64 / wall.as_secs_f64() / 1e6,
         );
         if let Some(j) = &jit_stats {
-            eprintln!("stats: jit compiled={} ran={} ir_interp={}", j.0, j.1, j.2);
+            eprintln!(
+                "stats: jit compiled={} ran={} ir_interp={} mc={}",
+                j.0, j.1, j.2, j.3
+            );
             let (hit, miss) = jit_sec_stats;
             eprintln!(
                 "stats: jit_sec hit={hit} miss={miss} entries={}",
