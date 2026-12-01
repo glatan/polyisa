@@ -221,6 +221,19 @@ pub trait Translate {
     }
 }
 
+/// `sec_find` の結果。ミスの理由を `sec_miss_*` で分類するため分ける。
+enum SecFind {
+    /// 内容の合うエントリの index。
+    Hit(usize),
+    /// `ck` にエントリ自体がない（まだ記録されていないか、evict 済み）。
+    NoEntry,
+    /// エントリはあるが fs/gs が全候補で不一致。
+    Seg,
+    /// fs/gs の合う候補はあるが内容ハッシュが全て不一致
+    /// （読めない範囲を含む候補もこちら）。
+    Hash,
+}
+
 /// secondary cache のエントリ。`blocks` が世代・空間 ID で無効に
 /// なるのに対し、こちらはブロックのバイト列のハッシュで引くので
 /// execve やコード書き換えを跨いで翻訳を再利用できる。正しさの根拠:
@@ -274,6 +287,11 @@ pub struct Jit {
     /// secondary のヒット/ミス（POLYISA_STATS 出力用）。
     sec_hit: u64,
     sec_miss: u64,
+    /// ミスの理由別内訳: ck にエントリ自体がない / fs/gs が全候補で
+    /// 不一致 / seg の合う候補はあるが内容ハッシュが不一致。
+    sec_miss_noent: u64,
+    sec_miss_seg: u64,
+    sec_miss_hash: u64,
     /// 一度も hit していないエントリ数。eviction の可否判断に使う。
     sec_unhit: usize,
     /// eviction で掃除したエントリ数（POLYISA_STATS 出力用）。
@@ -335,6 +353,9 @@ impl Jit {
             sec_len: 0,
             sec_hit: 0,
             sec_miss: 0,
+            sec_miss_noent: 0,
+            sec_miss_seg: 0,
+            sec_miss_hash: 0,
             sec_unhit: 0,
             sec_evicted: 0,
             cur_insns: 1,
@@ -430,6 +451,12 @@ impl Jit {
 
     pub fn sec_stats(&self) -> (u64, u64) {
         (self.sec_hit, self.sec_miss)
+    }
+
+    /// secondary cache のミスの理由別内訳（エントリなし/fs・gs不一致/内容不一致）。
+    #[must_use]
+    pub fn sec_miss_kinds(&self) -> (u64, u64, u64) {
+        (self.sec_miss_noent, self.sec_miss_seg, self.sec_miss_hash)
     }
 
     /// secondary cache のエントリ数。
@@ -599,7 +626,7 @@ impl Jit {
                 let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
-            return match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
+            return match record_block(prof, t, b, pc) {
                 Some(r) => {
                     let r = std::rc::Rc::new(r);
                     self.ircache.insert(key, std::rc::Rc::clone(&r));
@@ -639,14 +666,28 @@ impl Jit {
         // エントリはバイト列のハッシュで照合するので世代・空間を跨いで
         // 再利用でき、内容が変われば必ず外れて従来経路に落ちる。
         let ck = t.ckey(b, pc);
-        let sec = ck.and_then(|ck| {
-            prof_tick(prof, &PROF_SEC, || self.sec_find(b, t, ck, pc)).map(|i| (ck, i))
-        });
+        let mut miss = SecFind::NoEntry;
+        let sec =
+            ck.and_then(
+                |ck| match prof_tick(prof, &PROF_SEC, || self.sec_find(b, t, ck, pc)) {
+                    SecFind::Hit(i) => Some((ck, i)),
+                    m => {
+                        miss = m;
+                        None
+                    }
+                },
+            );
         if ck.is_some() {
             if sec.is_some() {
                 self.sec_hit += 1;
             } else {
                 self.sec_miss += 1;
+                match miss {
+                    SecFind::Hit(_) => {}
+                    SecFind::NoEntry => self.sec_miss_noent += 1,
+                    SecFind::Seg => self.sec_miss_seg += 1,
+                    SecFind::Hash => self.sec_miss_hash += 1,
+                }
             }
         }
         if let Some((ck, i)) = sec {
@@ -701,7 +742,7 @@ impl Jit {
                 let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
-            return match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
+            return match record_block(prof, t, b, pc) {
                 Some(r) => {
                     let r = std::rc::Rc::new(r);
                     if let Some(ck) = ck {
@@ -726,7 +767,7 @@ impl Jit {
                     .expect("code なしのエントリは rec を持つ"),
                 Some((ck, i)),
             ),
-            None => match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
+            None => match record_block(prof, t, b, pc) {
                 Some(r) => (std::rc::Rc::new(r), None),
                 None => {
                     self.cold.insert(key);
@@ -792,15 +833,23 @@ impl Jit {
 
     /// secondary cache の参照。`ck` の候補のうち、ブロックが使う
     /// fs/gs が現在値と一致し、かつ現在のメモリ内容のハッシュが
-    /// 記録時と一致するものの index を返す。
-    fn sec_find<T: Translate>(&self, b: &InterpBackend, t: &T, ck: u64, pc: u64) -> Option<usize> {
-        let v = self.secondary.get(&ck)?;
+    /// 記録時と一致するものを返す。ミスの理由も分類して返す。
+    fn sec_find<T: Translate>(&self, b: &InterpBackend, t: &T, ck: u64, pc: u64) -> SecFind {
+        let Some(v) = self.secondary.get(&ck) else {
+            return SecFind::NoEntry;
+        };
         let (fs, gs) = t.seg_bases(b);
-        v.iter().position(|e| {
-            e.fs.is_none_or(|x| x == fs)
-                && e.gs.is_none_or(|x| x == gs)
-                && hash_fetch(&b.mem, pc, e.end) == Some(e.hash)
-        })
+        let mut seg_ok = false;
+        for (i, e) in v.iter().enumerate() {
+            if !(e.fs.is_none_or(|x| x == fs) && e.gs.is_none_or(|x| x == gs)) {
+                continue;
+            }
+            seg_ok = true;
+            if hash_fetch(&b.mem, pc, e.end) == Some(e.hash) {
+                return SecFind::Hit(i);
+            }
+        }
+        if seg_ok { SecFind::Hash } else { SecFind::Seg }
     }
 
     /// secondary cache への登録。`rec` のバイト列（entry..fall）を
@@ -902,6 +951,17 @@ pub static PROF_IR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 /// `Translate::record`（デコード記録 + optimize を含む）の rdtsc 総数。
 pub static PROF_RECORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// `Translate::record` の呼出し回数。`PROF_RECORD` との対で
+/// 1 回あたりのコストが出る。
+pub static PROF_RECORD_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `record` の内訳（翻訳器側が区間を計って足す）: 命令デコード /
+/// IR emit / `polyisa_ir::optimize`。和と `PROF_RECORD` の差が
+/// 記録ループの残り（IrBackend の初期化・境界判定・rollback 等）。
+pub static PROF_R_DECODE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_R_EMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static PROF_R_OPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// secondary cache の検索・登録（内容ハッシュを含む）の rdtsc 総数。
 pub static PROF_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -938,6 +998,19 @@ pub fn host_tsc() -> u64 {
     {
         0
     }
+}
+
+/// `t.record` を `PROF_RECORD` で計り、呼出し数を `PROF_RECORD_N` に足す。
+fn record_block<T: Translate>(
+    prof: bool,
+    t: &T,
+    b: &mut InterpBackend,
+    pc: u64,
+) -> Option<Recorded> {
+    if prof {
+        PROF_RECORD_N.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    prof_tick(prof, &PROF_RECORD, || t.record(b, pc))
 }
 
 /// `on` のときだけ区間を rdtsc で計り `ctr` に足す。無効時は

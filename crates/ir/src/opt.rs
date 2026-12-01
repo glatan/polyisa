@@ -13,30 +13,64 @@ use polyisa_sem::Cmp;
 
 use crate::inst::{BinOp, Cvt, Ext, FpCmp, Id, Inst, Ir, TriOp, UnOp, Wid};
 
+/// POLYISA_JIT_PROF 計測: pass ごとの累計時間（Instant ベース）。
+/// [flags_chain, simplify, cse, dse, dce]。`optimize` の内訳で、
+/// jit 側の `PROF_R_OPT` と対になる。ir クレートは unsafe 禁止の
+/// ため rdtsc ではなく Instant を使う。
+pub static OPT_PASS_NANOS: [core::sync::atomic::AtomicU64; 5] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// POLYISA_JIT_PROF が立っているときだけ pass 別計測を行う。
+fn opt_prof() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
+}
+
+/// pass `i` の区間を閉じて `OPT_PASS_NANOS[i]` に足す。
+#[inline]
+fn lap(on: bool, t0: &mut std::time::Instant, i: usize) {
+    if !on {
+        return;
+    }
+    let t1 = std::time::Instant::now();
+    OPT_PASS_NANOS[i].fetch_add(
+        t1.duration_since(*t0).as_nanos() as u64,
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    *t0 = t1;
+}
+
 /// ブロック内の最適化を全部行う。
 pub fn optimize(ir: &mut Ir) {
     // POLYISA_OPT_MASK で pass を選べる（診断用）。bit0=simplify bit1=cse
-    // bit2=dse bit3=dce。未指定は全部。
+    // bit2=dse bit3=dce bit4=flags_chain。未指定は全部。
     let mask = std::env::var("POLYISA_OPT_MASK")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(0x1f);
+    let on = opt_prof();
+    let mut t0 = std::time::Instant::now();
     if mask & 16 != 0 {
         flags_chain(&mut ir.ops);
     }
+    lap(on, &mut t0, 0);
     if mask & 1 != 0 {
         simplify(&mut ir.ops, &mut FoldCx::default());
     }
+    lap(on, &mut t0, 1);
     if mask & 2 != 0 {
         let mut table = HashMap::new();
         cse(&mut ir.ops, &mut table);
     }
+    lap(on, &mut t0, 2);
     if mask & 4 != 0 {
         dse(&mut ir.ops, &mut HashMap::new());
     }
+    lap(on, &mut t0, 3);
     if mask & 8 != 0 {
         dce(&mut ir.ops);
     }
+    lap(on, &mut t0, 4);
 }
 
 // ---- flags 連鎖の切断 ----

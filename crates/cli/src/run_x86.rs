@@ -21095,6 +21095,7 @@ fn run_image_x86_64_impl(
     let wall_tsc0 = host_tsc();
     let mut jit_stats: Option<(usize, u64, u64, u64, u64, u64)> = None;
     let mut jit_sec_stats = (0u64, 0u64);
+    let mut jit_sec_miss_kinds = (0u64, 0u64, 0u64);
     let mut jit_sec_entries = 0usize;
     let mut jit_sec_evicted = 0u64;
     let out = if x32 {
@@ -21123,6 +21124,7 @@ fn run_image_x86_64_impl(
                     jit.mc_patched(),
                 ));
                 jit_sec_stats = jit.sec_stats();
+                jit_sec_miss_kinds = jit.sec_miss_kinds();
                 jit_sec_entries = jit.sec_entries();
                 jit_sec_evicted += jit.sec_evicted();
                 eprintln!(
@@ -21176,6 +21178,10 @@ fn run_image_x86_64_impl(
                 jit_sec_entries
             );
             eprintln!(
+                "stats: jit_sec_miss noent={} seg={} hash={}",
+                jit_sec_miss_kinds.0, jit_sec_miss_kinds.1, jit_sec_miss_kinds.2
+            );
+            eprintln!(
                 "stats: prof_guest_ticks={}",
                 polyisa_jit::PROF_GUEST.load(core::sync::atomic::Ordering::Relaxed)
             );
@@ -21211,6 +21217,22 @@ fn run_image_x86_64_impl(
                 polyisa_jit::PROF_SEC.load(core::sync::atomic::Ordering::Relaxed),
                 polyisa_jit::PROF_INTERP.load(core::sync::atomic::Ordering::Relaxed),
                 polyisa_jit::PROF_SCHED.load(core::sync::atomic::Ordering::Relaxed),
+            );
+            // record の内訳（rdtsc）と optimize の pass 別内訳（ns）。
+            eprintln!(
+                "stats: prof_record_n={} r_decode={} r_emit={} r_opt={}",
+                polyisa_jit::PROF_RECORD_N.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_R_DECODE.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_R_EMIT.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_R_OPT.load(core::sync::atomic::Ordering::Relaxed),
+            );
+            eprintln!(
+                "stats: opt_passes_ns flags={} simplify={} cse={} dse={} dce={}",
+                polyisa_ir::opt::OPT_PASS_NANOS[0].load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_ir::opt::OPT_PASS_NANOS[1].load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_ir::opt::OPT_PASS_NANOS[2].load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_ir::opt::OPT_PASS_NANOS[3].load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_ir::opt::OPT_PASS_NANOS[4].load(core::sync::atomic::Ordering::Relaxed),
             );
             eprintln!(
                 "stats: prof_hook={} mem_time read={:?} write={:?}",
@@ -21848,6 +21870,15 @@ impl polyisa_jit::Translate for X86Tx {
         b: &mut polyisa_engine::interp::InterpBackend,
         entry: u64,
     ) -> Option<polyisa_ir::Recorded> {
+        // POLYISA_JIT_PROF: デコード/emit/optimize の内訳を jit の
+        // PROF_R_* に足す。計測点の rdtsc は prof 有効時だけ発行する。
+        let prof = polyisa_jit::prof_enabled();
+        let tick = |on: bool| {
+            if on { polyisa_jit::host_tsc() } else { 0 }
+        };
+        let mut t_decode = 0u64;
+        let mut t_emit = 0u64;
+        let mut t_opt = 0u64;
         let mut irb = polyisa_ir::IrBackend::new();
         // 挙動パラメータは記録時に定数として読まれ、枝が畳まれる。
         polyisa_guest_x86::install_params(&mut irb, &self.params);
@@ -21856,7 +21887,10 @@ impl polyisa_jit::Translate for X86Tx {
         let mut insns = 0u32;
         let mut su = polyisa_jit::SegUse::default();
         for _ in 0..max_block_insns() {
-            let Some(md) = decode_map_user(&b.mem, pc, self.is64, self.feats) else {
+            let t0 = tick(prof);
+            let md = decode_map_user(&b.mem, pc, self.is64, self.feats);
+            t_decode += tick(prof).wrapping_sub(t0);
+            let Some(md) = md else {
                 break;
             };
             b.mem.mark_code(VirtAddr(pc));
@@ -21893,6 +21927,7 @@ impl polyisa_jit::Translate for X86Tx {
                 _ => 0,
             };
             let mark = irb.mark();
+            let t0 = tick(prof);
             let r = dispatch_map(
                 &mut irb,
                 &md,
@@ -21905,6 +21940,7 @@ impl polyisa_jit::Translate for X86Tx {
                 mode,
                 self.feats,
             );
+            t_emit += tick(prof).wrapping_sub(t0);
             match r {
                 Ok(true) => {
                     insns += 1;
@@ -21933,11 +21969,21 @@ impl polyisa_jit::Translate for X86Tx {
             pc += u64::from(md.len);
         }
         self.seg.set(su);
+        if prof {
+            use core::sync::atomic::Ordering::Relaxed;
+            polyisa_jit::PROF_R_DECODE.fetch_add(t_decode, Relaxed);
+            polyisa_jit::PROF_R_EMIT.fetch_add(t_emit, Relaxed);
+        }
         if irb.ir.ops.is_empty() {
             return None;
         }
+        let t0 = tick(prof);
         if std::env::var_os("POLYISA_JIT_NOOPT").is_none() {
             polyisa_ir::optimize(&mut irb.ir);
+        }
+        t_opt += tick(prof).wrapping_sub(t0);
+        if prof {
+            polyisa_jit::PROF_R_OPT.fetch_add(t_opt, core::sync::atomic::Ordering::Relaxed);
         }
         // 診断: 指定アドレスの block の IR を dump する。
         if let Ok(dump) = std::env::var("POLYISA_JIT_DUMP_IR")
