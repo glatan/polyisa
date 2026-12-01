@@ -3557,6 +3557,23 @@ fn frd32(env: &mut BareEnv, a: u64) -> Option<u32> {
     Some(u32::from_le_bytes(b))
 }
 
+/// fpstate 領域の各ページを実体化する。lazy ページは CPU 経路の
+/// アクセスで PageFault を返すが、mem.write 経由の書き込みはその場で
+/// fill される。シグナルフレーム構築のようにカーネル文脈から sem_ea
+/// を呼ぶ経路で必要。1 ページにつき 1 バイト書けばページ全体が
+/// 実体化される。
+fn fpstate_pretouch(env: &mut BareEnv, fp: u64, size: u64) {
+    let end = fp.wrapping_add(size);
+    let mut page = fp & !0xfffu64;
+    loop {
+        let _ = env.backend.mem.write(polyisa_mem::VirtAddr(page), &[0u8]);
+        if page + 0x1000 > end {
+            break;
+        }
+        page += 0x1000;
+    }
+}
+
 fn fwr(env: &mut BareEnv, a: u64, v: u64, n: usize) -> bool {
     env.backend
         .mem
@@ -3658,6 +3675,11 @@ fn fpstate64_write(env: &mut BareEnv, fp: u64) -> bool {
     } else {
         512
     };
+    // sem_ea の CPU 経路は未実体化の lazy ページで PageFault を返す。
+    // シグナルフレームは未踏のスタック深部に書くため、先に mem.write
+    // で各ページを実体化する（領域はこれから上書きする新規フレームで
+    // 既存データは無く、xsave 形式の padding は零が正しい値）。
+    fpstate_pretouch(env, fp, xstate_size + 4);
     if use_xsave {
         for off in (512..576).step_by(8) {
             if !fwr(env, fp + off, 0, 8) {
@@ -4020,6 +4042,9 @@ pub fn rt_sigframe32_write_ex(
     } else {
         buf_fx
     };
+    // 64bit 側と同じく、sem_ea の CPU 経路が未実体化ページで
+    // PageFault を返さないよう先に実体化する。
+    fpstate_pretouch(env, fp, core_size + 112 + 4);
     // fpstate の下に置き、i386 ABI では関数入口で (esp+4) が 16 整列する。
     let f = (fp.wrapping_sub(FRAME) & !15).wrapping_sub(4);
     if (entering_altstack || nested_altstack) && !altstack.raw_on_stack(f) {
