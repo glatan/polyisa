@@ -14,7 +14,9 @@ pub const MMAP_PG: u64 = 192;
 pub const MPROTECT: u64 = 125;
 pub const MUNMAP: u64 = 91;
 pub const MREMAP: u64 = 163;
-pub const FADVISE64: u64 = 253;
+pub const FADVISE64: u64 = 250;
+/// fadvise64_64。i386 の glibc は 64ビット引数の並びの都合でこちらを使う。
+pub const FADVISE64_64: u64 = 272;
 pub const BRK: u64 = 45;
 pub const EXIT: u64 = 1;
 pub const EXIT_GROUP: u64 = 252;

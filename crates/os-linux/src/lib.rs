@@ -223,6 +223,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_32::MUNMAP => Some("munmap"),
             x86_32::MREMAP => Some("mremap"),
             x86_32::FADVISE64 => Some("fadvise64"),
+            x86_32::FADVISE64_64 => Some("fadvise64"),
             x86_32::BRK => Some("brk"),
             x86_32::EXIT => Some("exit"),
             x86_32::EXIT_GROUP => Some("exit_group"),
