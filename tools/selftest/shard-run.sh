@@ -53,12 +53,10 @@ PYEND
 }
 
 runone() {
-  local bin=$1
+  local bin=$1 cwd=$2
   local name
   name=$(basename "$bin")
   [ -f "$OUTDIR/$name.rc" ] && return 0  # 再開対応
-  local cwd
-  cwd=$(cwddir "$bin")
   [ -z "$cwd" ] && cwd=$ROOT
   ( cd "$cwd" && POLYISA_X86_STEPS="${EMU_STEPS:-400000000000}" POLYISA_JIT=1 timeout "${SHARD_TIMEOUT:-1800}" "$CLI" run --cpu "$CPU" \
     --env HOME=/tmp --env PATH=/usr/bin:/bin \
@@ -67,36 +65,42 @@ runone() {
 }
 export -f runone 2>/dev/null || true
 
-mapfile -t BINS < <(python3 - "$ROOT" <<'PYEND'
-import glob, os, re, sys
-root = sys.argv[1]
-pats = sys.argv[2:] if len(sys.argv) > 2 else [root + "/target/debug/deps/polyisa_*", root + "/target/debug/deps/bare_*", root + "/target/debug/deps/sem_unit-*", root + "/target/debug/deps/heavy_*"]
-cand = []
-for p in pats:
-    for f in glob.glob(p):
-        base = os.path.basename(f)
-        if "." in base:
-            continue
-        if os.path.isfile(f) and os.access(f, os.X_OK):
-            cand.append(f)
-# stem ごとに最新のみ
-best = {}
-for f in cand:
-    stem = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(f))
-    if stem not in best or os.path.getmtime(f) > os.path.getmtime(best[stem]):
-        best[stem] = f
-for f in sorted(best.values()):
-    print(f)
-PYEND
-)
-echo "[shard-run] ${#BINS[@]} binaries(after dedup)"
+# 列挙は cargo の compiler-artifact json を正とする(glob/stem dedup は
+# 同名 target の潰し合いや lib/bin 衝突があるので使わない)。
+# 行形式: <executable>\t<crate-root>(package manifest dir)
+mapfile -t ENUM < <(cargo test --workspace --no-run --message-format json 2>/dev/null | python3 -c "
+import json, sys, os
+for line in sys.stdin:
+    try:
+        d = json.loads(line)
+    except Exception:
+        continue
+    if d.get('reason') != 'compiler-artifact':
+        continue
+    exe = d.get('executable')
+    if not exe:
+        continue
+    tgt = d.get('target', {})
+    kinds = tgt.get('kind', [])
+    if 'bench' in kinds:
+        continue
+    mp = d.get('manifest_path') or tgt.get('manifest_path') or ''
+    root = os.path.dirname(mp) if mp else ''
+    print(exe + '\t' + root)
+")
+echo "[shard-run] ${#ENUM[@]} test executables(cargo json)"
 
 active=0
-for bin in ${BINS[@]+"${BINS[@]}"}; do
-  runone "$bin" &
+total=0
+for ent in ${ENUM[@]+"${ENUM[@]}"}; do
+  bin=${ent%%	*}
+  cwd=${ent#*	}
+  [ -x "$bin" ] || continue
+  total=$((total+1))
+  runone "$bin" "$cwd" &
   active=$((active+1))
   if [ "$active" -ge "$JOBS" ]; then wait -n; active=$((active-1)); fi
 done
 wait
 done_n=$(ls "$OUTDIR"/*.rc 2>/dev/null | wc -l)
-echo "[shard-run] completed $done_n / ${#BINS[@]}"
+echo "[shard-run] completed $done_n / $total"
