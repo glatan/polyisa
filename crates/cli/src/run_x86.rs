@@ -21229,6 +21229,24 @@ fn run_image_x86_64_impl(
                 polyisa_jit::PROF_R_OPT.load(core::sync::atomic::Ordering::Relaxed),
             );
             eprintln!(
+                "stats: sched_prof deliver_ns={} quantum_ns={} calls={}",
+                polyisa_os_linux::x86::sys::SCHED_PROF[0]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_os_linux::x86::sys::SCHED_PROF[1]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_os_linux::x86::sys::SCHED_PROF[2]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+            );
+            eprintln!(
+                "stats: sched_prof2 preempt_calls={} preempt_ns={} swaps={}",
+                polyisa_os_linux::x86::sys::SCHED_PROF2[0]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_os_linux::x86::sys::SCHED_PROF2[1]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_os_linux::x86::sys::SCHED_PROF2[2]
+                    .load(core::sync::atomic::Ordering::Relaxed),
+            );
+            eprintln!(
                 "stats: opt_passes_ns flags={} simplify={} cse={} dse={} dce={}",
                 polyisa_ir::opt::OPT_PASS_NANOS[0].load(core::sync::atomic::Ordering::Relaxed),
                 polyisa_ir::opt::OPT_PASS_NANOS[1].load(core::sync::atomic::Ordering::Relaxed),
@@ -22634,7 +22652,7 @@ mod tests {
         let mut sys = Linux::x86_64();
         let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
         let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
-        env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+        env.backend.mem.map(VirtAddr(0x1000), 6, rwx).unwrap();
         let mut code = Vec::new();
         push_mov_imm(&mut code, 0xC0, 56);
         push_mov_imm(&mut code, 0xC7, 17);
@@ -22664,7 +22682,7 @@ mod tests {
         push_mov_imm(&mut code, 0xC7, 1);
         code.extend_from_slice(&[0x0F, 0x05]);
         env.backend.mem.write(VirtAddr(0x1000), &code).unwrap();
-        let out = run_mode(&mut env, 0x1000, &mut sys, 4_000, true);
+        let out = run_mode(&mut env, 0x1000, &mut sys, 2 * SCHED_SLICE + 1_000, true);
         assert_eq!(out, Outcome::Exit(7));
     }
 
@@ -22832,7 +22850,7 @@ mod tests {
         let mut sys = Linux::x86_64();
         let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
         let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
-        env.backend.mem.map(VirtAddr(0x1000), 2, rwx).unwrap();
+        env.backend.mem.map(VirtAddr(0x1000), 6, rwx).unwrap();
         set64(&mut env, Gpr(0), abi::PIPE2);
         set64(&mut env, Gpr(7), 0x1800);
         set64(&mut env, Gpr(6), 0);
@@ -22876,7 +22894,7 @@ mod tests {
         push_mov_imm(&mut code, 0xC0, 60);
         code.extend_from_slice(&[0x0F, 0x05]);
         env.backend.mem.write(VirtAddr(0x1000), &code).unwrap();
-        let out = run_mode(&mut env, 0x1000, &mut sys, 8_000, true);
+        let out = run_mode(&mut env, 0x1000, &mut sys, 2 * SCHED_SLICE + 1_000, true);
         assert_eq!(out, Outcome::Exit(u64::from(b'A')));
     }
 

@@ -253,6 +253,25 @@ pub struct Linux {
     posix_timers: Vec<Option<(u64, u64, u64)>>,
 }
 
+fn sched_prof_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_SCHED_PROF").is_some())
+}
+
+/// 計測用。preempt 呼出回数/時間/スワップ回数。
+pub static SCHED_PROF2: [core::sync::atomic::AtomicU64; 3] = [
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+];
+
+/// 計測用。deliver/quantum/回数(POLYISA_SCHED_PROF)。
+pub static SCHED_PROF: [core::sync::atomic::AtomicU64; 3] = [
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+];
+
 /// fd 表の参照。CLONE_FILES で共有する表は RefCell 経由の Ref、
 /// 標準 fd の付け替え先は素の参照。Deref で FdTarget に揃える。
 enum TargetRef<'a> {
@@ -1593,6 +1612,7 @@ impl Linux {
     /// preempt する。一度に複数足すと境界をちょうどに踏まないことが
     /// あるので、足す前後で境界をまたいだかで判定する。
     fn step_and_maybe_preempt_n(&mut self, env: &mut BareEnv, n: u64) {
+        let prof = sched_prof_enabled();
         let id = self.ensure_self();
         let (before, steps) = {
             let mut queue = self.queue.0.borrow_mut();
@@ -1604,7 +1624,18 @@ impl Linux {
         };
         self.steps = steps;
         if before / SCHED_SLICE != steps / SCHED_SLICE || steps.is_multiple_of(SCHED_SLICE) {
-            let _ = self.preempt(env);
+            if prof {
+                SCHED_PROF2[0].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                let t0 = self.mono_ns();
+                let swapped = self.preempt(env);
+                let t1 = self.mono_ns();
+                SCHED_PROF2[1].fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+                if swapped {
+                    SCHED_PROF2[2].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                }
+            } else {
+                let _ = self.preempt(env);
+            }
         }
     }
 
@@ -8910,8 +8941,19 @@ impl TrapHandler for Linux {
     fn after_step_n(&mut self, env: &mut BareEnv, n: u64) {
         // JIT の連鎖では 1 回の実行が複数 guest 命令ぶん進む。
         // シグナル配送は 1 回でよいが、量子の計算は実命令数に比例させる。
-        self.deliver_pending(env);
-        self.step_and_maybe_preempt_n(env, n);
+        if sched_prof_enabled() {
+            let t0 = self.mono_ns();
+            self.deliver_pending(env);
+            let t1 = self.mono_ns();
+            self.step_and_maybe_preempt_n(env, n);
+            let t2 = self.mono_ns();
+            SCHED_PROF[0].fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+            SCHED_PROF[1].fetch_add(t2 - t1, core::sync::atomic::Ordering::Relaxed);
+            SCHED_PROF[2].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        } else {
+            self.deliver_pending(env);
+            self.step_and_maybe_preempt_n(env, n);
+        }
     }
 
     fn take_async_exit(&mut self) -> Option<u32> {
