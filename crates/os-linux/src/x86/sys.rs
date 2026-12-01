@@ -3731,7 +3731,24 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         // シークがゲスト fd の位置を壊すので、パスが取れるなら独立に
         // 開き直す。パスが取れない（削除済み等）ときだけ複製に落ちる。
         backing_file = polyisa_host::fd_path(host_file)
-            .and_then(|p| std::fs::File::open(p).ok())
+            .and_then(|p| {
+                // MAP_SHARED は munmap の書き戻しでホストファイルへ
+                // 書くので、開き直しは読み書き両用にする。読み取り
+                // 専用で開くと書き戻しが全部失敗して黙って捨てる
+                // （開けないときは非共有と同じ読み取り専用に落ち、
+                // 書き戻しはやはり効かないがそれは開けないこと自体が
+                // 異常なので、write 権なしの写像として正しい近似）。
+                if want_shared {
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&p)
+                        .ok()
+                        .or_else(|| std::fs::File::open(&p).ok())
+                } else {
+                    std::fs::File::open(&p).ok()
+                }
+            })
             .or_else(|| host_file.try_clone().ok())
             .map(std::sync::Arc::new);
         if backing_file.is_some() {
