@@ -535,12 +535,9 @@ impl Jit {
         // 連鎖の予算は guest 命令数で計る。ブロック数だと最大 16 命令の
         // ブロックが 512 連なって scheduler の量子を大きく破壊するので
         // 実命令数に比例させる。既定は 512 命令。
-        let budget = std::env::var("POLYISA_JIT_CHAIN_INSNS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(512);
+        let budget = chain_budget();
         // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
-        let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
+        let nochain = nochain_enabled();
         let prof = prof_enabled();
         // 機械連結の状態。verify 中は hook を立てず、ブロック単位の
         // 照合を守る（X4: verify 有効時は chain 無効化の約束）。
@@ -1056,6 +1053,24 @@ fn verify_fail_enabled() -> bool {
 fn ironly_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_IRONLY").is_some())
+}
+
+/// POLYISA_JIT_CHAIN_INSNS: 連鎖の guest 命令数予算（既定 512）。
+/// exec_block ごとに env を読むのはホットパスで無駄なので起動時に解決する。
+fn chain_budget() -> u64 {
+    static ONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        std::env::var("POLYISA_JIT_CHAIN_INSNS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(512)
+    })
+}
+
+/// POLYISA_JIT_NOCHAIN: 連結を止める診断フラグ（起動時解決）。
+fn nochain_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOCHAIN").is_some())
 }
 
 fn run_verified(
