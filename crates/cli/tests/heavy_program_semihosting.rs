@@ -93,7 +93,30 @@ fn lld() -> PathBuf {
     PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld")
 }
 
+/// コンパイル出力の content-keyed キャッシュ(heavy_jit_diff と同じ
+/// パターン。B1b)。native 実行で埋まり emu 内では toolchain 不要。
+fn compile_cache_key(tag: &str, name: &str, source: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in tag.bytes().chain(name.bytes()).chain(source.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn compile_cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("POLYISA_COMPILE_CACHE") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/compile-cache")
+}
+
 fn compile(dir: &Path, lld: &Path, name: &str, target: &str, source: &str) -> PathBuf {
+    let key = compile_cache_key(target, name, source);
+    let cached = compile_cache_dir().join(format!("{name}-{key:016x}.elf"));
+    if cached.is_file() {
+        return cached;
+    }
     let src = dir.join(format!("{name}.c"));
     let elf = dir.join(format!("{name}.elf"));
     std::fs::write(&src, source).unwrap();
@@ -112,16 +135,18 @@ fn compile(dir: &Path, lld: &Path, name: &str, target: &str, source: &str) -> Pa
         .status()
         .expect("clang");
     assert!(status.success(), "clang {target} failed");
+    let cache_dir = compile_cache_dir();
+    if std::fs::create_dir_all(&cache_dir).is_ok() {
+        let tmp = cache_dir.join(format!(".{name}-{key:016x}.tmp"));
+        if std::fs::copy(&elf, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+    }
     elf
 }
 
 fn workspace() -> (PathBuf, PathBuf) {
     let lld = lld();
-    assert!(
-        lld.is_file(),
-        "rust-lld が {} に必要。TOOL-RUST のリンカを使う。",
-        lld.display()
-    );
     let dir = std::env::temp_dir().join("polyisa-heavy-program-semihost");
     std::fs::create_dir_all(&dir).unwrap();
     (lld, dir)
