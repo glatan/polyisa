@@ -673,9 +673,21 @@ impl Jit {
             }
             return Some(x);
         }
-        // fast miss。翻訳に入る前に内容で引く二次キャッシュを見る。
+        // fast miss。同世代の再訪は ircache で済ませ、内容で引く
+        // 二次キャッシュの照合（ハッシュ）自体を飛ばす。二次キャッシュの
         // エントリはバイト列のハッシュで照合するので世代・空間を跨いで
         // 再利用でき、内容が変われば必ず外れて従来経路に落ちる。
+        let n = {
+            let n = self.hot.entry(key).or_insert(0);
+            *n += 1;
+            *n
+        };
+        if n < self.threshold
+            && let Some(r) = self.ircache.get(&key)
+        {
+            let r = r.clone();
+            return Some(self.exec_ir(b, &r));
+        }
         let ck = t.ckey(b, pc);
         let mut miss = SecFind::NoEntry;
         let sec =
@@ -731,9 +743,7 @@ impl Jit {
                 return Some(x);
             }
         }
-        let n = self.hot.entry(key).or_insert(0);
-        *n += 1;
-        if *n < self.threshold {
+        if n < self.threshold {
             // 閾値に届くまでは IR 解釈で走る。記録は確定的なので
             // キャッシュして再利用する（コード書き込みでは
             // invalidate が ircache ごと全て落とす）。
@@ -744,10 +754,6 @@ impl Jit {
                     .clone()
                     .expect("code なしのエントリは rec を持つ");
                 self.ircache.insert(key, std::rc::Rc::clone(&r));
-                return Some(self.exec_ir(b, &r));
-            }
-            if let Some(r) = self.ircache.get(&key) {
-                let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
             return match record_block(prof, t, b, pc) {
