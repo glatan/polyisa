@@ -6133,6 +6133,13 @@ fn sys_lseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     // 標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う.
     let fd = get64(env, cx.r_a) as u32;
+    // パイプ端は fd 番号に関わらず ESPIPE。fd<3 にパイプが付くと
+    // File でないので実体側は EBADF に落ちていた（busybox head が
+    // パイプ入力のシーク可否の判定に失敗していた）。
+    if sys.pipe_end(fd).is_some() {
+        set64(env, Gpr(0), cx.neg(ESPIPE));
+        return Some(TrapOutcome::Handled);
+    }
     let std = if fd < 3 {
         match sys.std_targets[fd as usize].as_mut() {
             Some(polyisa_kernel::FdTarget::File(f)) => Some(f),
