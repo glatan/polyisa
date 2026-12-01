@@ -21092,6 +21092,8 @@ fn run_image_x86_64_impl(
     install_cpuid(&mut env, features, ident);
     let wall_start = std::time::Instant::now();
     let mut jit_stats: Option<(usize, u64, u64)> = None;
+    let mut jit_sec_stats = (0u64, 0u64);
+    let mut jit_sec_entries = 0usize;
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
         run_mode_x32_ex(&mut env, entry as u32, sys, x86_step_limit(), feats, params)
@@ -21110,6 +21112,8 @@ fn run_image_x86_64_impl(
                 );
                 let (ran, ir) = jit.stats();
                 jit_stats = Some((jit.compiled(), ran, ir));
+                jit_sec_stats = jit.sec_stats();
+                jit_sec_entries = jit.sec_entries();
                 eprintln!(
                     "stats: chains={} avg_len={:.2}",
                     jit.chains(),
@@ -21152,6 +21156,11 @@ fn run_image_x86_64_impl(
         );
         if let Some(j) = &jit_stats {
             eprintln!("stats: jit compiled={} ran={} ir_interp={}", j.0, j.1, j.2);
+            let (hit, miss) = jit_sec_stats;
+            eprintln!(
+                "stats: jit_sec hit={hit} miss={miss} entries={}",
+                jit_sec_entries
+            );
             eprintln!(
                 "stats: prof_guest_ticks={}",
                 polyisa_jit::PROF_GUEST.load(core::sync::atomic::Ordering::Relaxed)
@@ -21493,6 +21502,9 @@ pub struct X86Tx {
     pub is64: bool,
     pub feats: u128,
     pub params: polyisa_guest_x86::Params,
+    /// 直前の `record` が埋め込んだ fs/gs（secondary cache の
+    /// エントリ条件に使う。`record` は `&self` なので内部可変）。
+    seg: core::cell::Cell<polyisa_jit::SegUse>,
 }
 
 /// ユーザーモード JIT 用の map decode。実モードの世代別名や
@@ -21728,15 +21740,30 @@ fn map_needs_concrete(md: &polyisa_guest_x86::MapDec) -> bool {
     }
 }
 
+impl X86Tx {
+    /// `key`/`ckey` で共有する、翻訳に影響する設定の畳み込み。
+    fn mode_key(&self) -> u64 {
+        polyisa_guest_x86::params_key(&self.params)
+            ^ (self.feats as u64 ^ (self.feats >> 64) as u64).rotate_left(7)
+            ^ u64::from(self.is64)
+    }
+}
+
+/// 状態配列からの fs/gs ベースの読み出し。`get` は &mut を要るので、
+/// key/ckey の計算では状態配列を直接読む。
+fn seg_bases_of(b: &polyisa_engine::interp::InterpBackend) -> (u64, u64) {
+    let at = sem::fs_base_ref().offset();
+    let fs = u64::from_le_bytes(b.state[at..at + 8].try_into().unwrap_or([0; 8]));
+    let at = sem::gs_base_ref().offset();
+    let gs = u64::from_le_bytes(b.state[at..at + 8].try_into().unwrap_or([0; 8]));
+    (fs, gs)
+}
+
 impl polyisa_jit::Translate for X86Tx {
     fn key(&self, b: &polyisa_engine::interp::InterpBackend, pc: u64) -> u64 {
         // FS/GS ベースは記録時に定数として埋め込まれるため、同じ pc でも
         // ベースが違えば別ブロックにする（syscall でしか変わらない）。
-        // `get` は &mut を要るので、ここでは状態配列から直接読む。
-        let at = sem::fs_base_ref().offset();
-        let fs = u64::from_le_bytes(b.state[at..at + 8].try_into().unwrap_or([0; 8]));
-        let at = sem::gs_base_ref().offset();
-        let gs = u64::from_le_bytes(b.state[at..at + 8].try_into().unwrap_or([0; 8]));
+        let (fs, gs) = seg_bases_of(b);
         // 同じ Jit インスタンスを別設定で使い回してもブロックが混ざらない
         // ように、翻訳に影響する設定を全部畳む。
         // メモリ世代を混ぜる。コード領域への書き込みや execve での
@@ -21746,9 +21773,21 @@ impl polyisa_jit::Translate for X86Tx {
             ^ gs.rotate_left(41)
             ^ b.mem.generation().rotate_left(29)
             ^ b.mem.space_id().rotate_left(53)
-            ^ polyisa_guest_x86::params_key(&self.params)
-            ^ (self.feats as u64 ^ (self.feats >> 64) as u64).rotate_left(7)
-            ^ u64::from(self.is64)
+            ^ self.mode_key()
+    }
+
+    fn ckey(&self, _b: &polyisa_engine::interp::InterpBackend, pc: u64) -> Option<u64> {
+        // pc + 翻訳モード。世代・空間 ID・fs/gs は畳まない: fs/gs は
+        // ブロックが使うときだけエントリ条件になる（seg_bases/seg_used）。
+        Some(pc ^ self.mode_key())
+    }
+
+    fn seg_bases(&self, b: &polyisa_engine::interp::InterpBackend) -> (u64, u64) {
+        seg_bases_of(b)
+    }
+
+    fn seg_used(&self) -> polyisa_jit::SegUse {
+        self.seg.get()
     }
 
     fn record(
@@ -21762,6 +21801,7 @@ impl polyisa_jit::Translate for X86Tx {
         let mut pc = entry;
         let mode = if self.is64 { 64 } else { 32 };
         let mut insns = 0u32;
+        let mut su = polyisa_jit::SegUse::default();
         for _ in 0..max_block_insns() {
             let Some(md) = decode_map_user(&b.mem, pc, self.is64, self.feats) else {
                 break;
@@ -21784,9 +21824,19 @@ impl polyisa_jit::Translate for X86Tx {
             // セグメントベースはゲスト状態の定数として埋め込む。変わるのは
             // トラップ経路（arch_prctl/set_thread_area）だけで、それは
             // ブロックの境界なので新しいベースで別ブロックを記録する。
+            // 埋め込んだベースは secondary cache のエントリ条件にもなる
+            // （使っていなければ鍵から外れてスレッド間で共有できる）。
             let seg = match md.seg {
-                0x64 => b.get(sem::fs_base_ref()),
-                0x65 => b.get(sem::gs_base_ref()),
+                0x64 => {
+                    let v = b.get(sem::fs_base_ref());
+                    su.fs = Some(v);
+                    v
+                }
+                0x65 => {
+                    let v = b.get(sem::gs_base_ref());
+                    su.gs = Some(v);
+                    v
+                }
                 _ => 0,
             };
             let mark = irb.mark();
@@ -21829,6 +21879,7 @@ impl polyisa_jit::Translate for X86Tx {
             }
             pc += u64::from(md.len);
         }
+        self.seg.set(su);
         if irb.ir.ops.is_empty() {
             return None;
         }
@@ -21871,6 +21922,7 @@ fn step_x86_jit(
         is64,
         feats,
         params: *params,
+        seg: core::cell::Cell::default(),
     };
     let flush_each = std::env::var_os("POLYISA_JIT_FLUSH_EACH").is_some();
     let r0 = jit.exec_block(&mut env.backend, &tx, pc);

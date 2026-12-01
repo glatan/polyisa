@@ -89,6 +89,46 @@ impl core::hash::BuildHasher for FastHasher {
 
 type FastMap<K, V> = HashMap<K, V, FastHasher>;
 
+/// secondary cache の総エントリ数上限。実行可能メモリが無制限に
+/// 増えないよう止める。超えた分は単に登録しない（従来どおり毎回
+/// 翻訳するだけで正しさには無関係）。
+// Gap: GAP-0102
+fn sec_cap() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("POLYISA_JIT_SECCAP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(262_144)
+    })
+}
+
+/// `mem` の `start..end` を fetch アクセスで読んで FNV-1a で
+/// ハッシュする。読めない範囲があれば `None`（その候補は外れ扱い）。
+fn hash_fetch(mem: &polyisa_mem::AddressSpace, start: u64, end: u64) -> Option<u64> {
+    const ACC: polyisa_mem::Access = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Natural,
+        kind: polyisa_mem::AccessKind::Fetch,
+    };
+    if end <= start {
+        return None;
+    }
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut buf = [0u8; 256];
+    let mut a = start;
+    while a < end {
+        let n = ((end - a) as usize).min(buf.len());
+        mem.read(polyisa_mem::VirtAddr(a), &mut buf[..n], ACC)
+            .ok()?;
+        for &x in &buf[..n] {
+            h = (h ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3);
+        }
+        a += n as u64;
+    }
+    Some(h)
+}
+
 use polyisa_engine::interp::InterpBackend;
 use polyisa_ir::{IrOutcome, Recorded};
 use polyisa_sem::GuestException;
@@ -120,6 +160,17 @@ impl From<IrOutcome> for BlockExit {
     }
 }
 
+/// `record` が定数として埋め込んだ fs/gs ベース（使ったものだけ）。
+/// secondary cache のエントリ条件に使う: 使っていないベースは鍵から
+/// 外れるので、TLS 番地の違うスレッド間でも翻訳を共有できる。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SegUse {
+    /// ブロックが FS 上書き付きアクセスで読んだベース。
+    pub fs: Option<u64>,
+    /// ブロックが GS 上書き付きアクセスで読んだベース。
+    pub gs: Option<u64>,
+}
+
 /// ISA ごとの翻訳器。`key` はブロックの同一性（モードや FS ベースなど
 /// 意味が変わる状況も含める）、`record` は `entry` からの直線ブロックを
 /// `IrBackend` に記録して `Recorded` にする。
@@ -129,11 +180,71 @@ pub trait Translate {
     /// `entry` から 1 ブロックを記録する。記録できない（境界から始まる
     /// 命令）なら `None`。返す前に `optimize` を掛けること。
     fn record(&self, b: &mut InterpBackend, entry: u64) -> Option<Recorded>;
+
+    /// content-keyed secondary cache の鍵。`pc` と翻訳に影響する
+    /// モード・機能・パラメータを畳む。世代・空間 ID・fs/gs は畳まない
+    /// （fs/gs はエントリ側で照合する）。`None`（既定）は secondary
+    /// cache を使わない。
+    fn ckey(&self, _b: &InterpBackend, _pc: u64) -> Option<u64> {
+        None
+    }
+
+    /// 現在の fs/gs ベース。secondary エントリの seg 条件と照合する。
+    fn seg_bases(&self, _b: &InterpBackend) -> (u64, u64) {
+        (0, 0)
+    }
+
+    /// 直前の `record` が埋め込んだ fs/gs（使った分だけ）。
+    fn seg_used(&self) -> SegUse {
+        SegUse::default()
+    }
 }
+
+/// secondary cache のエントリ。`blocks` が世代・空間 ID で無効に
+/// なるのに対し、こちらはブロックのバイト列のハッシュで引くので
+/// execve やコード書き換えを跨いで翻訳を再利用できる。正しさの根拠:
+/// 参照時に現在のメモリ内容からハッシュを取り直すので、内容が変われ
+/// ば必ず外れて再翻訳される。
+struct Sec {
+    /// 記録が読んだ範囲の終端（`rec.fall`）。`entry` は鍵の pc。
+    end: u64,
+    /// 記録時の `entry..end` のバイト列ハッシュ。
+    hash: u64,
+    /// ブロックが埋め込んだ fs/gs ベース（使った分だけ）。
+    fs: Option<u64>,
+    gs: Option<u64>,
+    /// ブロックの guest 命令数。
+    insns: u32,
+    /// 記録結果。機械語の再利用が効かない下位経路（IR 解釈）や
+    /// verify の keep 用に残す。コンパイル済みになったら verify
+    /// 以外では捨ててエントリを軽くする。`ircache`/`blocks` と
+    /// `Rc` で共有して再エントリの複製を避ける。
+    rec: Option<std::rc::Rc<polyisa_ir::Recorded>>,
+    /// コンパイル済みなら機械語。`blocks` と `Rc` で共有する。
+    code: Option<std::rc::Rc<backend::Compiled>>,
+}
+
+/// `blocks` の値型: 機械語・verify 用の記録・guest 命令数。
+/// secondary cache とは `Rc` で機械語と記録を共有する。
+type BlockCell = (
+    std::rc::Rc<backend::Compiled>,
+    Option<std::rc::Rc<polyisa_ir::Recorded>>,
+    u32,
+);
 
 /// JIT 実行器。ブロックのキャッシュと呼び出し回数を持つ。
 pub struct Jit {
-    blocks: FastMap<u64, (backend::Compiled, Option<polyisa_ir::Recorded>, u32)>,
+    blocks: FastMap<u64, BlockCell>,
+    /// 内容で索引する二次キャッシュ。鍵は `Translate::ckey`
+    /// （pc + モード）。同一 pc に内容の違う翻訳が複数残りうる
+    /// （自己書換え・fs/gs 違い）ので候補は Vec。
+    secondary: FastMap<u64, Vec<Sec>>,
+    /// secondary の総エントリ数。実行可能メモリが無制限に増えないよう
+    /// 上限を設ける（`sec_cap`）。
+    sec_len: usize,
+    /// secondary のヒット/ミス（POLYISA_STATS 出力用）。
+    sec_hit: u64,
+    sec_miss: u64,
     /// 直近に実行したブロックの guest 命令数。連鎖の量子計算に使う。
     cur_insns: u32,
     /// まだコンパイルしていない入口の呼び出し数。
@@ -152,7 +263,7 @@ pub struct Jit {
     /// IR 解釈で走ったブロック数。
     interp: u64,
     /// ironly モードの記録キャッシュ（compiled を使わない診断用）。
-    ircache: FastMap<u64, polyisa_ir::Recorded>,
+    ircache: FastMap<u64, std::rc::Rc<polyisa_ir::Recorded>>,
     /// invalidate の発行回数（診断）。
     ninv: u64,
     /// exec_block の呼び出し数（連鎖の先頭）。ran との比で平均連鎖長が出る。
@@ -174,6 +285,10 @@ impl Jit {
     pub fn new() -> Self {
         Self {
             blocks: FastMap::default(),
+            secondary: FastMap::default(),
+            sec_len: 0,
+            sec_hit: 0,
+            sec_miss: 0,
             cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
@@ -225,6 +340,18 @@ impl Jit {
     #[must_use]
     pub fn stats(&self) -> (u64, u64) {
         (self.ran, self.interp)
+    }
+
+    /// secondary cache のヒット/ミス回数。
+    #[must_use]
+    pub fn sec_stats(&self) -> (u64, u64) {
+        (self.sec_hit, self.sec_miss)
+    }
+
+    /// secondary cache のエントリ数。
+    #[must_use]
+    pub fn sec_entries(&self) -> usize {
+        self.sec_len
     }
 
     /// exec_block 呼び出し数。ran/chains が平均連鎖長。
@@ -288,7 +415,7 @@ impl Jit {
             if prof {
                 unsafe {
                     let t0 = core::arch::x86_64::_rdtsc();
-                    let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+                    let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
                     let t1 = core::arch::x86_64::_rdtsc();
                     PROF_GUEST.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
                     self.ran += 1;
@@ -299,7 +426,7 @@ impl Jit {
                     exit = x;
                 }
             } else {
-                let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
                 self.ran += 1;
                 total += u64::from(insns.max(1));
                 if inv {
@@ -329,7 +456,8 @@ impl Jit {
             }
             return match t.record(b, pc) {
                 Some(r) => {
-                    self.ircache.insert(key, r.clone());
+                    let r = std::rc::Rc::new(r);
+                    self.ircache.insert(key, std::rc::Rc::clone(&r));
                     Some(self.exec_ir(b, &r))
                 }
                 None => {
@@ -340,7 +468,7 @@ impl Jit {
         }
         if let Some((c, keep, insns)) = self.blocks.get(&key) {
             self.cur_insns = *insns;
-            let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+            let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
             self.ran += 1;
             if chain_measure_enabled()
                 && let BlockExit::Next(target) = x
@@ -356,19 +484,64 @@ impl Jit {
             }
             return Some(x);
         }
+        // fast miss。翻訳に入る前に内容で引く二次キャッシュを見る。
+        // エントリはバイト列のハッシュで照合するので世代・空間を跨いで
+        // 再利用でき、内容が変われば必ず外れて従来経路に落ちる。
+        let ck = t.ckey(b, pc);
+        let sec = ck.and_then(|ck| self.sec_find(b, t, ck, pc).map(|i| (ck, i)));
+        if ck.is_some() {
+            if sec.is_some() {
+                self.sec_hit += 1;
+            } else {
+                self.sec_miss += 1;
+            }
+        }
+        if let Some((ck, i)) = sec {
+            let e = &self.secondary.get(&ck).expect("sec_find が返した鍵")[i];
+            if let Some(c) = &e.code {
+                // 機械語ごと再利用: 記録も翻訳も飛ばして fast cache に載せる。
+                let c = std::rc::Rc::clone(c);
+                let insns = e.insns;
+                let keep = (verify_enabled() || self.verify)
+                    .then(|| e.rec.clone())
+                    .flatten();
+                self.cur_insns = insns;
+                self.blocks.insert(key, (c, keep, insns));
+                let (c, keep, _) = self.blocks.get(&key).expect("直前に挿入");
+                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
+                self.ran += 1;
+                if inv {
+                    self.invalidate();
+                }
+                return Some(x);
+            }
+        }
         let n = self.hot.entry(key).or_insert(0);
         *n += 1;
         if *n < self.threshold {
             // 閾値に届くまでは IR 解釈で走る。記録は確定的なので
             // キャッシュして再利用する（コード書き込みでは
             // invalidate が ircache ごと全て落とす）。
+            if let Some((ck, i)) = sec {
+                // 二次キャッシュの記録を再利用して記録自体を飛ばす。
+                let r = self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
+                    .rec
+                    .clone()
+                    .expect("code なしのエントリは rec を持つ");
+                self.ircache.insert(key, std::rc::Rc::clone(&r));
+                return Some(self.exec_ir(b, &r));
+            }
             if let Some(r) = self.ircache.get(&key) {
                 let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
             return match t.record(b, pc) {
                 Some(r) => {
-                    self.ircache.insert(key, r.clone());
+                    let r = std::rc::Rc::new(r);
+                    if let Some(ck) = ck {
+                        self.sec_insert(b, t, ck, pc, &r, None);
+                    }
+                    self.ircache.insert(key, std::rc::Rc::clone(&r));
                     Some(self.exec_ir(b, &r))
                 }
                 None => {
@@ -378,26 +551,52 @@ impl Jit {
             };
         }
         self.hot.remove(&key);
-        let r = match t.record(b, pc) {
-            Some(r) => r,
-            None => {
-                self.cold.insert(key);
-                return None;
-            }
+        // 二次キャッシュの記録があれば翻訳へ直行（記録を飛ばす）。
+        let (r, sec_slot) = match sec {
+            Some((ck, i)) => (
+                self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
+                    .rec
+                    .clone()
+                    .expect("code なしのエントリは rec を持つ"),
+                Some((ck, i)),
+            ),
+            None => match t.record(b, pc) {
+                Some(r) => (std::rc::Rc::new(r), None),
+                None => {
+                    self.cold.insert(key);
+                    return None;
+                }
+            },
         };
         match backend::compile(&r) {
             Some(c) => {
+                let c = std::rc::Rc::new(c);
+                if let Some(ck) = ck {
+                    match sec_slot {
+                        Some((ck, i)) => {
+                            let e =
+                                &mut self.secondary.get_mut(&ck).expect("sec_find が返した鍵")[i];
+                            e.code = Some(std::rc::Rc::clone(&c));
+                            // 機械語があるなら verify 以外では記録を捨てて
+                            // エントリを軽くする。
+                            if !verify_enabled() && !self.verify {
+                                e.rec = None;
+                            }
+                        }
+                        None => self.sec_insert(b, t, ck, pc, &r, Some(std::rc::Rc::clone(&c))),
+                    }
+                }
                 let keep = if verify_enabled() || self.verify {
-                    Some(r.clone())
+                    Some(std::rc::Rc::clone(&r))
                 } else {
                     None
                 };
                 self.cur_insns = r.insns;
                 self.blocks.insert(key, (c, keep, r.insns));
                 let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
-                let keep = keep.as_ref().cloned();
+                let keep = keep.clone();
                 let c = &self.blocks.get(&key).expect("直前に挿入").0;
-                let (x, inv) = run_verified(b, c, keep.as_ref(), self.verify);
+                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify);
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -406,6 +605,51 @@ impl Jit {
             }
             None => Some(self.exec_ir(b, &r)),
         }
+    }
+
+    /// secondary cache の参照。`ck` の候補のうち、ブロックが使う
+    /// fs/gs が現在値と一致し、かつ現在のメモリ内容のハッシュが
+    /// 記録時と一致するものの index を返す。
+    fn sec_find<T: Translate>(&self, b: &InterpBackend, t: &T, ck: u64, pc: u64) -> Option<usize> {
+        let v = self.secondary.get(&ck)?;
+        let (fs, gs) = t.seg_bases(b);
+        v.iter().position(|e| {
+            e.fs.is_none_or(|x| x == fs)
+                && e.gs.is_none_or(|x| x == gs)
+                && hash_fetch(&b.mem, pc, e.end) == Some(e.hash)
+        })
+    }
+
+    /// secondary cache への登録。`rec` のバイト列（entry..fall）を
+    /// 現在のメモリからハッシュして内容鍵の一部にする。
+    fn sec_insert<T: Translate>(
+        &mut self,
+        b: &InterpBackend,
+        t: &T,
+        ck: u64,
+        pc: u64,
+        rec: &std::rc::Rc<Recorded>,
+        code: Option<std::rc::Rc<backend::Compiled>>,
+    ) {
+        if self.sec_len >= sec_cap() {
+            return;
+        }
+        let Some(hash) = hash_fetch(&b.mem, pc, rec.fall) else {
+            return;
+        };
+        let su = t.seg_used();
+        // 機械語付きなら verify 以外では記録を持たない（エントリを軽くする）。
+        let keep_rec = code.is_none() || verify_enabled() || self.verify;
+        self.secondary.entry(ck).or_default().push(Sec {
+            end: rec.fall,
+            hash,
+            fs: su.fs,
+            gs: su.gs,
+            insns: rec.insns,
+            rec: keep_rec.then(|| std::rc::Rc::clone(rec)),
+            code,
+        });
+        self.sec_len += 1;
     }
 
     /// 記録したブロックを IR 解釈で走らせる。
