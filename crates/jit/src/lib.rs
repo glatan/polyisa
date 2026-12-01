@@ -249,12 +249,13 @@ struct Sec {
     gs: Option<u64>,
     /// ブロックの guest 命令数。
     insns: u32,
-    /// 再利用された回数。一度も再利用されていないエントリは
-    /// プロセス終了や単発ブロックで死んでいる可能性が高く、
-    /// 上限到達時の eviction 対象にする。
+    /// 挿入順の番号。退避巡回（`sec_ring`）の指す対象を特定する。
+    seq: u64,
+    /// 再利用された回数。一度も hit していないエントリは
+    /// 単発ブロックの可能性が高く、上限到達時の eviction 対象にする。
     hits: u32,
-    /// 挿入後まだ掃除世代を経ていない。若いエントリは hit していなくても
-    /// 1 回の掃除までは生き残る（挿入直後に再利用機会が来る前に
+    /// 挿入後まだ退避巡回を経ていない。若いエントリは hit していなくても
+    /// 1 回の巡回までは生き残る（挿入直後に再利用機会が来る前に
     /// 掃除で消えるのを防ぐ）。
     young: bool,
     /// 記録結果。機械語の再利用が効かない下位経路（IR 解釈）や
@@ -292,8 +293,13 @@ pub struct Jit {
     sec_miss_noent: u64,
     sec_miss_seg: u64,
     sec_miss_hash: u64,
-    /// 一度も hit していないエントリ数。eviction の可否判断に使う。
-    sec_unhit: usize,
+    /// clock 退避の巡回キュー。挿入順の (ck, seq) を持ち、cap 到達時に
+    /// 先頭から取り出して 2nd-chance の対象か退避かを決める。
+    sec_ring: std::collections::VecDeque<(u64, u64)>,
+    /// `Sec::seq` の発行元。
+    sec_seq: u64,
+    /// cap 到達時に退避対象がなく登録を諦めた回数（POLYISA_STATS 出力用）。
+    sec_dropped: u64,
     /// eviction で掃除したエントリ数（POLYISA_STATS 出力用）。
     sec_evicted: u64,
     /// 直近に実行したブロックの guest 命令数。連鎖の量子計算に使う。
@@ -356,7 +362,9 @@ impl Jit {
             sec_miss_noent: 0,
             sec_miss_seg: 0,
             sec_miss_hash: 0,
-            sec_unhit: 0,
+            sec_ring: std::collections::VecDeque::new(),
+            sec_seq: 0,
+            sec_dropped: 0,
             sec_evicted: 0,
             cur_insns: 1,
             hot: FastMap::default(),
@@ -457,6 +465,12 @@ impl Jit {
     #[must_use]
     pub fn sec_miss_kinds(&self) -> (u64, u64, u64) {
         (self.sec_miss_noent, self.sec_miss_seg, self.sec_miss_hash)
+    }
+
+    /// cap 到達時に退避対象がなく登録を諦めた回数。
+    #[must_use]
+    pub fn sec_dropped(&self) -> u64 {
+        self.sec_dropped
     }
 
     /// secondary cache のエントリ数。
@@ -690,9 +704,6 @@ impl Jit {
         if let Some((ck, i)) = sec {
             {
                 let e = &mut self.secondary.get_mut(&ck).expect("sec_find が返した鍵")[i];
-                if e.hits == 0 {
-                    self.sec_unhit -= 1;
-                }
                 e.hits += 1;
             }
             let e = &self.secondary.get(&ck).expect("sec_find が返した鍵")[i];
@@ -860,39 +871,19 @@ impl Jit {
         rec: &std::rc::Rc<Recorded>,
         code: Option<std::rc::Rc<backend::Compiled>>,
     ) {
-        if self.sec_len >= sec_cap() {
-            // 一度も再利用されていないエントリを掃除して空きを作る。
-            // 再利用実績のあるエントリは残す。全部が hit 済みなら
-            // 働いているキャッシュなので挿入を諦める（cap が実質的な
-            // 作業集合を表している）。
-            // 掃除は全走査なので、たまった未 hit が少ないうちは
-            // 挿入を諦めて償却する（最悪ケースで insert ごとの
-            // 全走査になるのを防ぐ）。
-            if self.sec_unhit < sec_cap() / 8 {
-                return;
-            }
-            let mut freed = 0usize;
-            let keys: Vec<u64> = self.secondary.keys().copied().collect();
-            for k in keys {
-                let v = self.secondary.get_mut(&k).expect("収集した鍵");
-                let before = v.len();
-                v.retain(|e| e.hits > 0 || e.young);
-                freed += before - v.len();
-                for e in v.iter_mut() {
-                    e.young = false;
-                }
-                if v.is_empty() {
-                    self.secondary.remove(&k);
-                }
-            }
-            self.sec_len -= freed;
-            self.sec_evicted += freed as u64;
-            self.sec_unhit = 0;
-        }
         let Some(hash) = hash_fetch(&b.mem, pc, rec.fall) else {
             return;
         };
+        if self.sec_len >= sec_cap() && !self.sec_evict_one() {
+            // clock が一周しても退避対象がない = 全部が直近に再利用
+            // された働いているキャッシュなので挿入を諦める。
+            self.sec_dropped += 1;
+            return;
+        }
         let su = t.seg_used();
+        self.sec_seq += 1;
+        let seq = self.sec_seq;
+        self.sec_ring.push_back((ck, seq));
         // 機械語付きなら verify 以外では記録を持たない（エントリを軽くする）。
         let keep_rec = code.is_none() || verify_enabled() || self.verify;
         self.secondary.entry(ck).or_default().push(Sec {
@@ -901,13 +892,53 @@ impl Jit {
             fs: su.fs,
             gs: su.gs,
             insns: rec.insns,
+            seq,
             hits: 0,
             young: true,
             rec: keep_rec.then(|| std::rc::Rc::clone(rec)),
             code,
         });
         self.sec_len += 1;
-        self.sec_unhit += 1;
+    }
+
+    /// cap 到達時に挿入順で 1 エントリ退避する。退避対象は
+    /// 「一度も hit せず、1 回の巡回猶予も経た」エントリに限る
+    /// （再利用実績のあるエントリは保護する）。保護されたものは
+    /// 末尾へ回し直す。探索は定数個で打ち切り（次の挿入時に続きから
+    /// 進む）ので、見つからなければ挿入側が諦める。打ち切らないと
+    /// 全エントリが生きている状態で挿入ごとに全走査になってしまう。
+    fn sec_evict_one(&mut self) -> bool {
+        for _ in 0..64 {
+            let Some((ck, seq)) = self.sec_ring.pop_front() else {
+                return false;
+            };
+            let Some(v) = self.secondary.get_mut(&ck) else {
+                continue; // 既に消えたエントリの残骸
+            };
+            let Some(i) = v.iter().position(|e| e.seq == seq) else {
+                continue;
+            };
+            let e = &mut v[i];
+            if e.hits > 0 {
+                // 再利用実績あり: 保護して末尾へ回し直す。
+                self.sec_ring.push_back((ck, seq));
+                continue;
+            }
+            if e.young {
+                // 挿入直後: 猶予を 1 回だけ与えて末尾へ回し直す。
+                e.young = false;
+                self.sec_ring.push_back((ck, seq));
+                continue;
+            }
+            v.remove(i);
+            if v.is_empty() {
+                self.secondary.remove(&ck);
+            }
+            self.sec_len -= 1;
+            self.sec_evicted += 1;
+            return true;
+        }
+        false
     }
 
     /// 記録したブロックを IR 解釈で走らせる。

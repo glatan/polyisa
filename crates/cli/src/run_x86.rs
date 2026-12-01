@@ -21098,6 +21098,7 @@ fn run_image_x86_64_impl(
     let mut jit_sec_miss_kinds = (0u64, 0u64, 0u64);
     let mut jit_sec_entries = 0usize;
     let mut jit_sec_evicted = 0u64;
+    let mut jit_sec_dropped = 0u64;
     let out = if x32 {
         // JIT 経路は x32 未対応。64 ビットモード・32 ビットアドレス幅で逐次実行。
         run_mode_x32_ex(&mut env, entry as u32, sys, x86_step_limit(), feats, params)
@@ -21127,6 +21128,7 @@ fn run_image_x86_64_impl(
                 jit_sec_miss_kinds = jit.sec_miss_kinds();
                 jit_sec_entries = jit.sec_entries();
                 jit_sec_evicted += jit.sec_evicted();
+                jit_sec_dropped += jit.sec_dropped();
                 eprintln!(
                     "stats: chains={} avg_len={:.2}",
                     jit.chains(),
@@ -21174,7 +21176,7 @@ fn run_image_x86_64_impl(
             );
             let (hit, miss) = jit_sec_stats;
             eprintln!(
-                "stats: jit_sec hit={hit} miss={miss} entries={} evicted={jit_sec_evicted}",
+                "stats: jit_sec hit={hit} miss={miss} entries={} evicted={jit_sec_evicted} dropped={jit_sec_dropped}",
                 jit_sec_entries
             );
             eprintln!(
