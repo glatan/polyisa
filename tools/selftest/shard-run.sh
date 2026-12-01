@@ -60,7 +60,7 @@ runone() {
   local cwd
   cwd=$(cwddir "$bin")
   [ -z "$cwd" ] && cwd=$ROOT
-  ( cd "$cwd" && POLYISA_JIT=1 timeout "${SHARD_TIMEOUT:-1800}" "$CLI" run --cpu "$CPU" \
+  ( cd "$cwd" && POLYISA_X86_STEPS="${EMU_STEPS:-400000000000}" POLYISA_JIT=1 timeout "${SHARD_TIMEOUT:-1800}" "$CLI" run --cpu "$CPU" \
     --env HOME=/tmp --env PATH=/usr/bin:/bin \
     "$bin" ) > "$OUTDIR/$name.log" 2>&1
   echo "rc=$?" > "$OUTDIR/$name.rc"
