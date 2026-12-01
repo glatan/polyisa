@@ -2961,7 +2961,20 @@ fn sys_read(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         let n = match std::io::Read::read(&mut *file, &mut chunk[..take]) {
             Ok(0) => break,
             Ok(n) => n,
-            Err(_) => break,
+            Err(e) => {
+                // エラーは EOF ではない。1 バイトも読めていないなら
+                // errno を返す(ディレクトリなら EISDIR)。部分読みの
+                // 後なら Linux と同じく既読分を返す。
+                if done == 0 {
+                    set64(
+                        env,
+                        Gpr(0),
+                        cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                    );
+                    return Some(TrapOutcome::Handled);
+                }
+                break;
+            }
         };
         if env
             .backend
