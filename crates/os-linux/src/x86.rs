@@ -887,50 +887,172 @@ pub fn sys_mknodat(
     set64(env, Gpr(0), cx.neg(no));
     Some(TrapOutcome::Handled)
 }
-pub fn sys_utimensat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // utimensat(dirfd, path, times, flags)。AT_FDCWD のみ受け付ける.
-    // times==NULL は現在時刻のつもりで、存在すれば 0、なければ空作成して 0 を返す.
-    // times!=NULL は無視して同様に扱う（touch の継続が目的の試作）。
-    let (dirfd, path_addr) = if cx.is64 {
-        (get64(env, Gpr(7)), get64(env, Gpr(6)))
+pub fn sys_utimensat(
+    root: &str,
+    cwd: &str,
+    fds: &FdTable,
+    std_paths: &[Option<String>; 3],
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    // utimensat(dirfd, path, times, flags)。カーネルの do_utimes どおり
+    // times を先に検査し、path==NULL かつ dirfd!=AT_FDCWD は fd 経路
+    // （flags!=0 は EINVAL）、それ以外は path 経路で
+    // AT_SYMLINK_NOFOLLOW/AT_EMPTY_PATH のみ受理する。負の tv_sec は
+    // pre-epoch として受理する（nsec_valid は nsec だけを見る）。
+    // Ref: fs/utimes.c do_utimes/nsec_valid。
+    const UTIME_NOW: u64 = (1 << 30) - 1;
+    const UTIME_OMIT: u64 = (1 << 30) - 2;
+    let (dirfd, path_addr, times_addr, flags) = if cx.is64 {
+        (
+            get64(env, Gpr(7)),
+            get64(env, Gpr(6)),
+            get64(env, Gpr(2)),
+            get64(env, cx.r_d),
+        )
     } else {
         (
             u64::from(env.backend.get(Gpr(3).state())),
             u64::from(env.backend.get(Gpr(1).state())),
+            u64::from(env.backend.get(Gpr(2).state())),
+            u64::from(env.backend.get(Gpr(6).state())),
         )
     };
-    if !cx.is_at_fdcwd(dirfd) {
+    // timespec を読む。64bit は {i64,i64} stride16、32bit は
+    // {i32,i32} stride 8。nsec は [0,1e9) か UTIME_NOW/OMIT だけ。
+    let acc = data_access();
+    let read_ts = |a: u64| -> Result<Option<(i64, i64)>, u32> {
+        let (sec, nsec) = if cx.is64 {
+            let mut b8 = [0u8; 16];
+            if env.backend.mem.read(VirtAddr(a), &mut b8, acc).is_err() {
+                return Err(EFAULT);
+            }
+            (
+                i64::from_le_bytes(b8[0..8].try_into().unwrap()),
+                u64::from_le_bytes(b8[8..16].try_into().unwrap()),
+            )
+        } else {
+            let mut b8 = [0u8; 8];
+            if env.backend.mem.read(VirtAddr(a), &mut b8, acc).is_err() {
+                return Err(EFAULT);
+            }
+            (
+                i64::from(i32::from_le_bytes(b8[0..4].try_into().unwrap())),
+                u64::from(u32::from_le_bytes(b8[4..8].try_into().unwrap())),
+            )
+        };
+        match nsec {
+            UTIME_NOW | UTIME_OMIT => Ok(Some((sec, nsec as i64))),
+            n if n < 1_000_000_000 => Ok(Some((sec, n as i64))),
+            _ => Err(EINVAL),
+        }
+    };
+    let (mut atime, mut mtime) = (None, None);
+    if times_addr != 0 {
+        atime = match read_ts(times_addr) {
+            Ok(t) => t,
+            Err(no) => {
+                set64(env, Gpr(0), cx.neg(no));
+                return Some(TrapOutcome::Handled);
+            }
+        };
+        let stride = if cx.is64 { 16 } else { 8 };
+        mtime = match read_ts(times_addr + stride) {
+            Ok(t) => t,
+            Err(no) => {
+                set64(env, Gpr(0), cx.neg(no));
+                return Some(TrapOutcome::Handled);
+            }
+        };
+    }
+    // (sec,nsec) を host::utimes/lutimes の形に直す。UTIME_NOW は
+    // 呼び出し時点の現在時刻、UTIME_OMIT は None（触らない）、
+    // times==NULL は両方 UTIME_NOW と同じ意味になる。
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() as i64, i64::from(d.subsec_nanos())))
+        .unwrap_or((0, 0));
+    let conv = |t: Option<(i64, i64)>| -> Option<(i64, i64)> {
+        match t {
+            Some((_, n)) if n as u64 == UTIME_NOW => Some(now),
+            Some((_, n)) if n as u64 == UTIME_OMIT => None,
+            Some((s, n)) => Some((s, n)),
+            None => None,
+        }
+    };
+    let (at, mt) = if times_addr == 0 {
+        (Some(now), Some(now))
+    } else {
+        (conv(atime), conv(mtime))
+    };
+    // fd 経路: path==NULL かつ dirfd!=AT_FDCWD。flags!=0 は EINVAL。
+    if path_addr == 0 && !cx.is_at_fdcwd(dirfd) {
+        if flags != 0 {
+            set64(env, Gpr(0), cx.neg(EINVAL));
+            return Some(TrapOutcome::Handled);
+        }
+        let Some(host) = fds.path_of(dirfd as u32).map(|p| p.to_string()) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        let r = polyisa_host::utimes(&host, at, mt);
+        let no = match r {
+            Ok(()) => 0,
+            Err(e) => e.raw_os_error().map(|n| n as u32).unwrap_or(EIO),
+        };
+        set64(env, Gpr(0), cx.neg(no));
+        return Some(TrapOutcome::Handled);
+    }
+    // path 経路: AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH のみ受理。
+    const SYMLINK_NOFOLLOW: u64 = 0x100;
+    const EMPTY_PATH: u64 = 0x1000;
+    if flags & !(SYMLINK_NOFOLLOW | EMPTY_PATH) != 0 {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
-        None => return Some(TrapOutcome::Unimplemented),
+        None => {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
     };
-    let Some(path) = resolve_guest_path(root, cwd, &path) else {
+    let base = if cx.is_at_fdcwd(dirfd) {
+        cwd.to_string()
+    } else if dirfd < 3 {
+        match std_paths.get(dirfd as usize).and_then(|p| p.as_ref()) {
+            Some(p) => p.clone(),
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    } else {
+        match fds.path_of(dirfd as u32) {
+            Some(p) => p.to_string(),
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let Some(host) = resolve_guest_path(root, &base, &path) else {
         set64(env, Gpr(0), cx.neg(EPERM));
         return Some(TrapOutcome::Handled);
     };
-    if std::fs::metadata(&path).is_ok() {
-        set64(env, Gpr(0), 0);
-        return Some(TrapOutcome::Handled);
-    }
-    Some(match std::fs::File::create(&path) {
-        Ok(_) => {
-            set64(env, Gpr(0), 0);
-            TrapOutcome::Handled
-        }
-        Err(e) => {
-            let no = match e.kind() {
-                std::io::ErrorKind::NotFound => ENOENT,
-                std::io::ErrorKind::PermissionDenied => EACCES,
-                _ => EINVAL,
-            };
-            set64(env, Gpr(0), cx.neg(no));
-            TrapOutcome::Handled
-        }
-    })
+    let r = if flags & SYMLINK_NOFOLLOW != 0 {
+        polyisa_host::lutimes(&host, at, mt)
+    } else {
+        polyisa_host::utimes(&host, at, mt)
+    };
+    let no = match r {
+        Ok(()) => 0,
+        Err(e) => e.raw_os_error().map(|n| n as u32).unwrap_or(EIO),
+    };
+    set64(env, Gpr(0), cx.neg(no));
+    Some(TrapOutcome::Handled)
 }
+
 pub fn sys_adjtimex(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // adjtimex(timex)。時計は動かさず、バッファがあれば 0 埋めして成功する。
     let addr = get64(env, cx.r_a);

@@ -194,6 +194,68 @@ pub fn lutimes(
     }
 }
 
+/// ファイルの時刻を変える（utimensat のシンボリックリンクを辿る形）。
+/// `atime`/`mtime` は (sec, nsec) の Option で、None は「その時刻を
+/// 触らない」（UTIME_OMIT 相当）。`lutimes` と同じく Unix では libc
+/// utimensat を直接呼ぶ。非 Unix ホストでは Unsupported。
+#[cfg(unix)]
+pub fn utimes(
+    path: &str,
+    atime: Option<(i64, i64)>,
+    mtime: Option<(i64, i64)>,
+) -> std::io::Result<()> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+    unsafe extern "C" {
+        fn utimensat(
+            dirfd: i32,
+            path: *const std::ffi::c_char,
+            times: *const Timespec,
+            flags: i32,
+        ) -> i32;
+    }
+    const UTIME_OMIT: i64 = (1 << 30) - 2;
+    let pick = |t: Option<(i64, i64)>| {
+        t.map_or(
+            Timespec {
+                tv_sec: 0,
+                tv_nsec: UTIME_OMIT,
+            },
+            |(s, n)| Timespec {
+                tv_sec: s,
+                tv_nsec: n,
+            },
+        )
+    };
+    let ts = [pick(atime), pick(mtime)];
+    let c = std::ffi::CString::new(path)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
+    // SAFETY: lutimes と同じ。flags=0 でリンクを辿る。
+    let r = unsafe { utimensat(-100, c.as_ptr(), ts.as_ptr(), 0) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// 非 Unix ホストでは Unsupported を返す。
+#[cfg(not(unix))]
+pub fn utimes(
+    _path: &str,
+    _atime: Option<(i64, i64)>,
+    _mtime: Option<(i64, i64)>,
+) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "utimes is not supported on this host",
+    ))
+}
+
 /// 非 Unix ホストでは Unsupported を返す。
 #[cfg(not(unix))]
 pub fn lutimes(

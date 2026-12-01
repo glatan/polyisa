@@ -8028,7 +8028,7 @@ fn sys_utimensat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
-    crate::x86::sys_utimensat(&root, &cwd, env, cx)
+    crate::x86::sys_utimensat(&root, &cwd, &sys.fds.borrow(), &sys.std_paths, env, cx)
 }
 
 fn sys_chmod(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
@@ -9796,12 +9796,15 @@ mod tests {
             TrapOutcome::Handled
         ));
         assert_eq!(env.backend.get(Gpr(0).state()), 3);
+        // O_WRONLY で開いた fd の read は EBADF（カーネルどおり。
+        // sys_read がエラーを EOF に呑んでいた頃は 0 が返っていた）。
+        // 切詰めの確認はホスト側の長さで見る。
         set_regs(&mut env, crate::x86_32::READ as u32, 3, 0x300, 6);
         assert!(matches!(
             sys.handle_trap(&mut env, 0x80),
             TrapOutcome::Handled
         ));
-        assert_eq!(env.backend.get(Gpr(0).state()), 0);
+        assert_eq!(env.backend.get(Gpr(0).state()), neg_errno(9));
         // 読取り専用 fd への write は EBADF。
         set_regs(&mut env, crate::x86_32::CLOSE as u32, 3, 0, 0);
         assert!(matches!(
@@ -12997,7 +13000,10 @@ mod tests {
         let mut sys = Linux::x86_64();
         sys.cwd = dir.to_str().unwrap().to_string();
         let mut env = bare();
-        // times==NULL、存在しない相対パスは cwd 配下に空作成する。カレントには作らない。
+        // カーネルどおり: 存在するパスは 0、存在しないパスは ENOENT
+        // （touch は open(O_CREAT) が作るのであって、utimensat は
+        // 作らない）。相対パスは cwd 配下に解決する。
+        std::fs::write(dir.join("newfile"), b"x").unwrap();
         env.backend
             .mem
             .write(VirtAddr(0x300), b"newfile\0")
@@ -13009,7 +13015,15 @@ mod tests {
         set64(&mut env, Gpr(1), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
-        assert!(dir.join("newfile").is_file());
+        env.backend.mem.write(VirtAddr(0x300), b"nofile\0").unwrap();
+        // rax は直前の返り値で潰れているので syscall 番号から入れ直す。
+        set64(&mut env, Gpr(0), abi::UTIMENSAT);
+        set64(&mut env, Gpr(7), u64::from(AT_FDCWD_U32));
+        set64(&mut env, Gpr(6), 0x300);
+        set64(&mut env, Gpr(2), 0);
+        set64(&mut env, Gpr(1), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(ENOENT));
         // guest_root 配下からの脱出は EPERM。
         sys.guest_root = dir.to_str().unwrap().to_string();
         sys.cwd = "/".to_string();
@@ -14611,7 +14625,9 @@ mod tests {
             .mem
             .write(VirtAddr(0x100 + path.len() as u64), &[0])
             .unwrap();
-        // utimensat(AT_FDCWD, path) は空作成して 0 を返す.
+        // utimensat(AT_FDCWD, path) は存在するファイルの時刻を変えて
+        // 0 を返す（カーネルどおり作成はしない）。
+        std::fs::write(&path, b"x").unwrap();
         set64(&mut env, Gpr(0), abi::UTIMENSAT);
         set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
         set64(&mut env, Gpr(6), 0x100);
