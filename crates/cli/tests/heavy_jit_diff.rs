@@ -148,6 +148,30 @@ fn lld() -> PathBuf {
     PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld")
 }
 
+/// コンパイル出力の content-keyed キャッシュ。native(baseline)実行で
+/// 埋まり、形態B の emu 内実行では toolchain を呼ばずに済む。
+/// キーは target+extra+source の FNV-1a。衝突はキャッシュミスにしか
+/// ならないので実害はない。
+fn compile_cache_key(target: &str, extra: &[&str], source: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in target
+        .bytes()
+        .chain(extra.iter().flat_map(|s| s.bytes()))
+        .chain(source.bytes())
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn compile_cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("POLYISA_COMPILE_CACHE") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/compile-cache")
+}
+
 fn compile(
     dir: &Path,
     lld: &Path,
@@ -156,6 +180,17 @@ fn compile(
     extra: &[&str],
     source: &str,
 ) -> PathBuf {
+    // キャッシュにあれば toolchain を呼ばない。emu 内では lld 探索が
+    // 失敗しうるが、cache hit では不要。
+    let key = compile_cache_key(target, extra, source);
+    let cached = compile_cache_dir().join(format!("{name}-{key:016x}.elf"));
+    if cached.is_file() {
+        return cached;
+    }
+    assert!(
+        lld.is_file(),
+        "rust-lld が必要。TOOL-RUST のリンカを使う。(cache miss)"
+    );
     let src = dir.join(format!("{name}.c"));
     let elf = dir.join(format!("{name}.elf"));
     std::fs::write(&src, source).unwrap();
@@ -175,6 +210,14 @@ fn compile(
         .status()
         .expect("clang");
     assert!(status.success(), "clang {target} failed");
+    // キャッシュに登録する( tmp 経由の rename で並行実行に耐える)。
+    let cache_dir = compile_cache_dir();
+    if std::fs::create_dir_all(&cache_dir).is_ok() {
+        let tmp = cache_dir.join(format!(".{name}-{key:016x}.tmp"));
+        if std::fs::copy(&elf, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+    }
     elf
 }
 
@@ -192,7 +235,6 @@ fn aarch64_fib_interp_vs_jit() {
     use polyisa_os_linux::aarch64::sys::Linux;
 
     let lld = lld();
-    assert!(lld.is_file(), "rust-lld が必要。TOOL-RUST のリンカを使う。");
     let elf = compile(
         &test_dir(),
         &lld,
@@ -241,7 +283,6 @@ fn arm_fib_interp_vs_jit() {
     use polyisa_os_linux::arm::sys::Linux;
 
     let lld = lld();
-    assert!(lld.is_file(), "rust-lld が必要。TOOL-RUST のリンカを使う。");
     let elf = compile(
         &test_dir(),
         &lld,
@@ -288,7 +329,6 @@ fn x86_64_fib_interp_vs_jit() {
     use polyisa_cli::run_x86::{run_elf_x86_64_captured, run_elf_x86_64_captured_jit};
 
     let lld = lld();
-    assert!(lld.is_file(), "rust-lld が必要。TOOL-RUST のリンカを使う。");
     let elf = compile(
         &test_dir(),
         &lld,
@@ -417,7 +457,6 @@ fn x86_64_cpuid_probe_interp_vs_jit() {
     use polyisa_cli::run_x86::{run_elf_x86_64_captured, run_elf_x86_64_captured_jit};
 
     let lld = lld();
-    assert!(lld.is_file(), "rust-lld が必要。TOOL-RUST のリンカを使う。");
     let elf = compile(
         &test_dir(),
         &lld,
