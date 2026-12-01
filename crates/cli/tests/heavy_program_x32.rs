@@ -39,7 +39,30 @@ fn gcc() -> &'static str {
     "x86_64-linux-gnux32-gcc-14"
 }
 
+/// コンパイル出力の content-keyed キャッシュ(heavy_jit_diff と同じ
+/// パターン。B1b)。native 実行で埋まり emu 内では toolchain 不要。
+fn compile_cache_key(tag: &str, source: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in tag.bytes().chain(source.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn compile_cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("POLYISA_COMPILE_CACHE") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/compile-cache")
+}
+
 fn compile(dir: &Path) -> PathBuf {
+    let key = compile_cache_key("x32-mx32", SRC);
+    let cached = compile_cache_dir().join(format!("x32prog-{key:016x}.elf"));
+    if cached.is_file() {
+        return cached;
+    }
     let src = dir.join("x32prog.c");
     let elf = dir.join("x32prog");
     std::fs::write(&src, SRC).unwrap();
@@ -55,6 +78,13 @@ fn compile(dir: &Path) -> PathBuf {
     let b = std::fs::read(&elf).unwrap();
     assert_eq!(b[4], 1, "ELFCLASS32");
     assert_eq!(u16::from_le_bytes([b[18], b[19]]), 62, "EM_X86_64");
+    let cache_dir = compile_cache_dir();
+    if std::fs::create_dir_all(&cache_dir).is_ok() {
+        let tmp = cache_dir.join(format!(".x32prog-{key:016x}.tmp"));
+        if std::fs::copy(&elf, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+    }
     elf
 }
 

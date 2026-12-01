@@ -75,7 +75,34 @@ fn gdb_has_riscv() -> bool {
         .unwrap_or(false)
 }
 
+/// コンパイル出力の content-keyed キャッシュ(heavy_jit_diff と同じ
+/// パターン。B1b)。native 実行で埋まり emu 内では toolchain 不要。
+fn compile_cache_key(tag: &str, source: &str) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in tag.bytes().chain(source.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn compile_cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("POLYISA_COMPILE_CACHE") {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/compile-cache")
+}
+
 fn compile(dir: &Path, lld: &Path) -> PathBuf {
+    let key = compile_cache_key("gdb-riscv64", SRC);
+    let cached = compile_cache_dir().join(format!("gdb.elf-{key:016x}.elf"));
+    if cached.is_file() {
+        return cached;
+    }
+    assert!(
+        lld.is_file(),
+        "rust-lld が必要。TOOL-RUST のリンカを使う。(cache miss)"
+    );
     let src = dir.join("gdb.c");
     let elf = dir.join("gdb.elf");
     std::fs::write(&src, SRC).unwrap();
@@ -96,6 +123,13 @@ fn compile(dir: &Path, lld: &Path) -> PathBuf {
         .status()
         .expect("clang");
     assert!(status.success(), "clang riscv64 failed");
+    let cache_dir = compile_cache_dir();
+    if std::fs::create_dir_all(&cache_dir).is_ok() {
+        let tmp = cache_dir.join(format!(".gdb.elf-{key:016x}.tmp"));
+        if std::fs::copy(&elf, &tmp).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+    }
     elf
 }
 
