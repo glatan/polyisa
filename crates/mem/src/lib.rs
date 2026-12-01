@@ -23,6 +23,29 @@ static TLB_MISSES: AtomicU64 = AtomicU64::new(0);
 static LAZY_FILL_PAGES: AtomicU64 = AtomicU64::new(0);
 static LAZY_FILL_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// read/write に費やした時間の総数（ナノ秒。POLYISA_JIT_PROF 指定時
+/// だけ計測）。read は fetch・IR 解釈・rt の低速経路・OS パーソナリ
+/// ティのコピーを全部含む包括量で、JIT 側の成分とは重複して数えら
+/// れる。mem は host クレートに依存できず cfg も使えないため、
+/// rdtsc ではなく Instant で計る（診断専用）。
+static MEM_READ_NS: AtomicU64 = AtomicU64::new(0);
+static MEM_WRITE_NS: AtomicU64 = AtomicU64::new(0);
+
+/// read/write の累積時間を返す（POLYISA_JIT_PROF の診断用）。
+#[must_use]
+pub fn mem_access_time() -> (std::time::Duration, std::time::Duration) {
+    (
+        std::time::Duration::from_nanos(MEM_READ_NS.load(Ordering::Relaxed)),
+        std::time::Duration::from_nanos(MEM_WRITE_NS.load(Ordering::Relaxed)),
+    )
+}
+
+/// POLYISA_JIT_PROF 指定時だけ mem の区間計測を有効にする。
+fn mem_prof() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
+}
+
 /// lazy fill の累計（ページ数, 読み出しバイト数）。診断用。
 #[must_use]
 pub fn lazy_fill_counts() -> (u64, u64) {
@@ -704,6 +727,17 @@ impl AddressSpace {
     /// バイト列を読む。未写像や許可不足ではエラーを返す。
     pub fn read(&self, addr: VirtAddr, buf: &mut [u8], acc: Access) -> Result<(), MemError> {
         MEM_READS.fetch_add(1, Ordering::Relaxed);
+        if mem_prof() {
+            let t0 = std::time::Instant::now();
+            let r = self.read_body(addr, buf, acc);
+            MEM_READ_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return r;
+        }
+        self.read_body(addr, buf, acc)
+    }
+
+    /// `read` の本体（区間計測の外側）。
+    fn read_body(&self, addr: VirtAddr, buf: &mut [u8], acc: Access) -> Result<(), MemError> {
         let kind_perm = match acc.kind {
             AccessKind::DataRead | AccessKind::AtomicRw | AccessKind::LoadReserved => Perms::R,
             AccessKind::Fetch => Perms::X,
@@ -776,6 +810,17 @@ impl AddressSpace {
     /// バイト列を書く。COW の複製はここで行う。
     pub fn write(&mut self, addr: VirtAddr, buf: &[u8]) -> Result<(), MemError> {
         MEM_WRITES.fetch_add(1, Ordering::Relaxed);
+        if mem_prof() {
+            let t0 = std::time::Instant::now();
+            let r = self.write_body(addr, buf);
+            MEM_WRITE_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return r;
+        }
+        self.write_body(addr, buf)
+    }
+
+    /// `write` の本体（区間計測の外側）。
+    fn write_body(&mut self, addr: VirtAddr, buf: &[u8]) -> Result<(), MemError> {
         let mut off = 0;
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();

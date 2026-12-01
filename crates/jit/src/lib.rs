@@ -489,6 +489,21 @@ impl Jit {
         t: &T,
         pc: u64,
     ) -> Option<(BlockExit, u64)> {
+        // POLYISA_JIT_PROF: exec_block 全体（翻訳・検索・実行の総量）。
+        // 内側の成分（guest/ir/record/compile/sec）との差が
+        // dispatch・帳簿の残りになる。
+        prof_tick(prof_enabled(), &PROF_EXEC, || {
+            self.exec_block_body(b, t, pc)
+        })
+    }
+
+    /// `exec_block` の本体（計装の外側）。
+    fn exec_block_body<T: Translate>(
+        &mut self,
+        b: &mut InterpBackend,
+        t: &T,
+        pc: u64,
+    ) -> Option<(BlockExit, u64)> {
         self.chains += 1;
         // 連鎖の予算は guest 命令数で計る。ブロック数だと最大 16 命令の
         // ブロックが 512 連なって scheduler の量子を大きく破壊するので
@@ -499,7 +514,7 @@ impl Jit {
             .unwrap_or(512);
         // 診断: POLYISA_JIT_NOCHAIN で連結を止める（trace 比較用）。
         let nochain = std::env::var_os("POLYISA_JIT_NOCHAIN").is_some();
-        let prof = std::env::var_os("POLYISA_JIT_PROF").is_some();
+        let prof = prof_enabled();
         // 機械連結の状態。verify 中は hook を立てず、ブロック単位の
         // 照合を守る（X4: verify 有効時は chain 無効化の約束）。
         let scope = ChainScope {
@@ -542,17 +557,9 @@ impl Jit {
                 ch.insns = total + u64::from(insns.max(1));
                 ch.epoch = self.chain_epoch(t, b);
             }
-            let (x, inv) = if prof {
-                unsafe {
-                    let t0 = core::arch::x86_64::_rdtsc();
-                    let r = run_verified(b, c, keep.as_deref(), self.verify, &mut chain);
-                    let t1 = core::arch::x86_64::_rdtsc();
-                    PROF_GUEST.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
-                    r
-                }
-            } else {
+            let (x, inv) = prof_tick(prof, &PROF_GUEST, || {
                 run_verified(b, c, keep.as_deref(), self.verify, &mut chain)
-            };
+            });
             self.ran += 1;
             total = match &chain {
                 Some(ch) => ch.insns,
@@ -582,6 +589,7 @@ impl Jit {
         pc: u64,
         chain: &mut Option<ChainIo>,
     ) -> Option<BlockExit> {
+        let prof = prof_enabled();
         let key = t.key(b, pc);
         if self.cold.contains(&key) {
             return None;
@@ -591,7 +599,7 @@ impl Jit {
                 let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
-            return match t.record(b, pc) {
+            return match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
                 Some(r) => {
                     let r = std::rc::Rc::new(r);
                     self.ircache.insert(key, std::rc::Rc::clone(&r));
@@ -609,7 +617,9 @@ impl Jit {
                 ch.insns = u64::from(self.cur_insns.max(1));
                 ch.epoch = self.chain_epoch(t, b);
             }
-            let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
+            let (x, inv) = prof_tick(prof, &PROF_GUEST, || {
+                run_verified(b, c, keep.as_deref(), self.verify, chain)
+            });
             self.ran += 1;
             if chain_measure_enabled()
                 && let BlockExit::Next(target) = x
@@ -629,7 +639,9 @@ impl Jit {
         // エントリはバイト列のハッシュで照合するので世代・空間を跨いで
         // 再利用でき、内容が変われば必ず外れて従来経路に落ちる。
         let ck = t.ckey(b, pc);
-        let sec = ck.and_then(|ck| self.sec_find(b, t, ck, pc).map(|i| (ck, i)));
+        let sec = ck.and_then(|ck| {
+            prof_tick(prof, &PROF_SEC, || self.sec_find(b, t, ck, pc)).map(|i| (ck, i))
+        });
         if ck.is_some() {
             if sec.is_some() {
                 self.sec_hit += 1;
@@ -660,7 +672,9 @@ impl Jit {
                     ch.insns = u64::from(insns.max(1));
                     ch.epoch = self.chain_epoch(t, b);
                 }
-                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
+                let (x, inv) = prof_tick(prof, &PROF_GUEST, || {
+                    run_verified(b, c, keep.as_deref(), self.verify, chain)
+                });
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -687,11 +701,11 @@ impl Jit {
                 let r = r.clone();
                 return Some(self.exec_ir(b, &r));
             }
-            return match t.record(b, pc) {
+            return match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
                 Some(r) => {
                     let r = std::rc::Rc::new(r);
                     if let Some(ck) = ck {
-                        self.sec_insert(b, t, ck, pc, &r, None);
+                        prof_tick(prof, &PROF_SEC, || self.sec_insert(b, t, ck, pc, &r, None));
                     }
                     self.ircache.insert(key, std::rc::Rc::clone(&r));
                     Some(self.exec_ir(b, &r))
@@ -712,7 +726,7 @@ impl Jit {
                     .expect("code なしのエントリは rec を持つ"),
                 Some((ck, i)),
             ),
-            None => match t.record(b, pc) {
+            None => match prof_tick(prof, &PROF_RECORD, || t.record(b, pc)) {
                 Some(r) => (std::rc::Rc::new(r), None),
                 None => {
                     self.cold.insert(key);
@@ -744,7 +758,9 @@ impl Jit {
                                 e.rec = None;
                             }
                         }
-                        None => self.sec_insert(b, t, ck, pc, &r, Some(std::rc::Rc::clone(&c))),
+                        None => prof_tick(prof, &PROF_SEC, || {
+                            self.sec_insert(b, t, ck, pc, &r, Some(std::rc::Rc::clone(&c)))
+                        }),
                     }
                 }
                 let keep = if verify_enabled() || self.verify {
@@ -761,7 +777,9 @@ impl Jit {
                     ch.insns = u64::from(r.insns.max(1));
                     ch.epoch = self.chain_epoch(t, b);
                 }
-                let (x, inv) = run_verified(b, c, keep.as_deref(), self.verify, chain);
+                let (x, inv) = prof_tick(prof, &PROF_GUEST, || {
+                    run_verified(b, c, keep.as_deref(), self.verify, chain)
+                });
                 self.ran += 1;
                 if inv {
                     self.invalidate();
@@ -850,7 +868,9 @@ impl Jit {
     fn exec_ir(&mut self, b: &mut InterpBackend, r: &Recorded) -> BlockExit {
         self.interp += 1;
         self.cur_insns = r.insns;
-        polyisa_ir::exec(&r.ir, b, r.fall).into()
+        prof_tick(prof_enabled(), &PROF_IR, || {
+            polyisa_ir::exec(&r.ir, b, r.fall).into()
+        })
     }
 }
 
@@ -871,6 +891,68 @@ pub static PROF_COMPILE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic:
 
 /// 計測用: コンパイルした IR の総 op 数。
 pub static PROF_IR_OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `exec_block` 全体の rdtsc 総数（JIT 管理下の実行・翻訳・検索の全量）。
+/// 内側の成分（GUEST/IR/RECORD/COMPILE/SEC）との差が dispatch・帳簿の残り。
+pub static PROF_EXEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `polyisa_ir::exec`（IR 解釈で実行したブロック）の rdtsc 総数。
+pub static PROF_IR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `Translate::record`（デコード記録 + optimize を含む）の rdtsc 総数。
+pub static PROF_RECORD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// secondary cache の検索・登録（内容ハッシュを含む）の rdtsc 総数。
+pub static PROF_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 生成コードから呼ぶ `chain_lookup` の rdtsc 総数。`PROF_GUEST` の内訳。
+pub static PROF_HOOK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 記録できない入口をインタプリタで 1 命令進めた時間の rdtsc 総数
+/// （計測は呼び出し側の `cli` が行う）。
+pub static PROF_INTERP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `after_step_n`（スケジューラの量子計算・シグナル配送・ preempt）
+/// の rdtsc 総数。exec_block の外側で wall の残りを分解するためのもの
+/// （計測は呼び出し側の `cli` が行う）。
+pub static PROF_SCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// POLYISA_JIT_PROF: 区間計測の有効化。既定では rdtsc の発行自体を
+/// 省くため、各計測点はこのフラグで囲う（OnceLock で 1 回だけ解決）。
+#[must_use]
+pub fn prof_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
+}
+
+/// rdtsc の値。wall やフォールバック側の区間を呼び出し側（cli 等）
+/// が計測カウンタと同じ単位で揃えるための公開版。x86-64 以外では 0。
+#[must_use]
+#[inline]
+pub fn host_tsc() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
+/// `on` のときだけ区間を rdtsc で計り `ctr` に足す。無効時は
+/// `f` をそのまま呼ぶ（コストは分岐 1 つ）。
+#[inline]
+fn prof_tick<R>(on: bool, ctr: &std::sync::atomic::AtomicU64, f: impl FnOnce() -> R) -> R {
+    if !on {
+        return f();
+    }
+    let t0 = unsafe { core::arch::x86_64::_rdtsc() };
+    let r = f();
+    let t1 = unsafe { core::arch::x86_64::_rdtsc() };
+    ctr.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+    r
+}
 
 pub static VERIFY_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1230,6 +1312,19 @@ struct ChainIo {
 /// は呼び出し側が生かしている `ChainScope<T>` を指す。`site` は
 /// 呼び出し元ブロックのコード内を指す（`patch_at` が範囲を検査する）。
 unsafe extern "sysv64" fn chain_lookup<T: Translate>(
+    ctx: *mut RtCtx,
+    pc: u64,
+    site: *mut u8,
+    src: u64,
+) -> u64 {
+    // 計装時だけ区間を計る（guest 実行時間の内訳として数える）。
+    prof_tick(prof_enabled(), &PROF_HOOK, || unsafe {
+        chain_lookup_body::<T>(ctx, pc, site, src)
+    })
+}
+
+/// `chain_lookup` の本体（計装の外側）。安全性は `chain_lookup` と同じ。
+unsafe fn chain_lookup_body<T: Translate>(
     ctx: *mut RtCtx,
     pc: u64,
     site: *mut u8,

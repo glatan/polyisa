@@ -21091,6 +21091,8 @@ fn run_image_x86_64_impl(
         .set(polyisa_guest_x86::sem::xcomp_perm_ref(), static_supp);
     install_cpuid(&mut env, features, ident);
     let wall_start = std::time::Instant::now();
+    // POLYISA_JIT_PROF の分解表用に wall を rdtsc でも採る。
+    let wall_tsc0 = host_tsc();
     let mut jit_stats: Option<(usize, u64, u64, u64, u64, u64)> = None;
     let mut jit_sec_stats = (0u64, 0u64);
     let mut jit_sec_entries = 0usize;
@@ -21191,6 +21193,30 @@ fn run_image_x86_64_impl(
             eprintln!(
                 "stats: ir_ops={}",
                 polyisa_jit::PROF_IR_OPS.load(core::sync::atomic::Ordering::Relaxed)
+            );
+            // cold compile の wall 分解（POLYISA_JIT_PROF）。
+            // guest+ir+record+compile+sec+interp は互いに素な区間で、
+            // exec − その和が dispatch・帳簿の残りになる。mem は
+            // これらを跨ぐ包括量（重複して数えられる）。hook は
+            // guest の内訳。wall_ticks は分解と同じ単位の総量。
+            eprintln!(
+                "stats: prof_wall_ticks={}",
+                host_tsc().wrapping_sub(wall_tsc0)
+            );
+            eprintln!(
+                "stats: prof_exec={} prof_ir={} prof_record={} prof_sec={} prof_interp={} prof_sched={}",
+                polyisa_jit::PROF_EXEC.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_IR.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_RECORD.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_SEC.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_INTERP.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_jit::PROF_SCHED.load(core::sync::atomic::Ordering::Relaxed),
+            );
+            eprintln!(
+                "stats: prof_hook={} mem_time read={:?} write={:?}",
+                polyisa_jit::PROF_HOOK.load(core::sync::atomic::Ordering::Relaxed),
+                polyisa_mem::mem_access_time().0,
+                polyisa_mem::mem_access_time().1
             );
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {
@@ -21933,6 +21959,12 @@ impl polyisa_jit::Translate for X86Tx {
     }
 }
 
+/// `polyisa_jit::host_tsc` の別名（unsafe を cli に持ち込まない）。
+#[inline]
+fn host_tsc() -> u64 {
+    polyisa_jit::host_tsc()
+}
+
 /// `step_x86` の JIT 版。Trap（int 0x80/syscall）はインタプリタと同じく
 /// `sys` へ委譲し、記録できない入口は 1 命令ぶんインタプリタで進める。
 fn step_x86_jit(
@@ -21957,6 +21989,15 @@ fn step_x86_jit(
         jit.invalidate();
     }
     let Some((exit, nrun)) = r0 else {
+        // 記録できない入口はインタプリタで 1 命令進める。
+        // POLYISA_JIT_PROF の interp 成分として区間を計る。
+        if polyisa_jit::prof_enabled() {
+            let t0 = host_tsc();
+            let r = step_x86(env, sys, if is64 { 64 } else { 32 }, feats, hist);
+            let t1 = host_tsc();
+            polyisa_jit::PROF_INTERP.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+            return r;
+        }
         return step_x86(env, sys, if is64 { 64 } else { 32 }, feats, hist);
     };
     // block が実際に実行された場合だけここで trace する。fallback は
@@ -22035,7 +22076,14 @@ fn step_x86_jit(
     };
     if r.is_ok() {
         // 連鎖で実行した実命令数をスケジューラの量子に還元する。
-        sys.after_step_n(env, nrun);
+        if polyisa_jit::prof_enabled() {
+            let t0 = host_tsc();
+            sys.after_step_n(env, nrun);
+            let t1 = host_tsc();
+            polyisa_jit::PROF_SCHED.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
+        } else {
+            sys.after_step_n(env, nrun);
+        }
         if let Some(code) = sys.take_async_exit()
             && !sys.take_exit(env, code)
         {
