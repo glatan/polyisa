@@ -160,6 +160,7 @@ pub mod clone_flag {
     pub const FILES: u64 = 0x0000_0400;
     pub const FS: u64 = 0x0000_0200;
     pub const SIGHAND: u64 = 0x0000_0800;
+    pub const VFORK: u64 = 0x0000_4000;
 }
 
 /// 正常終了の wait ステータス。終了コードは 8–15 ビットに置く。

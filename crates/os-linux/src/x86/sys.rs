@@ -225,6 +225,9 @@ pub struct Linux {
     /// CLONE_VM でアドレス空間を共有するグループの識別子。None は私有メモリ。
     /// 実メモリは実行中スレッドの env にあり、park 時は queue のホルダーへ移る。
     mm_group: Option<u64>,
+    /// vfork で生成した子が exec/_exit するときに起こす親の pid。
+    /// 子側にだけ立つ。posix_spawn の errno 伝播に必要な親の停止を実現する。
+    vfork_parent: Option<u64>,
     /// futex wait で眠っているアドレス。wake 後に syscall が再実行された
     /// とき、初回の待ち入りと区別して 0 を返すために使う。
     futex_wait: Option<u64>,
@@ -1322,6 +1325,7 @@ impl Linux {
             // spawn_thread が上書きする。
             tgid: 0,
             mm_group: None,
+            vfork_parent: None,
             futex_wait: None,
             sigtimedwait_set: None,
             clear_child_tid: None,
@@ -1816,6 +1820,18 @@ impl Linux {
             }
         }
         self.procs.borrow_mut().exit(me, code);
+        // vfork 子の退出: exec を経ずに終わる場合でも親を起こす。
+        // 親は共有メモリの errno を読んで posix_spawn の返り値にする。
+        if let Some(ppid) = self.vfork_parent.take() {
+            if std::env::var_os("POLYISA_VFORK_DEBUG").is_some() {
+                eprintln!("vfork: exit unblock parent {ppid}");
+            }
+            self.queue
+                .0
+                .borrow_mut()
+                .meta
+                .unblock(polyisa_kernel::ThreadId(ppid));
+        }
         let root = self.procs.borrow().is_root(me);
         self.queue
             .0
@@ -2032,6 +2048,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("vfork", sys_vfork),
     ("execve", sys_execve),
     ("wait4", sys_wait4),
+    ("waitid", sys_waitid),
     ("pipe2", sys_pipe2),
     ("pipe", sys_pipe),
     ("setpgid", sys_setpgid),
@@ -2297,6 +2314,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("clone", sys_clone),
     ("execve", sys_execve),
     ("wait4", sys_wait4),
+    ("waitid", sys_waitid),
     ("pipe", sys_pipe),
     ("pipe2", sys_pipe2),
     ("setpgid", sys_setpgid),
@@ -8520,10 +8538,10 @@ fn sys_fork(sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutc
     spawn_child(sys, env, 0, 0)
 }
 
-fn sys_vfork(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // vfork()。共有アドレス空間は持たず、fork と同じ複製で進める。
-    // CLONE_VM 経由の vfork は sys_clone 側で拒む。time / timeout / xargs が呼ぶ。
-    sys_fork(sys, env, cx)
+fn sys_vfork(sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
+    // vfork()。メモリを共有し親は子の exec/_exit まで止まる。
+    // time / timeout / xargs が呼ぶ。
+    spawn_vfork(sys, env, 0, 0)
 }
 
 /// clone3(args_ptr, size)。`clone_args` から flags/stack/tls/ctid/ptid を読み、
@@ -8562,9 +8580,16 @@ fn sys_clone3(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     let child_tid = read64(16);
     let parent_tid = read64(24);
     let tls = read64(56);
+    if flags & crate::clone_flag::VM != 0
+        && flags & crate::clone_flag::VFORK != 0
+        && flags & crate::clone_flag::THREAD == 0
+    {
+        // posix_spawn の vfork 型。メモリ共有と親の停止を正しく行う。
+        return spawn_vfork(sys, env, stack_top, flags);
+    }
     let have = flags & (crate::clone_flag::VM | crate::clone_flag::THREAD);
     if have == crate::clone_flag::VM || have == 0 {
-        // posix_spawn の vfork 型・通常の fork 型。フォーク近似の子生成へ。
+        // 通常の fork 型。フォーク近似の子生成へ。
         return spawn_child(sys, env, stack_top, flags);
     }
     if have != (crate::clone_flag::VM | crate::clone_flag::THREAD) {
@@ -8600,6 +8625,14 @@ fn sys_clone(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     let have = flags & (crate::clone_flag::VM | crate::clone_flag::THREAD);
     if have == 0 {
         return spawn_child(sys, env, stack, flags);
+    }
+    // CLONE_VM|CLONE_VFORK(CLONE_THREAD なし)は posix_spawn の経路。
+    // メモリは共有し、親は子の exec/_exit まで停止する。
+    if flags & crate::clone_flag::VM != 0
+        && flags & crate::clone_flag::VFORK != 0
+        && flags & crate::clone_flag::THREAD == 0
+    {
+        return spawn_vfork(sys, env, stack, flags);
     }
     // CLONE_THREAD には CLONE_VM が要る。片方だけの指定は Linux と同じく EINVAL。
     // Ref: SRC-LINUX (7.3).
@@ -8739,6 +8772,69 @@ fn spawn_thread(
     Some(TrapOutcome::Handled)
 }
 
+/// CLONE_VM|CLONE_VFORK の子生成。posix_spawn が使う。
+/// メモリはスレッドと同じ移転モデルで共有するが、子は独立したプロセス
+/// (wait/SIGCHLD 対象・fd 表とシグナルは複製)。親は子の exec/_exit
+/// までブロックし、共有メモリ経由の errno 伝播が見えるようにする。
+fn spawn_vfork(sys: &mut Linux, env: &mut BareEnv, stack: u64, _flags: u64) -> Option<TrapOutcome> {
+    let parent = sys.ensure_self();
+    let child_pid = sys.procs.borrow_mut().fork(parent);
+    let mut child_env = env.clone();
+    // メモリはコピーしない。共有グループの実メモリは親の env に残し、
+    // 子が初めて走るときにホルダー経由で移る(spawn_thread と同じ)。
+    let frame_limit = child_env.backend.mem.frame_limit;
+    child_env.backend.mem = polyisa_mem::AddressSpace::new();
+    child_env.backend.mem.frame_limit = frame_limit;
+    set64(&mut child_env, Gpr(0), 0);
+    if stack != 0 {
+        set64(&mut child_env, Gpr(4), stack);
+    }
+    let eip = eip_of(&mut child_env);
+    child_env
+        .backend
+        .set(polyisa_guest_x86::sem::eip_ref(), eip.wrapping_add(2));
+    // duplicate() は fd 表を複製し sigacts はコピー・mm_group は None。
+    // posix_spawn が要求する「メモリ以外は独立」の素性が揃う。
+    let mut child_linux = sys.duplicate();
+    child_linux.pid = child_pid.0;
+    child_linux.steps = 0;
+    child_linux.wait = None;
+    child_linux.vfork_parent = Some(parent.0);
+    let group = sys.mm_group.unwrap_or(parent.0);
+    sys.mm_group = Some(group);
+    child_linux.mm_group = Some(group);
+    sys.queue
+        .0
+        .borrow_mut()
+        .meta
+        .insert(polyisa_kernel::ThreadId(child_pid.0));
+    sys.queue.0.borrow_mut().meta.copy_steps(
+        polyisa_kernel::ThreadId(parent.0),
+        polyisa_kernel::ThreadId(child_pid.0),
+    );
+    sys.queue.0.borrow_mut().parked.push(ParkedTask {
+        env: child_env,
+        linux: child_linux,
+    });
+    // 親は子が exec/_exit するまで止まる。戻り値と eip はここで確定
+    // させ、再開時に syscall を再実行しないように進めてからブロック
+    // する。子の終了では wake_child_waiters が Child 待ちを起こす。
+    set64(env, Gpr(0), child_pid.0);
+    let peip = eip_of(env);
+    env.backend
+        .set(polyisa_guest_x86::sem::eip_ref(), peip.wrapping_add(2));
+    if std::env::var_os("POLYISA_VFORK_DEBUG").is_some() {
+        eprintln!("vfork: parent {} blocks for child {}", sys.pid, child_pid.0);
+    }
+    sys.queue.0.borrow_mut().meta.block(
+        polyisa_kernel::ThreadId(sys.pid),
+        polyisa_kernel::ThreadWait::Child {
+            which: child_pid.0 as i64,
+        },
+    );
+    Some(TrapOutcome::Blocked)
+}
+
 fn spawn_child(sys: &mut Linux, env: &mut BareEnv, stack: u64, flags: u64) -> Option<TrapOutcome> {
     let parent = sys.ensure_self();
     // CLONE_PARENT は呼び出し側ではなくその親を子の親にする。
@@ -8786,21 +8882,33 @@ fn spawn_child(sys: &mut Linux, env: &mut BareEnv, stack: u64, flags: u64) -> Op
 }
 
 fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    if std::env::var_os("POLYISA_VFORK_DEBUG").is_some() {
+        eprintln!("vfork-debug: execve entered pid={}", sys.pid);
+    }
     let path_addr = get64(env, cx.r_a);
     let argv_addr = get64(env, cx.r_b);
     let envp_addr = get64(env, cx.r_c);
     let Some(path) = guest_c_string(env, path_addr) else {
+        if std::env::var_os("POLYISA_VFORK_DEBUG").is_some() {
+            eprintln!("vfork-debug: execve path read fault at {path_addr:#x}");
+        }
         set64(env, Gpr(0), cx.neg(EFAULT));
         return Some(TrapOutcome::Handled);
     };
     // /proc/self/exe はゲスト実行ファイル自身を読む（ホスト exe ではない）。
     let path = guest_exe_redirect(&sys.exe_path, &path).unwrap_or(path);
     let wide = sys.is64 && !sys.x32;
-    let argv = match read_cstr_array(env, argv_addr, wide) {
-        Ok(v) => v,
-        Err(()) => {
-            set64(env, Gpr(0), cx.neg(EFAULT));
-            return Some(TrapOutcome::Handled);
+    let argv = if argv_addr == 0 {
+        // NULL は空配列の意味。posix_spawn は envp 未指定のとき
+        // NULL を渡し、Linux は空の環境として受理する。
+        Vec::new()
+    } else {
+        match read_cstr_array(env, argv_addr, wide) {
+            Ok(v) => v,
+            Err(()) => {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
         }
     };
     sys.ensure_cwd();
@@ -8808,11 +8916,17 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         set64(env, Gpr(0), cx.neg(EPERM));
         return Some(TrapOutcome::Handled);
     };
-    let envp = match read_cstr_array(env, envp_addr, wide) {
-        Ok(v) => v,
-        Err(()) => {
-            set64(env, Gpr(0), cx.neg(EFAULT));
-            return Some(TrapOutcome::Handled);
+    let envp = if envp_addr == 0 {
+        // NULL は空配列の意味。posix_spawn は envp 未指定のとき
+        // NULL を渡し、Linux は空の環境として受理する。
+        Vec::new()
+    } else {
+        match read_cstr_array(env, envp_addr, wide) {
+            Ok(v) => v,
+            Err(()) => {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
         }
     };
     let bytes = match std::fs::read(&path) {
@@ -8827,7 +8941,21 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         }
     };
     match install_exec(sys, env, &bytes, &path, &argv, &envp) {
-        Ok(()) => Some(TrapOutcome::Handled),
+        Ok(()) => {
+            // vfork の親は子の exec で動き出す。共有メモリは避難済みで、
+            // 親が再開するときにホルダーから戻る。
+            if let Some(ppid) = sys.vfork_parent.take() {
+                if std::env::var_os("POLYISA_VFORK_DEBUG").is_some() {
+                    eprintln!("vfork: exec unblock parent {ppid}");
+                }
+                sys.queue
+                    .0
+                    .borrow_mut()
+                    .meta
+                    .unblock(polyisa_kernel::ThreadId(ppid));
+            }
+            Some(TrapOutcome::Handled)
+        }
         Err(errno) => {
             // ホストの動的バイナリ（/sbin/cat 等）は PT_INTERP のため ENOEXEC。
             // ゲスト環境では同名の BusyBox アプレットのはずなので、
@@ -8870,6 +8998,115 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
             }
             set64(env, Gpr(0), cx.neg(errno));
             Some(TrapOutcome::Handled)
+        }
+    }
+}
+
+/// waitid(idtype, id, infop, options, rusage)。wait4 の上位互換で、
+/// 結果を siginfo_t で返す。glibc の waitpid はこちらを使う。
+/// rusage は NULL 想定で無視する近似。WNOWAIT は未対応で消費する。
+fn sys_waitid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    const WNOHANG: u64 = 1;
+    const WUNTRACED: u64 = 2;
+    const WCONTINUED: u64 = 8;
+    let idtype = get64(env, cx.r_a);
+    let id = get64(env, cx.r_b) as i64;
+    let infop = get64(env, cx.r_c);
+    let options = get64(env, cx.r_d);
+    // idtype: P_ALL=0 P_PID=1 P_PGID=2。which は wait4 の符号規約に写像する。
+    let which = match idtype {
+        0 => -1,
+        1 => id,
+        2 => -id,
+        _ => {
+            set64(env, Gpr(0), cx.neg(EINVAL));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let wnohang = options & WNOHANG != 0;
+    let untraced = options & WUNTRACED != 0;
+    let continued = options & WCONTINUED != 0;
+    if sys.pid == 0 {
+        set64(env, Gpr(0), cx.neg(ECHILD));
+        return Some(TrapOutcome::Handled);
+    }
+    sys.wait = None;
+    let parent = polyisa_kernel::ProcessId(sys.pid);
+    let write_siginfo = |env: &mut BareEnv, pid: u64, code: u32, signal: u32, cont: bool| {
+        // siginfo_t(128 バイト)をゼロで埋め、child 系の主要フィールドだけ置く。
+        // si_signo=SIGCHLD(17)・si_code・si_pid(16)・si_status(24)。
+        let mut b = [0u8; 128];
+        b[0..4].copy_from_slice(&17u32.to_le_bytes());
+        let si_code: u32 = if cont {
+            6 // CLD_CONTINUED
+        } else if signal != 0 {
+            2 // CLD_KILLED
+        } else {
+            1 // CLD_EXITED
+        };
+        b[8..12].copy_from_slice(&si_code.to_le_bytes());
+        b[16..20].copy_from_slice(&(pid as u32).to_le_bytes());
+        // 停止/継続ではシグナル番号、終了では終了コードが si_status。
+        let status = if cont || signal != 0 { signal } else { code };
+        b[24..28].copy_from_slice(&status.to_le_bytes());
+        env.backend.mem.write(VirtAddr(infop), &b)
+    };
+    match sys
+        .procs
+        .borrow_mut()
+        .try_wait(parent, which, untraced, continued)
+    {
+        polyisa_kernel::Reap::Exited { pid, code, signal } => {
+            let sig = signal.unwrap_or(0);
+            if infop != 0 && write_siginfo(env, pid.0, code, sig, false).is_err() {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
+            set64(env, Gpr(0), 0);
+            Some(TrapOutcome::Handled)
+        }
+        polyisa_kernel::Reap::Stopped { pid, signal } => {
+            if infop != 0 && write_siginfo(env, pid.0, signal, signal, false).is_err() {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
+            set64(env, Gpr(0), 0);
+            Some(TrapOutcome::Handled)
+        }
+        polyisa_kernel::Reap::Continued { pid } => {
+            if infop != 0 && write_siginfo(env, pid.0, 0, 18, true).is_err() {
+                set64(env, Gpr(0), cx.neg(EFAULT));
+                return Some(TrapOutcome::Handled);
+            }
+            set64(env, Gpr(0), 0);
+            Some(TrapOutcome::Handled)
+        }
+        polyisa_kernel::Reap::NoChild => {
+            set64(env, Gpr(0), cx.neg(ECHILD));
+            Some(TrapOutcome::Handled)
+        }
+        polyisa_kernel::Reap::Pending => {
+            if wnohang {
+                // 子は居るが状態変化なし。0 を返し infop は si_pid=0 で示す。
+                if infop != 0 {
+                    let _ = env.backend.mem.write(VirtAddr(infop), &[0u8; 128]);
+                }
+                set64(env, Gpr(0), 0);
+                return Some(TrapOutcome::Handled);
+            }
+            // 起床の照合は linux.wait を見る。再実行で完走するので
+            // 中身は wait4 と共用でよい。
+            sys.wait = Some(WaitSlot {
+                which,
+                status_ptr: infop,
+                untraced,
+                continued,
+            });
+            sys.queue.0.borrow_mut().meta.block(
+                polyisa_kernel::ThreadId(sys.pid),
+                polyisa_kernel::ThreadWait::Child { which },
+            );
+            Some(TrapOutcome::Blocked)
         }
     }
 }
@@ -9038,6 +9275,15 @@ fn install_exec(
     let sp = img.sp;
     let image_end = img.image_end;
     let entry = img.entry;
+    // vfork 子等で CLONE_VM グループの実メモリを持ったまま exec する
+    // ときは、差し替えで共有メモリが消えないようホルダーへ避難させる。
+    // 残ったメンバー(停止中の親)は再開時にホルダーから受け取る。
+    if let Some(g) = sys.mm_group.take() {
+        let old_mem = core::mem::take(&mut env.backend.mem);
+        if old_mem.page_count() != 0 {
+            sys.queue.0.borrow_mut().mms.insert(g, old_mem);
+        }
+    }
     // 差し替え後の空間は一意の space_id を持つため、JIT の
     // ブロック鍵は古い空間と衝突しない。
     env.backend.mem = mem;
