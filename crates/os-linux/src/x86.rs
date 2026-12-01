@@ -798,24 +798,40 @@ pub fn sys_mknodat(
 ) -> Option<TrapOutcome> {
     // mknodat(dirfd, path, mode, dev)。mknod と同じく FIFO だけ作る。
     // 現行の libc は mkfifo/mknod を mknodat で出すのでこちらが主経路。
-    let (dirfd, path_addr, mode) = if cx.is64 {
+    let (dirfd, path_addr, mode, dev) = if cx.is64 {
         (
             get64(env, cx.r_a),
             get64(env, cx.r_b),
             get64(env, cx.r_c) as u32,
+            get64(env, cx.r_d),
         )
     } else {
         (
             u64::from(env.backend.get(Gpr(3).state())),
             u64::from(env.backend.get(Gpr(1).state())),
             env.backend.get(Gpr(2).state()),
+            u64::from(env.backend.get(Gpr(6).state())),
         )
     };
+    // カーネルの may_mknod どおり REG/CHR/BLK/FIFO/SOCK を許し、
+    // DIR は EPERM、それ以外の型は EINVAL。FIFO 専用だった近似を
+    // 直す（入れ子で parisc 等の mknod 単体テストが SOCK を作る）。
     const S_IFMT: u32 = 0o170000;
     const S_IFIFO: u32 = 0o010000;
-    if mode & S_IFMT != S_IFIFO {
-        set64(env, Gpr(0), cx.neg(EPERM));
-        return Some(TrapOutcome::Handled);
+    const S_IFSOCK: u32 = 0o140000;
+    const S_IFDIR: u32 = 0o040000;
+    const S_IFREG: u32 = 0o100000;
+    let ty = mode & S_IFMT;
+    match ty {
+        0 | S_IFREG | S_IFSOCK | S_IFIFO | 0o020000 | 0o060000 => {}
+        S_IFDIR => {
+            set64(env, Gpr(0), cx.neg(EPERM));
+            return Some(TrapOutcome::Handled);
+        }
+        _ => {
+            set64(env, Gpr(0), cx.neg(EINVAL));
+            return Some(TrapOutcome::Handled);
+        }
     }
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
@@ -845,7 +861,31 @@ pub fn sys_mknodat(
         set64(env, Gpr(0), cx.neg(EPERM));
         return Some(TrapOutcome::Handled);
     };
-    mknod_spawn(&path, mode, umask, env, cx)
+    // FIFO/SOCK はホストの mknod で実ノードを作る。REG/CHR/BLK は
+    // 非 root ホストで作れないとき通常ファイルを置く近似
+    // (parisc 層と同じ規則)。mode 0 は S_IFREG として扱う。errno は
+    // ホスト Linux とゲスト x86 で同じ番号なのでそのまま通す。
+    let he = |e: &std::io::Error| e.raw_os_error().map(|n| n as u32).unwrap_or(EACCES);
+    let perm = mode & 0o7777 & !umask;
+    if ty == S_IFIFO || ty == S_IFSOCK {
+        let r = polyisa_host::mknod(&path, ty | perm, dev);
+        let no = match r {
+            Ok(()) => 0,
+            Err(e) => he(&e),
+        };
+        set64(env, Gpr(0), cx.neg(no));
+        return Some(TrapOutcome::Handled);
+    }
+    let ty2 = if ty == 0 { S_IFREG } else { ty };
+    let no = match polyisa_host::mknod(&path, ty2 | perm, dev) {
+        Ok(()) => 0,
+        Err(_) => match std::fs::File::create(&path) {
+            Ok(_) => 0,
+            Err(e) => he(&e),
+        },
+    };
+    set64(env, Gpr(0), cx.neg(no));
+    Some(TrapOutcome::Handled)
 }
 pub fn sys_utimensat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // utimensat(dirfd, path, times, flags)。AT_FDCWD のみ受け付ける.
