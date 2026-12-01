@@ -21165,7 +21165,9 @@ fn run_image_x86_64_impl(
         {
             let (r, w) = polyisa_mem::access_counts();
             let (th, tm) = polyisa_mem::tlb_counts();
+            let (lp, lb) = polyisa_mem::lazy_fill_counts();
             eprintln!("stats: mem reads={r} writes={w} tlb_hits={th} tlb_misses={tm}");
+            eprintln!("stats: lazy_fill pages={lp} bytes={lb}");
             eprintln!("stats: syscall_time={:?}", sys.syscall_time);
         }
         if let Some(agg) = &sys.agg {

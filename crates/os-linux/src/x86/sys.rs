@@ -15,14 +15,15 @@ use polyisa_mem::VirtAddr;
 /// x86-32（`is64=false`）と x86-64（`is64=true`）で番号表と引数レジスタが変わる。
 /// x86-64 の引数は RDI/RSI/RDX（Gpr 7/6/2）、番号は RAX（Gpr 0）にある。
 ///
-/// MAP_SHARED 写像の記録。ホストファイルは Rc で持ち、fork の
-/// 複製でも同じファイルを指す。書き戻しは munmap のとき。
+/// MAP_SHARED 写像の記録。ホストファイルは Arc で持ち、lazy
+/// ページの裏付けや fork の複製でも同じファイルを指す。
+/// 書き戻しは munmap のとき。
 #[derive(Clone)]
 struct SharedMap {
     base: u64,
     len: u64,
     file_offset: u64,
-    host: std::rc::Rc<std::fs::File>,
+    host: std::sync::Arc<std::fs::File>,
 }
 
 /// 仮想ネットワークインターフェース。ゲストは uid 0 つまり仮想マシンの
@@ -3563,9 +3564,9 @@ fn sys_exit_group(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     let mmap_timing = sys.agg.is_some().then(std::time::Instant::now);
     // mmap(addr, len, prot, flags, fd, offset)。
-    // ファイル裏付けは fd の offset から内容を読んで置く（COW の代わりに
-    // 全写し。MAP_SHARED の書き戻しはなく、プライベート写像として扱う。
-    // aarch64 経路と同じ近似）。BSS（EOF より後）はゼロのまま。
+    // ファイル裏付けは lazy ページで、各ページは初アクセスで fd の
+    // offset から 1 ページぶんだけ読む。BSS（EOF より後）はゼロのまま。
+    // MAP_SHARED は munmap でホストファイルへ書き戻す。
     // dynamic loader がライブラリを置く主経路。
     use polyisa_mem::{PAGE_SIZE, Perms};
     let addr = get64(env, cx.r_a);
@@ -3596,11 +3597,13 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             "mmap addr={addr:#x} len={len:#x} prot={prot:#x} flags={flags:#x} fd={fd} off={offset:#x}"
         );
     }
-    // ファイル裏付けは内容を先に読む。失敗時に写像を残さない。
-    // pread ベースなので fd のファイル位置は動かない。
+    // ファイル裏付けは複製ハンドルを lazy ページの裏付けとして渡し、
+    // 内容は各ページの初アクセスで 1 ページぶんだけ読む（写像時に
+    // 全量は読まない）。複製ハンドルを持てないときだけ従来通り
+    // 写像時に全量を読む。
     const MAP_SHARED_BIT: u64 = 0x01;
     let want_shared = file_backed && flags & MAP_SHARED_BIT != 0 && flags & 0x02 == 0;
-    let mut shared_file: Option<std::fs::File> = None;
+    let mut backing_file: Option<std::sync::Arc<std::fs::File>> = None;
     let data: Option<Vec<u8>> = if file_backed {
         if fd < 0 {
             set64(env, Gpr(0), cx.neg(EBADF));
@@ -3619,51 +3622,54 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             FileRef::Table(r) => r,
             FileRef::Std(f) => f,
         };
-        if want_shared {
-            // munmap での書き戻しに備え、fd の生存に依存しない
-            // 複製ハンドルを持つ。失敗しても写像自体は進める
-            // （書き戻しが省かれるだけで読み出しは正しい）。
-            shared_file = host_file.try_clone().ok();
-        }
-        let need = len as usize;
-        let mut data = vec![0u8; need];
-        let mut filled = 0usize;
-        while filled < need {
-            let take = (need - filled).min(IO_CHUNK);
-            match polyisa_host::pread(
-                host_file,
-                &mut data[filled..filled + take],
-                offset + filled as u64,
-            ) {
-                Ok(0) => break,
-                Ok(n) => {
-                    filled += n;
-                    if let Some(agg) = &sys.agg {
-                        agg.borrow_mut().mmap_pread_bytes += n as u64;
+        // fd の生存に依存しない複製ハンドル。MAP_PRIVATE でも
+        // ゲストは mmap 後に fd を close するのが普通なので必要。
+        backing_file = host_file.try_clone().ok().map(std::sync::Arc::new);
+        if backing_file.is_some() {
+            None
+        } else {
+            let need = len as usize;
+            let mut data = vec![0u8; need];
+            let mut filled = 0usize;
+            while filled < need {
+                let take = (need - filled).min(IO_CHUNK);
+                match polyisa_host::pread(
+                    host_file,
+                    &mut data[filled..filled + take],
+                    offset + filled as u64,
+                ) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        filled += n;
+                        if let Some(agg) = &sys.agg {
+                            agg.borrow_mut().mmap_pread_bytes += n as u64;
+                        }
+                    }
+                    Err(e) => {
+                        set64(
+                            env,
+                            Gpr(0),
+                            cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                        );
+                        return Some(TrapOutcome::Handled);
                     }
                 }
-                Err(e) => {
-                    set64(
-                        env,
-                        Gpr(0),
-                        cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
-                    );
-                    return Some(TrapOutcome::Handled);
-                }
             }
-        }
-        data.truncate(filled);
-        if let Some(agg) = &sys.agg {
-            let mut a = agg.borrow_mut();
-            a.mmap_copy_bytes += filled as u64;
-            if let Some(t) = mmap_timing {
-                a.mmap_time += t.elapsed();
+            data.truncate(filled);
+            if let Some(agg) = &sys.agg {
+                let mut a = agg.borrow_mut();
+                a.mmap_copy_bytes += filled as u64;
             }
+            Some(data)
         }
-        Some(data)
     } else {
         None
     };
+    if let Some(agg) = &sys.agg
+        && let Some(t) = mmap_timing
+    {
+        agg.borrow_mut().mmap_time += t.elapsed();
+    }
     let mut p = 0u8;
     if prot & 1 != 0 {
         p |= Perms::R.0;
@@ -3719,13 +3725,24 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             }
         }
     };
-    // 書き込みのため最初は RW で置き、内容を写してから権限を絞る。
-    if env
-        .backend
-        .mem
-        .map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
-        .is_err()
-    {
+    // ファイル裏付けは lazy ページで最終権限のまま置き、匿名と
+    // eager fallback は書き込みのため最初は RW で置いてから絞る。
+    let mapped = if let Some(f) = &backing_file {
+        env.backend.mem.map_file(
+            VirtAddr(base),
+            count,
+            Perms(p),
+            std::sync::Arc::clone(f),
+            offset,
+            len,
+            want_shared,
+        )
+    } else {
+        env.backend
+            .mem
+            .map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
+    };
+    if mapped.is_err() {
         if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
             eprintln!("  -> ENOMEM (map failed base={base:#x} count={count:#x})");
         }
@@ -3738,7 +3755,8 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     {
         return Some(TrapOutcome::Unimplemented);
     }
-    if p != (Perms::R.0 | Perms::W.0)
+    if backing_file.is_none()
+        && p != (Perms::R.0 | Perms::W.0)
         && env
             .backend
             .mem
@@ -3747,12 +3765,14 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     {
         return Some(TrapOutcome::Unimplemented);
     }
-    if let Some(file) = shared_file {
+    if let Some(file) = &backing_file
+        && want_shared
+    {
         sys.shared_maps.push(SharedMap {
             base,
             len: aligned_len,
             file_offset: offset,
-            host: std::rc::Rc::new(file),
+            host: std::sync::Arc::clone(file),
         });
     }
     if std::env::var_os("POLYISA_MMAP_DEBUG").is_some() {
@@ -6250,6 +6270,7 @@ fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     let addr = get64(env, cx.r_a);
     let len = get64(env, cx.r_b);
     if len != 0 && !sys.shared_maps.is_empty() {
+        use polyisa_mem::{PAGE_MASK, PAGE_SIZE, PageNo};
         let end = addr.wrapping_add(len);
         let mut kept = Vec::new();
         for rec in std::mem::take(&mut sys.shared_maps) {
@@ -6257,26 +6278,38 @@ fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
             let s = addr.max(rec.base);
             let e = end.min(rec_end);
             if s < e {
-                let mut buf = vec![0u8; (e - s) as usize];
-                if env
-                    .backend
-                    .mem
-                    .read(VirtAddr(s), &mut buf, data_access())
-                    .is_ok()
-                {
-                    let off = rec.file_offset + (s - rec.base);
-                    let mut done = 0usize;
-                    while done < buf.len() {
-                        let take = (buf.len() - done).min(IO_CHUNK);
-                        match polyisa_host::pwrite(
-                            &rec.host,
-                            &buf[done..done + take],
-                            off + done as u64,
-                        ) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => done += n,
+                // 実体化済みページだけ書き戻す。lazy で未アクセスの
+                // ページは内容がファイルと同一なので書き戻し不要。
+                let mut cur = s;
+                while cur < e {
+                    let n = (PAGE_SIZE - (cur & PAGE_MASK)).min(e - cur) as usize;
+                    if env
+                        .backend
+                        .mem
+                        .page_needs_writeback(PageNo(cur / PAGE_SIZE))
+                    {
+                        let mut buf = vec![0u8; n];
+                        if env
+                            .backend
+                            .mem
+                            .read(VirtAddr(cur), &mut buf, data_access())
+                            .is_ok()
+                        {
+                            let off = rec.file_offset + (cur - rec.base);
+                            let mut done = 0usize;
+                            while done < buf.len() {
+                                match polyisa_host::pwrite(
+                                    &rec.host,
+                                    &buf[done..],
+                                    off + done as u64,
+                                ) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(m) => done += m,
+                                }
+                            }
                         }
                     }
+                    cur += n as u64;
                 }
                 // 残る区間を記録し直す。
                 if rec.base < s {
@@ -6284,7 +6317,7 @@ fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
                         base: rec.base,
                         len: s - rec.base,
                         file_offset: rec.file_offset,
-                        host: std::rc::Rc::clone(&rec.host),
+                        host: std::sync::Arc::clone(&rec.host),
                     });
                 }
                 if e < rec_end {
@@ -6292,7 +6325,7 @@ fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
                         base: e,
                         len: rec_end - e,
                         file_offset: rec.file_offset + (e - rec.base),
-                        host: std::rc::Rc::clone(&rec.host),
+                        host: std::sync::Arc::clone(&rec.host),
                     });
                 }
             } else {

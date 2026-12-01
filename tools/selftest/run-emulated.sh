@@ -40,6 +40,9 @@ LOGPREFIX=$1; shift
 JITENV=()
 if [ "${POLYISA_JIT:-1}" != "0" ]; then JITENV=(--env POLYISA_JIT=1); fi
 
+# host 側の診断変数(POLYISA_STATS 等)は polyisa-cli が直接読む。
+# 呼び出し側で POLYISA_STATS=1 を環境に設定しておけば自動で効く。
+
 # shellcheck disable=SC2206
 EXTRA=(${EMU_EXTRA_ENV:-})
 ENVS=(--env HOME="$EMU_HOME" --env CARGO_HOME="$EMU_CARGO_HOME" \

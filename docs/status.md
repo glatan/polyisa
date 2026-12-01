@@ -70,7 +70,7 @@
 
 ## 横断課題の要約
 
-詳細は [横断的な未実装・暫定課題](known-issues.md) にある。未着手は 5 件、暫定は 14 件である。
+詳細は [横断的な未実装・暫定課題](known-issues.md) にある。未着手は 4 件、暫定は 15 件である。
 
 | ID | 区分 | 関連文書 |
 |---|---|---|
@@ -86,7 +86,7 @@
 | GAP-0030 | 暫定 | [テストガイド](guides/testing.md) |
 | GAP-0031 | 未着手 | [テストガイド](guides/testing.md) |
 | GAP-0032 | 暫定 | [OS 層](architecture/os-layer.md) |
-| GAP-0033 | 未着手 | [ゲストメモリ](architecture/memory.md) |
+| GAP-0033 | 暫定 | [ゲストメモリ](architecture/memory.md) |
 | GAP-0034 | 暫定 | [OS 層](architecture/os-layer.md) |
 | GAP-0091 | 暫定 | [タイミングモデル](architecture/timing.md) |
 | GAP-0092 | 暫定 | [タイミングモデル](architecture/timing.md) |

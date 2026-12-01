@@ -19,6 +19,18 @@ static MEM_READS: AtomicU64 = AtomicU64::new(0);
 static MEM_WRITES: AtomicU64 = AtomicU64::new(0);
 static TLB_HITS: AtomicU64 = AtomicU64::new(0);
 static TLB_MISSES: AtomicU64 = AtomicU64::new(0);
+/// lazy fill の実績（ページ数と読み出しバイト数）。
+static LAZY_FILL_PAGES: AtomicU64 = AtomicU64::new(0);
+static LAZY_FILL_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// lazy fill の累計（ページ数, 読み出しバイト数）。診断用。
+#[must_use]
+pub fn lazy_fill_counts() -> (u64, u64) {
+    (
+        LAZY_FILL_PAGES.load(Ordering::Relaxed),
+        LAZY_FILL_BYTES.load(Ordering::Relaxed),
+    )
+}
 
 /// TLB の命中・不命中の累計を返す（診断用）。
 #[must_use]
@@ -123,10 +135,100 @@ impl Perms {
     }
 }
 
+/// file-backed ページの遅延 fill 元。`file` は写像時に複製した
+/// ハンドルを想定し、ゲスト fd の close 後も読める。
+#[derive(Clone, Debug)]
+struct FileBacking {
+    file: Arc<std::fs::File>,
+    /// このページの先頭に対応するファイルオフセット。
+    offset: u64,
+    /// 有効バイト数（`PAGE_SIZE` 以下）。残りはゼロ（BSS）。
+    len: u32,
+}
+
+/// フレームの実体。`Lazy` は初アクセスで 1 ページぶんだけ読む。
+///
+/// 共有（fork や TLB 項目の複製）のまま fill しても内容は裏付けが
+/// 決める値で同じなので、実体化は Arc の内側（`OnceCell`）で行い
+/// 兄弟からも見えるようにする（ページキャッシュの近似）。書き込みで
+/// 私物化するときだけ `make_mut` が実体を新しい Vec へ移す（COW）。
+#[derive(Debug)]
+enum FrameData {
+    /// 実体化済み。
+    Real(Vec<u8>),
+    /// 遅延 fill。`bytes` は初アクセスで満たされ、`faulted` は
+    /// 読み出し失敗の記録（以後のアクセスは PageFault 扱い）。
+    Lazy {
+        backing: FileBacking,
+        bytes: std::sync::OnceLock<Vec<u8>>,
+        faulted: std::sync::atomic::AtomicBool,
+    },
+}
+
+impl Clone for FrameData {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Real(v) => Self::Real(v.clone()),
+            Self::Lazy {
+                backing,
+                bytes,
+                faulted,
+            } => Self::Lazy {
+                backing: backing.clone(),
+                bytes: bytes.clone(),
+                faulted: std::sync::atomic::AtomicBool::new(faulted.load(Ordering::Relaxed)),
+            },
+        }
+    }
+}
+
+/// `pread` の局所版。mem は host クレートに依存できず OS 固有の
+/// インターフェースも使えないため（docs/architecture/workspace.md
+/// 「依存規則」）、複製ハンドルでシークして読む。複製は独立した
+/// ファイル位置を持つので共有側の位置は動かない。
+fn read_at(f: &std::fs::File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut g = f.try_clone()?;
+    g.seek(SeekFrom::Start(off))?;
+    g.read(buf)
+}
+
+/// lazy ページの実体を用意する。`backing.len` まで読み、残りはゼロ。
+/// IO エラーは `faulted` に記録して全ゼロのページを返す（呼び出し側が
+/// `faulted()` で PageFault にする）。
+fn fill_page(backing: &FileBacking, faulted: &std::sync::atomic::AtomicBool) -> Vec<u8> {
+    let mut v = vec![0u8; PAGE_SIZE as usize];
+    let want = backing.len as usize;
+    let mut done = 0usize;
+    while done < want {
+        match read_at(
+            &backing.file,
+            &mut v[done..want],
+            backing.offset + done as u64,
+        ) {
+            Ok(0) => break,
+            Ok(n) => {
+                done += n;
+                LAZY_FILL_BYTES.fetch_add(n as u64, Ordering::Relaxed);
+            }
+            Err(_) => {
+                faulted.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    }
+    LAZY_FILL_PAGES.fetch_add(1, Ordering::Relaxed);
+    v
+}
+
 /// 4 KiB のゲストのデータ。複数のアドレス空間で共有できる。
+///
+/// `has_code`・`shared_file` はこの構体自身の印で、共有バッファ
+/// （`Arc`）の内側には入らない。複製は Arc だけを共有するため、
+/// 片方の印替えや COW が他方に波及することはない。
 #[derive(Clone, Debug)]
 pub struct PageFrame {
-    data: Arc<Vec<u8>>,
+    data: Arc<FrameData>,
     /// デコード済みのブロックを含む。書き込みは低速経路を通る。
     pub has_code: bool,
     /// 共有のファイル写像に属する。書き戻しの対象になる。
@@ -138,7 +240,35 @@ impl PageFrame {
     #[must_use]
     pub fn zeroed() -> Self {
         Self {
-            data: Arc::new(vec![0u8; PAGE_SIZE as usize]),
+            data: Arc::new(FrameData::Real(vec![0u8; PAGE_SIZE as usize])),
+            has_code: false,
+            shared_file: false,
+        }
+    }
+
+    /// 全 anon ページで共有するゼロフレーム。静的に 1 本保持するので
+    /// 参照数は常に 2 以上になり、直接書き込み可（`JIT_TLB_DIRECT_W`）
+    /// の対象にはならない。書き込みは `make_mut` の COW で私物化される。
+    fn shared_zero() -> Self {
+        static ZERO: std::sync::OnceLock<Arc<FrameData>> = std::sync::OnceLock::new();
+        let data = Arc::clone(
+            ZERO.get_or_init(|| Arc::new(FrameData::Real(vec![0u8; PAGE_SIZE as usize]))),
+        );
+        Self {
+            data,
+            has_code: false,
+            shared_file: false,
+        }
+    }
+
+    /// ファイル裏付けの遅延フレーム。初アクセスで `backing` を読む。
+    fn lazy(backing: FileBacking) -> Self {
+        Self {
+            data: Arc::new(FrameData::Lazy {
+                backing,
+                bytes: std::sync::OnceLock::new(),
+                faulted: std::sync::atomic::AtomicBool::new(false),
+            }),
             has_code: false,
             shared_file: false,
         }
@@ -151,22 +281,83 @@ impl PageFrame {
             return None;
         }
         Some(Self {
-            data: Arc::new(bytes.to_vec()),
+            data: Arc::new(FrameData::Real(bytes.to_vec())),
             has_code: false,
             shared_file: false,
         })
     }
 
-    /// 読み出し専用のバイト列。
+    /// 読み出し専用のバイト列。lazy フレームはここで実体化する。
+    /// fill に失敗していれば全ゼロを返す（`faulted` で判定する）。
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
-        &self.data
+        match &*self.data {
+            FrameData::Real(v) => v,
+            FrameData::Lazy {
+                backing,
+                bytes,
+                faulted,
+            } => bytes.get_or_init(|| fill_page(backing, faulted)),
+        }
+    }
+
+    /// lazy fill に失敗したフレームか。アクセス側は PageFault にする
+    /// （実 OS の SIGBUS 相当）。未 fill ならここで fill を確定させる。
+    #[must_use]
+    pub fn faulted(&self) -> bool {
+        match &*self.data {
+            FrameData::Real(_) => false,
+            FrameData::Lazy { faulted, .. } => {
+                let _ = self.as_slice();
+                faulted.load(Ordering::Relaxed)
+            }
+        }
+    }
+
+    /// 実体化済みか。lazy 裏付けの未アクセスページは false。
+    /// fill は起こさない。MAP_SHARED の書き戻しが未タッチページを
+    /// 省くために使う。
+    #[must_use]
+    pub fn is_materialized(&self) -> bool {
+        match &*self.data {
+            FrameData::Real(_) => true,
+            FrameData::Lazy { bytes, .. } => bytes.get().is_some(),
+        }
+    }
+
+    /// 実体を `Real` にする。lazy フレームは fill を確定させてから
+    /// 実体を取り出す（共有なら内容を写した私物にする）。
+    fn ensure_real(&mut self) {
+        if matches!(&*self.data, FrameData::Real(_)) {
+            return;
+        }
+        // 共有のまま OnceCell を満たしても内容は同じ（設計は
+        // FrameData のコメント）。失敗は faulted に残り、呼び出し側の
+        // faulted() が PageFault にする。
+        let _ = self.as_slice();
+        if Arc::strong_count(&self.data) == 1 {
+            // 独占なら Vec をそのまま取り出して Real に換える。
+            let taken = match Arc::get_mut(&mut self.data) {
+                Some(FrameData::Lazy { bytes, .. }) => bytes.take(),
+                _ => None,
+            };
+            if let Some(v) = taken {
+                self.data = Arc::new(FrameData::Real(v));
+                return;
+            }
+        }
+        let v = self.as_slice().to_vec();
+        self.data = Arc::new(FrameData::Real(v));
     }
 
     /// 書き込み用に取り出す。共有されているときは複製する（COW）。
     pub fn make_mut(&mut self) -> &mut Vec<u8> {
         self.has_code = false;
-        Arc::make_mut(&mut self.data)
+        self.ensure_real();
+        match Arc::make_mut(&mut self.data) {
+            FrameData::Real(v) => v,
+            FrameData::Lazy { .. } => unreachable!("ensure_real が Real にする"),
+        }
     }
 
     /// 共有の参照数。COW の判定に使う。
@@ -336,6 +527,9 @@ impl AddressSpace {
             return Err(MemError::OutOfMemory);
         }
         let mut touches_code = perms.contains(Perms::X);
+        // anon ページは全プロセス共有のゼロフレームで置き、最初の
+        // 書き込みの COW で私物化する。写像時にページの実体は作らない。
+        let zero = PageFrame::shared_zero();
         for i in 0..count {
             let no = PageNo(base.0 / PAGE_SIZE + i);
             // MAP_FIXED 等で既存のコードページを上書きする場合も
@@ -348,7 +542,7 @@ impl AddressSpace {
             self.pages.insert(
                 no,
                 Entry {
-                    frame: PageFrame::zeroed(),
+                    frame: zero.clone(),
                     perms,
                     cow: false,
                 },
@@ -358,6 +552,77 @@ impl AddressSpace {
         // ブロック鍵が毎回変わると JIT が再コンパイルに沈む。
         self.invalidate_tlb_exec(touches_code);
         Ok(())
+    }
+
+    /// ファイル裏付けで範囲を写像する。`file` の `offset` から
+    /// `len` バイトが内容で、各ページは初アクセスで 1 ページぶん
+    /// だけ読む（写像時に全量は読まない）。`len` 未満の末尾ページの
+    /// 残りと `len` 以降のページは共有ゼロページになる。
+    /// `file` はゲスト fd の生存に依存しない複製ハンドルを渡すこと。
+    /// `shared` は MAP_SHARED の書き戻し対象の印。
+    // Gap: GAP-0033
+    #[allow(clippy::too_many_arguments)]
+    pub fn map_file(
+        &mut self,
+        base: VirtAddr,
+        count: u64,
+        perms: Perms,
+        file: Arc<std::fs::File>,
+        offset: u64,
+        len: u64,
+        shared: bool,
+    ) -> Result<(), MemError> {
+        if !base.0.is_multiple_of(PAGE_SIZE) {
+            return Err(MemError::NotAligned);
+        }
+        if let Some(limit) = self.frame_limit
+            && (self.pages.len() as u64) + count > limit
+        {
+            return Err(MemError::OutOfMemory);
+        }
+        let mut touches_code = perms.contains(Perms::X);
+        let zero = PageFrame::shared_zero();
+        for i in 0..count {
+            let no = PageNo(base.0 / PAGE_SIZE + i);
+            if let Some(old) = self.pages.get(&no)
+                && (old.perms.contains(Perms::X) || old.frame.has_code)
+            {
+                touches_code = true;
+            }
+            let avail = len.saturating_sub(i * PAGE_SIZE).min(PAGE_SIZE) as u32;
+            let mut frame = if avail == 0 {
+                zero.clone()
+            } else {
+                PageFrame::lazy(FileBacking {
+                    file: Arc::clone(&file),
+                    offset: offset + i * PAGE_SIZE,
+                    len: avail,
+                })
+            };
+            // 共有印は lazy ページにだけ立てる。ゼロの末尾ページは
+            // ファイル内容を持たないので書き戻し対象にしない。
+            frame.shared_file = shared && avail > 0;
+            self.pages.insert(
+                no,
+                Entry {
+                    frame,
+                    perms,
+                    cow: false,
+                },
+            );
+        }
+        self.invalidate_tlb_exec(touches_code);
+        Ok(())
+    }
+
+    /// MAP_SHARED の書き戻し対象か（共有印あり・実体化済み）。
+    /// lazy で未アクセスのページは内容がファイルと同一なので
+    /// 書き戻し不要。fill は起こさない。
+    #[must_use]
+    pub fn page_needs_writeback(&self, no: PageNo) -> bool {
+        self.pages
+            .get(&no)
+            .is_some_and(|e| e.frame.shared_file && e.frame.is_materialized())
     }
 
     /// JIT 用 shadow TLB の先頭ポインタ。生成コードが直接読む。
@@ -470,6 +735,10 @@ impl AddressSpace {
                 if !entry.perms.contains(kind_perm) {
                     return Err(MemError::PageFault);
                 }
+                // lazy fill の失敗は PageFault（実 OS の SIGBUS 相当）。
+                if entry.frame.faulted() {
+                    return Err(MemError::PageFault);
+                }
                 TLB_MISSES.fetch_add(1, Ordering::Relaxed);
                 buf[off..off + n].copy_from_slice(
                     &entry.frame.as_slice()[page_off as usize..page_off as usize + n],
@@ -515,6 +784,11 @@ impl AddressSpace {
             self.tlb.borrow_mut()[ti] = None;
             let entry = self.pages.get_mut(&no).ok_or(MemError::PageFault)?;
             if !entry.perms.contains(Perms::W) {
+                return Err(MemError::PageFault);
+            }
+            // lazy fill の失敗は PageFault。fill を確定させてから
+            // make_mut の私物化へ進む。
+            if entry.frame.faulted() {
                 return Err(MemError::PageFault);
             }
             let is_code = entry.perms.contains(Perms::X) || entry.frame.has_code;
@@ -611,6 +885,9 @@ impl AddressSpace {
     ///
     /// 親子でページフレームの `Arc` を共有し、最初の書き込みで
     /// [`PageFrame::make_mut`] が複製する。親側の印の付け替えは不要である。
+    /// lazy フレームの fill は Arc の内側（`OnceCell`）で行うため、
+    /// 片方の実体化は他方にも見えるが内容は裏付けが決める同じ値で、
+    /// COW 意味論は保たれる。
     #[must_use]
     pub fn fork(&self) -> Self {
         let mut child = Self {
@@ -650,6 +927,12 @@ impl AddressSpace {
     }
 
     /// 指定のページにコード印を付ける。
+    ///
+    /// `has_code` は PageFrame 自身の印で共有バッファ（Arc）の内側に
+    /// は入らない。共有ゼロフレームや lazy フレームの複製は Arc だけを
+    /// 共有するため、印を付けても同じ実体を共有する他のページには
+    /// 波及しない。私物化は不要で、以後の書き込みは `make_mut` が
+    /// 印を落として私物化する。
     pub fn mark_code(&mut self, addr: VirtAddr) {
         let (no, _) = addr.split();
         if let Some(e) = self.pages.get_mut(&no) {
@@ -945,5 +1228,160 @@ mod tests {
         assert!(tlb.lookup(PageNo(4)).is_none());
         tlb.invalidate_all();
         assert!(tlb.lookup(PageNo(3)).is_none());
+    }
+
+    #[test]
+    fn anon_pages_share_zero_frame() {
+        let mut aspace = AddressSpace::new();
+        aspace.map(VirtAddr(0x1000), 3, Perms::RW).unwrap();
+        // 共有ゼロフレームは静的に保持されるため参照数は 2 以上
+        // （直接書き込み可の対象にならない）。
+        let e0 = aspace.pages.get(&PageNo(1)).unwrap();
+        assert!(e0.frame.strong_count() >= 2);
+        // 片方への書き込みは COW で私物化され、他ページはゼロのまま。
+        aspace.write(VirtAddr(0x1000), &[7]).unwrap();
+        let mut buf = [0u8; 1];
+        aspace
+            .read(VirtAddr(0x2000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(buf, [0]);
+        aspace
+            .read(VirtAddr(0x1000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(buf, [7]);
+    }
+
+    #[test]
+    fn mark_code_on_shared_zero_does_not_leak() {
+        let mut aspace = AddressSpace::new();
+        aspace.map(VirtAddr(0x1000), 2, Perms::RW).unwrap();
+        aspace.mark_code(VirtAddr(0x1000));
+        // 印は PageFrame 自身のもので、共有実体を介して他ページに
+        // 波及しない。
+        assert!(aspace.may_contain_code(VirtAddr(0x1000)));
+        assert!(!aspace.may_contain_code(VirtAddr(0x2000)));
+    }
+
+    fn temp_file(bytes: &[u8]) -> (std::path::PathBuf, Arc<std::fs::File>) {
+        let path = std::env::temp_dir().join(format!(
+            "polyisa-mem-test-{}-{}",
+            std::process::id(),
+            bytes.len()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        let f = Arc::new(std::fs::File::open(&path).unwrap());
+        (path, f)
+    }
+
+    #[test]
+    fn map_file_fills_pages_lazily() {
+        let mut img = vec![0u8; PAGE_SIZE as usize];
+        img.extend_from_slice(b"page1-content");
+        img.extend_from_slice(&[0u8; PAGE_SIZE as usize]);
+        img.extend_from_slice(b"page3-tail");
+        let (path, file) = temp_file(&img);
+        let mut aspace = AddressSpace::new();
+        // len は 2 ページ目まで。3 ページ目は長さ外で共有ゼロページ。
+        aspace
+            .map_file(
+                VirtAddr(0x8000),
+                3,
+                Perms::RW,
+                file,
+                0,
+                (PAGE_SIZE * 2) + 10,
+                false,
+            )
+            .unwrap();
+        // 未アクセスでは実体化しない。
+        assert!(!aspace.page_needs_writeback(PageNo(8)));
+        let mut buf = [0u8; 16];
+        aspace
+            .read(VirtAddr(0x9000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf[..13], b"page1-content");
+        // 3 ページ目は len 外でゼロ。
+        let mut z = [1u8; 8];
+        aspace
+            .read(VirtAddr(0xa000), &mut z, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(z, [0u8; 8]);
+        // 書き込みは私物化しても裏付けの内容を引き継ぐ。
+        aspace.write(VirtAddr(0x9000), b"XX").unwrap();
+        aspace
+            .read(VirtAddr(0x9000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf[..13], b"XXge1-content");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn map_file_fork_shares_fill_not_writes() {
+        let (path, file) = temp_file(b"shared-file-page");
+        let mut parent = AddressSpace::new();
+        parent
+            .map_file(VirtAddr(0x5000), 1, Perms::RW, file, 0, 16, false)
+            .unwrap();
+        let child = parent.fork();
+        // 子が先に読むと fill は共有 Arc の内側で行われ、親からも
+        // 同じ内容が見える。
+        let mut buf = [0u8; 16];
+        child
+            .read(VirtAddr(0x5000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf, b"shared-file-page");
+        parent
+            .read(VirtAddr(0x5000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf, b"shared-file-page");
+        // 親の書き込みは私物化され子には見えない。
+        parent.write(VirtAddr(0x5000), b"ZZ").unwrap();
+        child
+            .read(VirtAddr(0x5000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf, b"shared-file-page");
+        parent
+            .read(VirtAddr(0x5000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert_eq!(&buf[..2], b"ZZ");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn map_file_fill_error_is_pagefault() {
+        // ディレクトリを開くと read_at が失敗する（EISDIR）。
+        let dir = std::env::temp_dir();
+        let file = Arc::new(std::fs::File::open(&dir).unwrap());
+        let mut aspace = AddressSpace::new();
+        aspace
+            .map_file(VirtAddr(0x4000), 1, Perms::RW, file, 0, 16, false)
+            .unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(
+            aspace.read(VirtAddr(0x4000), &mut buf, Access::DATA_LE),
+            Err(MemError::PageFault)
+        );
+        assert_eq!(
+            aspace.write(VirtAddr(0x4000), &[1]),
+            Err(MemError::PageFault)
+        );
+    }
+
+    #[test]
+    fn shared_file_writeback_predicate() {
+        let (path, file) = temp_file(b"abcdefgh");
+        let mut aspace = AddressSpace::new();
+        aspace
+            .map_file(VirtAddr(0x3000), 1, Perms::RW, file, 0, 8, true)
+            .unwrap();
+        // 未アクセスは書き戻し対象ではない（内容はファイルと同一）。
+        assert!(!aspace.page_needs_writeback(PageNo(3)));
+        let mut buf = [0u8; 1];
+        aspace
+            .read(VirtAddr(0x3000), &mut buf, Access::DATA_LE)
+            .unwrap();
+        assert!(aspace.page_needs_writeback(PageNo(3)));
+        let _ = std::fs::remove_file(&path);
     }
 }
