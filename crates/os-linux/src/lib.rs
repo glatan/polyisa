@@ -492,6 +492,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_64::PRCTL => Some("prctl"),
             x86_64::ARCH_PRCTL => Some("arch_prctl"),
             x86_64::MADVISE => Some("madvise"),
+            x86_64::FADVISE64 => Some("fadvise64"),
             x86_64::SET_ROBUST_LIST => Some("set_robust_list"),
             x86_64::RSEQ => Some("rseq"),
             x86_64::PRLIMIT64 => Some("prlimit64"),

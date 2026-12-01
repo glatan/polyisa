@@ -2142,6 +2142,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("sched_yield", sys_sched_yield),
     ("linkat", sys_linkat),
     ("copy_file_range", sys_copy_file_range),
+    ("fadvise64", sys_fadvise64),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -2220,6 +2221,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("sched_yield", sys_sched_yield),
     ("linkat", sys_linkat),
     ("copy_file_range", sys_copy_file_range),
+    ("fadvise64", sys_fadvise64),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -7599,6 +7601,13 @@ fn sys_fstatfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 /// に比べて桁違いに速く、jemalloc の probes が通って decommit の
 /// memset フォールバックを避けられる（rustc のような割当て主体の
 /// 負荷で効く）。それ以外の助言は性能ヒントなので成功で返す。
+/// fadvise64(fd, offset, len, advice)。アクセスパターンの助言で
+/// 意味論を変えないので成功で返す。no-op は正しい実装。
+fn sys_fadvise64(_sys: &mut Linux, env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
+    set64(env, Gpr(0), 0);
+    Some(TrapOutcome::Handled)
+}
+
 fn sys_madvise(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     const MADV_DONTNEED: u64 = 4;
     let addr = get64(env, cx.r_a);

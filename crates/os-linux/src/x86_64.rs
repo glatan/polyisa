@@ -55,6 +55,7 @@ pub const STATX: u64 = 332;
 pub const PRCTL: u64 = 157;
 pub const ARCH_PRCTL: u64 = 158;
 pub const MADVISE: u64 = 28;
+pub const FADVISE64: u64 = 221;
 pub const SET_ROBUST_LIST: u64 = 273;
 pub const RSEQ: u64 = 334;
 pub const PRLIMIT64: u64 = 302;
