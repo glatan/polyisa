@@ -748,21 +748,32 @@ pub fn sys_mknod(
         set64(env, Gpr(0), cx.neg(EPERM));
         return Some(TrapOutcome::Handled);
     };
+    mknod_spawn(&path, mode, umask, env, cx)
+}
+
+/// 解決済みパスに FIFO を作る共通部。mknod/mknodat が共有する。
+fn mknod_spawn(
+    path: &str,
+    mode: u32,
+    umask: u32,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
     let perm = (mode & 0o777) & !umask;
     let status = std::process::Command::new("mkfifo")
         .arg("-m")
         .arg(format!("{perm:03o}"))
-        .arg(&path)
+        .arg(path)
         .status();
     let no = match status {
         Ok(st) if st.success() => {
             set64(env, Gpr(0), 0);
             return Some(TrapOutcome::Handled);
         }
-        Ok(_) if std::fs::metadata(&path).is_ok() => 17,
+        Ok(_) if std::fs::metadata(path).is_ok() => 17,
         Ok(_)
             if std::fs::metadata(
-                std::path::Path::new(&path)
+                std::path::Path::new(path)
                     .parent()
                     .unwrap_or(std::path::Path::new(".")),
             )
@@ -774,6 +785,67 @@ pub fn sys_mknod(
     };
     set64(env, Gpr(0), cx.neg(no));
     Some(TrapOutcome::Handled)
+}
+
+pub fn sys_mknodat(
+    root: &str,
+    cwd: &str,
+    umask: u32,
+    fds: &FdTable,
+    std_paths: &[Option<String>; 3],
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    // mknodat(dirfd, path, mode, dev)。mknod と同じく FIFO だけ作る。
+    // 現行の libc は mkfifo/mknod を mknodat で出すのでこちらが主経路。
+    let (dirfd, path_addr, mode) = if cx.is64 {
+        (
+            get64(env, cx.r_a),
+            get64(env, cx.r_b),
+            get64(env, cx.r_c) as u32,
+        )
+    } else {
+        (
+            u64::from(env.backend.get(Gpr(3).state())),
+            u64::from(env.backend.get(Gpr(1).state())),
+            env.backend.get(Gpr(2).state()),
+        )
+    };
+    const S_IFMT: u32 = 0o170000;
+    const S_IFIFO: u32 = 0o010000;
+    if mode & S_IFMT != S_IFIFO {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    }
+    let path = match guest_c_string(env, path_addr) {
+        Some(p) => p,
+        None => return Some(TrapOutcome::Unimplemented),
+    };
+    // dirfd の基点は unlinkat と同じ規則（cwd・std_paths・fd の記憶パス）。
+    let base = if cx.is_at_fdcwd(dirfd) {
+        cwd.to_string()
+    } else if dirfd < 3 {
+        match std_paths.get(dirfd as usize).and_then(|p| p.as_ref()) {
+            Some(p) => p.clone(),
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    } else {
+        match fds.path_of(dirfd as u32) {
+            Some(p) => p.to_string(),
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let Some(path) = resolve_guest_path(root, &base, &path) else {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    };
+    mknod_spawn(&path, mode, umask, env, cx)
 }
 pub fn sys_utimensat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // utimensat(dirfd, path, times, flags)。AT_FDCWD のみ受け付ける.

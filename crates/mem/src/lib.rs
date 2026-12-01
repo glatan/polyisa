@@ -205,30 +205,27 @@ impl Clone for FrameData {
     }
 }
 
-/// `pread` の局所版。mem は host クレートに依存できず OS 固有の
-/// インターフェースも使えないため（docs/architecture/workspace.md
-/// 「依存規則」）、複製ハンドルでシークして読む。複製は独立した
-/// ファイル位置を持つので共有側の位置は動かない。
-fn read_at(f: &std::fs::File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    let mut g = f.try_clone()?;
-    g.seek(SeekFrom::Start(off))?;
-    g.read(buf)
-}
-
 /// lazy ページの実体を用意する。`backing.len` まで読み、残りはゼロ。
 /// IO エラーは `faulted` に記録して全ゼロのページを返す（呼び出し側が
 /// `faulted()` で PageFault にする）。
 fn fill_page(backing: &FileBacking, faulted: &std::sync::atomic::AtomicBool) -> Vec<u8> {
+    // backing の File は写像が専有する独立ハンドルで、位置の
+    // 消費者は fill だけ。ただし複製ハンドルはファイル位置を共有
+    // し、同一ファイルの別写像のハンドルとも位置を共有しうるので、
+    // 全 fill を大域錠に掛けてシークと読み出しを直列にする
+    // （pread 相当）。fill は初アクセス 1 回だけなので競合は稀。
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    static FILL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = FILL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut v = vec![0u8; PAGE_SIZE as usize];
     let want = backing.len as usize;
     let mut done = 0usize;
     while done < want {
-        match read_at(
-            &backing.file,
-            &mut v[done..want],
-            backing.offset + done as u64,
-        ) {
+        let pos = backing.offset + done as u64;
+        let r = (&backing.file as &std::fs::File)
+            .seek(SeekFrom::Start(pos))
+            .and_then(|_| (&backing.file as &std::fs::File).read(&mut v[done..want]));
+        match r {
             Ok(0) => break,
             Ok(n) => {
                 done += n;

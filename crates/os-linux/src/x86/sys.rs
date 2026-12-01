@@ -2127,6 +2127,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("mkdir", sys_mkdir),
     ("mkdirat", sys_mkdirat),
     ("mknod", sys_mknod),
+    ("mknodat", sys_mknodat),
     ("rename", sys_rename),
     ("symlink", sys_symlink),
     ("link", sys_link),
@@ -2204,6 +2205,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("dup3", sys_dup3),
     ("mkdir", sys_mkdir),
     ("mkdirat", sys_mkdirat),
+    ("mknodat", sys_mknodat),
     ("rename", sys_rename),
     ("symlink", sys_symlink),
     ("rmdir", sys_rmdir),
@@ -2267,11 +2269,33 @@ fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     let dirfd = get64(env, cx.r_a);
     let path_addr = get64(env, cx.r_b);
     let flags = get64(env, cx.r_c) as u32;
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
+    if cx.is_at_fdcwd(dirfd) {
+        return open_at_cwd(sys, env, cx, path_addr, flags);
+    }
+    // dirfd 相対。dirfd の実パスに継いで開く（newfstatat/statx と
+    // 同じく jail 解決は dirfd を開いた時点で済んでいる）。絶対
+    // パスは dirfd を無視するので従来経路に流す。fts 系の走査
+    // （remove_dir_all 等）が使う。
+    let path_bytes = crate::x86::guest_c_string(env, path_addr).unwrap_or_default();
+    if path_bytes.starts_with('/') {
+        return open_at_cwd(sys, env, cx, path_addr, flags);
+    }
+    if path_bytes.is_empty() {
+        set64(env, Gpr(0), cx.neg(ENOENT));
         return Some(TrapOutcome::Handled);
     }
-    open_at_cwd(sys, env, cx, path_addr, flags)
+    let resolved = {
+        let fds = sys.fds.borrow();
+        fds.file(dirfd as u32)
+            .and_then(polyisa_host::fd_path)
+            .map(|base| format!("{base}/{path_bytes}"))
+    };
+    let Some(host_path) = resolved else {
+        set64(env, Gpr(0), cx.neg(EBADF));
+        return Some(TrapOutcome::Handled);
+    };
+    let out = open_resolved_path(sys, env, cx, flags, host_path);
+    openat_done(sys, env, flags, out)
 }
 
 /// /proc/net/dev の合成。仮想インターフェース表の内容で動的に作る。
@@ -2405,10 +2429,20 @@ fn open_at_cwd(
     path_addr: u64,
     flags: u32,
 ) -> Option<TrapOutcome> {
-    const O_CLOEXEC: u32 = 0o2000000;
     let out = open_at_cwd_run(sys, env, cx, path_addr, flags);
-    // O_CLOEXEC を割り当てた fd へ反映する。Handled で小さい返り値は
-    // 新しい fd（エラーは負の errno で格納域の上限を越える）。
+    openat_done(sys, env, flags, out)
+}
+
+/// openat の共通後処理。O_CLOEXEC を割り当てた fd へ反映する。
+/// Handled で小さい返り値は新しい fd（エラーは負の errno で
+/// 格納域の上限を越える）。
+fn openat_done(
+    sys: &mut Linux,
+    env: &mut BareEnv,
+    flags: u32,
+    out: Option<TrapOutcome>,
+) -> Option<TrapOutcome> {
+    const O_CLOEXEC: u32 = 0o2000000;
     if flags & O_CLOEXEC != 0 && matches!(out, Some(TrapOutcome::Handled)) {
         let ret = get64(env, Gpr(0));
         if ret < 1024 {
@@ -2428,10 +2462,6 @@ fn open_at_cwd_run(
     // 書込み・生成・切詰めを受け付ける。O_NONBLOCK/O_DIRECTORY/O_NOFOLLOW 等は無視する。
     // truncate/cp/split が O_WRONLY|O_CREAT 等で開く。Ref: SRC-LINUX (7.3).
     const O_ACCMODE: u32 = 3;
-    const O_CREAT: u32 = 0o100;
-    const O_EXCL: u32 = 0o200;
-    const O_TRUNC: u32 = 0o1000;
-    const O_APPEND: u32 = 0o2000;
     let acc = flags & O_ACCMODE;
     if acc > 2 {
         set64(env, Gpr(0), cx.neg(EINVAL));
@@ -2604,7 +2634,7 @@ Cpus_allowed_list:\t0
     // /proc/self/exe はゲスト実行ファイル自身を開く（ホスト exe ではない）。
     // readlink と同じ合成。書込み付きは Linux と同様に EACCES。
     if let Some(real) = guest_exe_redirect(&sys.exe_path, &path) {
-        if acc != 0 || flags & (O_CREAT | O_TRUNC | O_APPEND) != 0 {
+        if acc != 0 || flags & (0o100 | 0o1000 | 0o2000) != 0 {
             set64(env, Gpr(0), cx.neg(EACCES));
             return Some(TrapOutcome::Handled);
         }
@@ -2625,6 +2655,28 @@ Cpus_allowed_list:\t0
                 TrapOutcome::Handled
             }
         });
+    }
+    open_resolved_path(sys, env, cx, flags, path)
+}
+
+/// 解決済みのホストパスを `flags` の意味で開いて fd を割り当てる。
+/// openat の AT_FDCWD・dirfd 相対の両経路が共有する末端。
+fn open_resolved_path(
+    sys: &mut Linux,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+    flags: u32,
+    path: String,
+) -> Option<TrapOutcome> {
+    const O_ACCMODE: u32 = 3;
+    const O_CREAT: u32 = 0o100;
+    const O_EXCL: u32 = 0o200;
+    const O_TRUNC: u32 = 0o1000;
+    const O_APPEND: u32 = 0o2000;
+    let acc = flags & O_ACCMODE;
+    if acc > 2 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
     }
     let want_write = acc != 0 || flags & (O_CREAT | O_TRUNC | O_APPEND) != 0;
     let opened = if want_write {
@@ -3624,7 +3676,13 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         };
         // fd の生存に依存しない複製ハンドル。MAP_PRIVATE でも
         // ゲストは mmap 後に fd を close するのが普通なので必要。
-        backing_file = host_file.try_clone().ok().map(std::sync::Arc::new);
+        // ただし try_clone の複製はファイル位置を共有し、lazy fill の
+        // シークがゲスト fd の位置を壊すので、パスが取れるなら独立に
+        // 開き直す。パスが取れない（削除済み等）ときだけ複製に落ちる。
+        backing_file = polyisa_host::fd_path(host_file)
+            .and_then(|p| std::fs::File::open(p).ok())
+            .or_else(|| host_file.try_clone().ok())
+            .map(std::sync::Arc::new);
         if backing_file.is_some() {
             None
         } else {
@@ -7773,6 +7831,23 @@ fn sys_mknod(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     crate::x86::sys_mknod(&root, &cwd, umask, env, cx)
 }
 
+fn sys_mknodat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    sys.ensure_cwd();
+    let root = sys.guest_root.clone();
+    let cwd = sys.cwd.clone();
+    let umask = sys.umask;
+    crate::x86::sys_mknodat(
+        &root,
+        &cwd,
+        umask,
+        &sys.fds.borrow_mut(),
+        &sys.std_paths,
+        env,
+        cx,
+    )
+}
+
 fn sys_mkdirat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     sys.ensure_cwd();
@@ -9490,13 +9565,21 @@ mod tests {
         let mut sys = Linux::default();
         let mut env = bare();
         env.backend.mem.write(VirtAddr(0x100), b"/x\0").unwrap();
-        // dirfd が AT_FDCWD ではない。
+        // 絶対パスは dirfd を無視する。/x は無いので ENOENT。
         set_regs(&mut env, crate::x86_32::OPENAT as u32, 3, 0x100, 0);
         assert!(matches!(
             sys.handle_trap(&mut env, 0x80),
             TrapOutcome::Handled
         ));
-        assert_eq!(env.backend.get(Gpr(0).state()), neg_errno(EINVAL));
+        assert_eq!(env.backend.get(Gpr(0).state()), neg_errno(ENOENT));
+        // 閉じた dirfd の相対パスは EBADF。
+        env.backend.mem.write(VirtAddr(0x100), b"rel\0").unwrap();
+        set_regs(&mut env, crate::x86_32::OPENAT as u32, 3, 0x100, 0);
+        assert!(matches!(
+            sys.handle_trap(&mut env, 0x80),
+            TrapOutcome::Handled
+        ));
+        assert_eq!(env.backend.get(Gpr(0).state()), neg_errno(EBADF));
         // 相対パスは作業ディレクトリから開く。ここには無いので ENOENT。
         env.backend.mem.write(VirtAddr(0x100), b"rel\0").unwrap();
         set_regs(
@@ -10772,7 +10855,12 @@ mod tests {
         set64(&mut env, Gpr(0), abi::GETPID);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), sys.pid);
-        assert_ne!(sys.pid, u64::from(std::process::id()));
+        // ホスト pid と仮想 pid が別物であること。エミュレーション内で
+        // 走る場合は process::id() も仮想化されて 1 を返し、sys.pid と
+        // 一致してしまうので、そのときは検査しない。
+        if std::process::id() != 1 {
+            assert_ne!(sys.pid, u64::from(std::process::id()));
+        }
         set64(&mut env, Gpr(0), abi::GETTID);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), sys.pid);
@@ -11349,14 +11437,15 @@ mod tests {
             .mem
             .write(VirtAddr(0x2000), &1u32.to_le_bytes())
             .unwrap();
-        // timespec {0sec, 1000nsec}
+        // timespec {1sec, 0nsec}。ns 級の期限はエミュレーション内では
+        // clock 読みの間に既に過ぎて Blocked に入れないため、余裕を持たせる。
         env.backend
             .mem
-            .write(VirtAddr(0x100), &0i64.to_le_bytes())
+            .write(VirtAddr(0x100), &1i64.to_le_bytes())
             .unwrap();
         env.backend
             .mem
-            .write(VirtAddr(0x108), &1000i64.to_le_bytes())
+            .write(VirtAddr(0x108), &0i64.to_le_bytes())
             .unwrap();
         env.backend.set(polyisa_guest_x86::sem::eip_ref(), 0x300);
         set64(&mut env, Gpr(0), abi::FUTEX);
@@ -11779,12 +11868,14 @@ mod tests {
         env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
         env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
         env.backend.set(polyisa_guest_x86::sem::eip_ref(), 0x1000);
-        // ITIMER_REAL(0) に 1ms の one-shot を設定。it_interval=0、
-        // it_value={0sec,1000usec}。x86-64 では itimerval は 8 バイト幅。
+        // ITIMER_REAL(0) に 1s の one-shot を設定。it_interval=0、
+        // it_value={1sec,0usec}。x86-64 では itimerval は 8 バイト幅。
+        // 「直後は未発火」の判定と設定の間には、エミュレーション内では
+        // ms 級の実時間が流れるので 1ms より余裕のある値にする。
         env.backend.mem.write(VirtAddr(0x2000), &[0u8; 32]).unwrap();
         env.backend
             .mem
-            .write(VirtAddr(0x2000 + 24), &1000u64.to_le_bytes())
+            .write(VirtAddr(0x2000 + 16), &1u64.to_le_bytes())
             .unwrap();
         // SIGALRM を block し、配送で消費されず pending に残るようにする。
         sys.sig_mask = 1 << 13;
@@ -11797,6 +11888,18 @@ mod tests {
         // 設定直後は発火しない。
         sys.after_step(&mut env);
         assert_eq!(sys.shared_pending.get() & (1 << 13), 0, "直後は未発火");
+        // 1ms の one-shot に張り替える。
+        env.backend.mem.write(VirtAddr(0x2000), &[0u8; 32]).unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000 + 24), &1000u64.to_le_bytes())
+            .unwrap();
+        set64(&mut env, Gpr(0), abi::SETITIMER);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
         // 1ms 以上経てば SIGALRM(bit13)が pending へ立つ。
         std::thread::sleep(std::time::Duration::from_millis(3));
         sys.after_step(&mut env);

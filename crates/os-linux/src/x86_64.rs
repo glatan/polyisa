@@ -71,6 +71,7 @@ pub const GETGROUPS: u64 = 115;
 pub const MKDIR: u64 = 83;
 pub const RMDIR: u64 = 84;
 pub const MKNOD: u64 = 133;
+pub const MKNODAT: u64 = 259;
 pub const UNLINK: u64 = 87;
 pub const ACCESS: u64 = 21;
 pub const UTIMENSAT: u64 = 280;
