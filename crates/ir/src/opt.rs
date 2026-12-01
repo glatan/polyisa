@@ -26,6 +26,32 @@ fn opt_prof() -> bool {
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
 }
 
+/// POLYISA_OPT_MASK: pass の選択（既定は全部）。record ごとに env を
+/// 読むのは無駄なので起動時に解決する。
+fn opt_mask() -> u32 {
+    static ONCE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        std::env::var("POLYISA_OPT_MASK")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0x1f)
+    })
+}
+
+/// POLYISA_OPT_NOFWD: Set→Get の書き込み転送を止める診断フラグ。
+/// Get ごとに env を読むと record 経路の支配コストになるため起動時解決。
+fn opt_nofwd() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_OPT_NOFWD").is_some())
+}
+
+/// POLYISA_OPT_NOFOLD: 定数畳み込みを止める診断フラグ。Bin ごとの
+/// env 読みを避けるため起動時解決。
+fn opt_nofold() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_OPT_NOFOLD").is_some())
+}
+
 /// pass `i` の区間を閉じて `OPT_PASS_NANOS[i]` に足す。
 #[inline]
 fn lap(on: bool, t0: &mut std::time::Instant, i: usize) {
@@ -44,10 +70,7 @@ fn lap(on: bool, t0: &mut std::time::Instant, i: usize) {
 pub fn optimize(ir: &mut Ir) {
     // POLYISA_OPT_MASK で pass を選べる（診断用）。bit0=simplify bit1=cse
     // bit2=dse bit3=dce bit4=flags_chain。未指定は全部。
-    let mask = std::env::var("POLYISA_OPT_MASK")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0x1f);
+    let mask = opt_mask();
     let on = opt_prof();
     let mut t0 = std::time::Instant::now();
     if mask & 16 != 0 {
@@ -55,7 +78,14 @@ pub fn optimize(ir: &mut Ir) {
     }
     lap(on, &mut t0, 0);
     if mask & 1 != 0 {
-        simplify(&mut ir.ops, &mut FoldCx::default());
+        simplify(
+            &mut ir.ops,
+            &mut FoldCx {
+                nofwd: opt_nofwd(),
+                nofold: opt_nofold(),
+                ..FoldCx::default()
+            },
+        );
     }
     lap(on, &mut t0, 1);
     if mask & 2 != 0 {
@@ -320,6 +350,10 @@ enum Val {
 struct FoldCx {
     /// `Id` ごとの定数/コピー先。SSA なので枝を出ても有効。
     vals: HashMap<Id, Val>,
+    /// POLYISA_OPT_NOFWD（起動時解決を `optimize` から受け取る）。
+    nofwd: bool,
+    /// POLYISA_OPT_NOFOLD（同上）。
+    nofold: bool,
 }
 
 /// フィールド → 直近の無条件 `Set` の値。`If` などをまたいだ
@@ -377,7 +411,7 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                 });
             }
             Inst::Get { d, off, w } => {
-                if std::env::var_os("POLYISA_OPT_NOFWD").is_none()
+                if !cx.nofwd
                     && let Some(&v) = last.get(&(off, w))
                 {
                     cx.vals.insert(d, Val::A(v));
@@ -631,7 +665,7 @@ fn shr32_synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<
 
 /// 2 入力の畳み込み。畳めたら操作を返す（`Const` 化 or 畳めず素通しは None）。
 fn fold_bin(cx: &mut FoldCx, op: BinOp, w: Wid, a: Id, b: Id, d: Id) -> Option<Inst> {
-    if std::env::var_os("POLYISA_OPT_NOFOLD").is_some() {
+    if cx.nofold {
         return None;
     }
     let (x, y) = (cx.konst(a), cx.konst(b));

@@ -21535,6 +21535,22 @@ pub fn run_elf_x86_64_root_captured(
 /// 重いので a64/arm より小さく取る。
 const MAX_BLOCK_INSNS: usize = 16;
 
+/// POLYISA_JIT_NOOPT: record の optimize を止める診断フラグ。
+/// record ごとの env 読みを避けるため起動時解決。
+fn jit_noopt() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOOPT").is_some())
+}
+
+/// POLYISA_JIT_DUMP_IR: IR dump の対象指定（"all" または pc）。起動時解決。
+fn jit_dump_ir() -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static V: OnceLock<Option<String>> = OnceLock::new();
+    V.get_or_init(|| std::env::var("POLYISA_JIT_DUMP_IR").ok())
+        .as_deref()
+}
+
 /// 診断用に block 長を環境変数で潰せるようにする（POLYISA_JIT_MAX_INSNS=1 で
 /// 全 block が単一命令になり、block 境界＝命令境界のトレースが取れる）。
 fn max_block_insns() -> usize {
@@ -21978,7 +21994,7 @@ impl polyisa_jit::Translate for X86Tx {
             return None;
         }
         let t0 = tick(prof);
-        if std::env::var_os("POLYISA_JIT_NOOPT").is_none() {
+        if !jit_noopt() {
             polyisa_ir::optimize(&mut irb.ir);
         }
         t_opt += tick(prof).wrapping_sub(t0);
@@ -21986,7 +22002,7 @@ impl polyisa_jit::Translate for X86Tx {
             polyisa_jit::PROF_R_OPT.fetch_add(t_opt, core::sync::atomic::Ordering::Relaxed);
         }
         // 診断: 指定アドレスの block の IR を dump する。
-        if let Ok(dump) = std::env::var("POLYISA_JIT_DUMP_IR")
+        if let Some(dump) = jit_dump_ir()
             && (dump == "all"
                 || u64::from_str_radix(dump.trim_start_matches("0x"), 16).ok() == Some(entry))
         {
