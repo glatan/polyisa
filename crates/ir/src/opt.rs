@@ -7,11 +7,50 @@
 //! 最適化」）。メモリ操作・`If`・終端操作の前後をまたいだ
 //! 読み書きの先送りはしない（フォルト時の中間状態が変わるため）。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use polyisa_sem::Cmp;
 
 use crate::inst::{BinOp, Cvt, Ext, FpCmp, Id, Inst, Ir, TriOp, UnOp, Wid};
+
+/// 小さな鍵用の乗算ハッシュ。std の SipHash は op ごとの検索/挿入で
+/// 固定費が大きいので、ここでは乗算 1 回で済ませる（jit の
+/// FastHasher と同じ形。キーは IR 内部の値で adversarial ではない）。
+#[derive(Clone, Default)]
+struct OpHasher(u64);
+
+impl core::hash::Hasher for OpHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.0 = (self.0 ^ u64::from(v)).wrapping_mul(0x0100_0000_01b3);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0 ^ v).wrapping_mul(0x0100_0000_01b3);
+    }
+    fn write_u128(&mut self, v: u128) {
+        self.write_u64(v as u64);
+        self.write_u64((v >> 64) as u64);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+}
+
+impl core::hash::BuildHasher for OpHasher {
+    type Hasher = OpHasher;
+    fn build_hasher(&self) -> OpHasher {
+        OpHasher(0)
+    }
+}
+
+type OpMap<K, V> = HashMap<K, V, OpHasher>;
 
 /// POLYISA_JIT_PROF 計測: pass ごとの累計時間（Instant ベース）。
 /// [flags_chain, simplify, cse, dse, dce]。`optimize` の内訳で、
@@ -73,32 +112,28 @@ pub fn optimize(ir: &mut Ir) {
     let mask = opt_mask();
     let on = opt_prof();
     let mut t0 = std::time::Instant::now();
+    let nvals = ir.wids.len();
     if mask & 16 != 0 {
-        flags_chain(&mut ir.ops);
+        flags_chain(&mut ir.ops, nvals);
     }
     lap(on, &mut t0, 0);
     if mask & 1 != 0 {
-        simplify(
-            &mut ir.ops,
-            &mut FoldCx {
-                nofwd: opt_nofwd(),
-                nofold: opt_nofold(),
-                ..FoldCx::default()
-            },
-        );
+        simplify(&mut ir.ops, &mut FoldCx::new(nvals));
     }
     lap(on, &mut t0, 1);
     if mask & 2 != 0 {
-        let mut table = HashMap::new();
-        cse(&mut ir.ops, &mut table);
+        let mut table = OpMap::default();
+        let mut added = Vec::new();
+        cse(&mut ir.ops, &mut table, &mut added, nvals);
     }
     lap(on, &mut t0, 2);
     if mask & 4 != 0 {
-        dse(&mut ir.ops, &mut HashMap::new());
+        dse(&mut ir.ops, &mut OpMap::default());
     }
     lap(on, &mut t0, 3);
     if mask & 8 != 0 {
-        dce(&mut ir.ops);
+        let mut used = vec![false; nvals];
+        dce(&mut ir.ops, &mut used);
     }
     lap(on, &mut t0, 4);
 }
@@ -112,13 +147,20 @@ pub fn optimize(ir: &mut Ir) {
 // 書き込みが読まれなくなり、dse/dce が旗の計算ごと消せる。
 // 旗に限らず任意のフィールドで成り立つビット列の推論である。
 
+/// 値 Id → 定義位置の密な表（`u32::MAX` は未定義）。
+/// `Id` は `wids` の添字なので HashMap より Vec の方が速い。
+fn def_at(defs: &[u32], id: Id) -> Option<usize> {
+    let p = *defs.get(id as usize)?;
+    (p != u32::MAX).then_some(p as usize)
+}
+
 /// `id` の値のセットビットがすべて `mask` 内に収まることの証明。
 /// 証明できないものは false（最適化を諦めるだけで正しさは保つ）。
-fn confined(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, mask: u128, depth: u32) -> bool {
+fn confined(ops: &[Inst], defs: &[u32], id: Id, mask: u128, depth: u32) -> bool {
     if depth > 64 {
         return false;
     }
-    let Some(&pos) = defs.get(&id) else {
+    let Some(pos) = def_at(defs, id) else {
         return false;
     };
     match ops[pos] {
@@ -155,7 +197,7 @@ fn confined(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, mask: u128, depth: 
 /// 帰りは (Get の Id, And の位置, マスク)。葉が 1 つでなければ None。
 fn find_merge_leaf(
     ops: &[Inst],
-    defs: &HashMap<Id, usize>,
+    defs: &[u32],
     id: Id,
     off: u32,
     depth: u32,
@@ -163,7 +205,7 @@ fn find_merge_leaf(
     if depth > 64 {
         return None;
     }
-    let &pos = defs.get(&id)?;
+    let pos = def_at(defs, id)?;
     match ops[pos] {
         Inst::Bin {
             op: BinOp::Or,
@@ -185,7 +227,7 @@ fn find_merge_leaf(
             b,
             ..
         } => {
-            let (g, c) = if let (Some(&ga), Some(&cb)) = (defs.get(&a), defs.get(&b)) {
+            let (g, c) = if let (Some(ga), Some(cb)) = (def_at(defs, a), def_at(defs, b)) {
                 (ga, cb)
             } else {
                 return None;
@@ -211,7 +253,7 @@ fn find_merge_leaf(
 /// `id` の木のうち `except`（の位置）以外が `mask` に収まるか。
 fn confined_except(
     ops: &[Inst],
-    defs: &HashMap<Id, usize>,
+    defs: &[u32],
     id: Id,
     mask: u128,
     except: usize,
@@ -220,7 +262,7 @@ fn confined_except(
     if depth > 64 {
         return false;
     }
-    let Some(&pos) = defs.get(&id) else {
+    let Some(pos) = def_at(defs, id) else {
         return false;
     };
     if pos == except {
@@ -245,7 +287,7 @@ fn confined_except(
 }
 
 /// `id` の木に位置 `pos` のノードが含まれるか。
-fn contains_pos(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, pos: usize) -> bool {
+fn contains_pos(ops: &[Inst], defs: &[u32], id: Id, pos: usize) -> bool {
     let mut stack = vec![id];
     let mut steps = 0;
     while let Some(x) = stack.pop() {
@@ -253,7 +295,7 @@ fn contains_pos(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, pos: usize) -> 
         if steps > 4096 {
             return false;
         }
-        let Some(&p) = defs.get(&x) else { continue };
+        let Some(p) = def_at(defs, x) else { continue };
         if p == pos {
             return true;
         }
@@ -275,16 +317,14 @@ fn contains_pos(ops: &[Inst], defs: &HashMap<Id, usize>, id: Id, pos: usize) -> 
 }
 
 /// 連鎖するマージ書き込みの読みを連鎖先頭に付け替える。
-fn flags_chain(ops: &mut [Inst]) {
+fn flags_chain(ops: &mut [Inst], nvals: usize) {
     // 値 Id → 定義位置。
-    let mut defs: HashMap<Id, usize> = HashMap::new();
+    let mut defs = vec![u32::MAX; nvals];
     for (i, op) in ops.iter().enumerate() {
-        for d in outs(op) {
-            defs.insert(d, i);
-        }
+        each_out(op, |d| defs[d as usize] = i as u32);
     }
     // フィールド → (マスク, 連鎖先頭の Get の Id)。
-    let mut chain: HashMap<u32, (u128, Id)> = HashMap::new();
+    let mut chain: OpMap<u32, (u128, Id)> = OpMap::default();
     let mut rewrite: Vec<(usize, Id, Id)> = Vec::new();
     for i in 0..ops.len() {
         match ops[i] {
@@ -346,10 +386,10 @@ enum Val {
     A(Id),
 }
 
-#[derive(Default)]
 struct FoldCx {
     /// `Id` ごとの定数/コピー先。SSA なので枝を出ても有効。
-    vals: HashMap<Id, Val>,
+    /// `Id` は `wids` の添字（密）なので Vec で引く。
+    vals: Vec<Option<Val>>,
     /// POLYISA_OPT_NOFWD（起動時解決を `optimize` から受け取る）。
     nofwd: bool,
     /// POLYISA_OPT_NOFOLD（同上）。
@@ -358,14 +398,29 @@ struct FoldCx {
 
 /// フィールド → 直近の無条件 `Set` の値。`If` などをまたいだ
 /// 転送はしないので枝を出るときに消す。
-type LastSet = HashMap<(u32, Wid), Id>;
+type LastSet = OpMap<(u32, Wid), Id>;
 
 impl FoldCx {
+    fn new(nvals: usize) -> Self {
+        Self {
+            vals: vec![None; nvals],
+            nofwd: opt_nofwd(),
+            nofold: opt_nofold(),
+        }
+    }
+
+    /// `d` の置き換え先を記録する。
+    fn set_val(&mut self, d: Id, v: Val) {
+        if let Some(s) = self.vals.get_mut(d as usize) {
+            *s = Some(v);
+        }
+    }
+
     /// `id` の置き換えをたどって最終の `Id` を返す。
     fn resolve(&self, mut id: Id) -> Id {
         for _ in 0..64 {
-            match self.vals.get(&id) {
-                Some(Val::A(n)) => id = *n,
+            match self.vals.get(id as usize).copied().flatten() {
+                Some(Val::A(n)) => id = n,
                 _ => return id,
             }
         }
@@ -375,8 +430,8 @@ impl FoldCx {
     /// `id` の定数値。
     fn konst(&self, id: Id) -> Option<u128> {
         let id = self.resolve(id);
-        match self.vals.get(&id) {
-            Some(Val::K(v)) => Some(*v),
+        match self.vals.get(id as usize).copied().flatten() {
+            Some(Val::K(v)) => Some(v),
             _ => None,
         }
     }
@@ -385,17 +440,16 @@ impl FoldCx {
 /// 現在の列を走り、畳めるものを畳む。枝の中は再起し、
 /// `last_set` の転送は枝内に閉じる。
 fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
-    let mut last: LastSet = HashMap::new();
+    let mut last: LastSet = OpMap::default();
     let mut out = Vec::with_capacity(ops.len());
     // 値 id から定義操作への写像。合成イディオム（2 つの 32 ビット半分を
     // zext+shl+or で 64 ビットに継ぐ形）の検出に使う。再帰する If の
     // 枝内では呼び出しごとに作り直す。
     let orig = ops.clone();
-    let mut defs: HashMap<Id, &Inst> = HashMap::new();
-    for i in &orig {
-        for d in outs(i) {
-            defs.insert(d, i);
-        }
+    // 値 Id → `orig` 内の定義位置（合成イディオム検出用）。
+    let mut defs = vec![u32::MAX; cx.vals.len()];
+    for (p, i) in orig.iter().enumerate() {
+        each_out(i, |d| defs[d as usize] = p as u32);
     }
     for i in ops.drain(..) {
         // オペランドの Id を置き換える。
@@ -403,7 +457,7 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
         remap_inst(&mut i, &mut |id| cx.resolve(id));
         match i {
             Inst::Const { d, w, v } => {
-                cx.vals.insert(d, Val::K(v & w.mask()));
+                cx.set_val(d, Val::K(v & w.mask()));
                 out.push(Inst::Const {
                     d,
                     w,
@@ -414,7 +468,7 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                 if !cx.nofwd
                     && let Some(&v) = last.get(&(off, w))
                 {
-                    cx.vals.insert(d, Val::A(v));
+                    cx.set_val(d, Val::A(v));
                 } else {
                     out.push(Inst::Get { d, off, w });
                 }
@@ -434,7 +488,7 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
             Inst::Un { d, op, a, w } => match (op, cx.konst(a)) {
                 (UnOp::Not, Some(x)) => {
                     let v = !x & w.mask();
-                    cx.vals.insert(d, Val::K(v));
+                    cx.set_val(d, Val::K(v));
                     out.push(Inst::Const { d, w, v });
                 }
                 _ => out.push(Inst::Un { d, op, a, w }),
@@ -463,9 +517,9 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                     let sign = 1u128 << (w.bits() - 1);
                     let ca = (sum >> w.bits()) & 1 == 1;
                     let ov = ((x ^ r) & (y ^ r) & sign) != 0;
-                    cx.vals.insert(d, Val::K(r));
-                    cx.vals.insert(dc, Val::K(u128::from(ca)));
-                    cx.vals.insert(dv, Val::K(u128::from(ov)));
+                    cx.set_val(d, Val::K(r));
+                    cx.set_val(dc, Val::K(u128::from(ca)));
+                    cx.set_val(dv, Val::K(u128::from(ov)));
                     out.push(Inst::Const { d, w, v: r });
                     out.push(Inst::Const {
                         d: dc,
@@ -501,7 +555,7 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                 };
                 match v {
                     Some(v) => {
-                        cx.vals.insert(d, Val::K(v));
+                        cx.set_val(d, Val::K(v));
                         out.push(Inst::Const { d, w: Wid::W1, v });
                     }
                     None => out.push(Inst::Cmp { d, op, a, b, w }),
@@ -511,9 +565,9 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
             Inst::Sel { d, c, t, f, w } => {
                 if let Some(c) = cx.konst(c) {
                     let pick = if c != 0 { t } else { f };
-                    cx.vals.insert(d, Val::A(pick));
+                    cx.set_val(d, Val::A(pick));
                 } else if t == f {
-                    cx.vals.insert(d, Val::A(t));
+                    cx.set_val(d, Val::A(t));
                 } else {
                     out.push(Inst::Sel { d, c, t, f, w });
                 }
@@ -521,11 +575,11 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
             Inst::Ext { d, op, a, from, to } => match cx.konst(a) {
                 Some(x) => {
                     let v = eval_ext(op, from, to, x);
-                    cx.vals.insert(d, Val::K(v));
+                    cx.set_val(d, Val::K(v));
                     out.push(Inst::Const { d, w: to, v });
                 }
                 None if from == to => {
-                    cx.vals.insert(d, Val::A(a));
+                    cx.set_val(d, Val::A(a));
                 }
                 None => {
                     // 合成の打ち消し: `trunc(or(shl(zext(hi),32), zext(lo)))`
@@ -534,13 +588,13 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
                     // 消えた合成は dce が掃く。
                     let mut aliased = false;
                     if op == Ext::Trunc && from == Wid::W64 && to == Wid::W32 {
-                        if let Some((lo, hi)) = synth_halves(&defs, cx, a) {
-                            cx.vals.insert(d, Val::A(lo));
+                        if let Some((lo, hi)) = synth_halves(&defs, &orig, cx, a) {
+                            cx.set_val(d, Val::A(lo));
                             aliased = true;
                             let _ = hi;
-                        } else if let Some((lo, hi)) = shr32_synth_halves(&defs, cx, a) {
+                        } else if let Some((lo, hi)) = shr32_synth_halves(&defs, &orig, cx, a) {
                             let _ = lo;
-                            cx.vals.insert(d, Val::A(hi));
+                            cx.set_val(d, Val::A(hi));
                             aliased = true;
                         }
                     }
@@ -607,9 +661,11 @@ fn simplify(ops: &mut Vec<Inst>, cx: &mut FoldCx) {
 
 /// `id` が 2 つの 32 ビット半分の合成 `or(shl(zext(hi),32), zext(lo))`
 /// なら半分の元の値 id（lo, hi）を返す。オペランドの順は問わない。
-fn synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
+/// `defs` は値 Id → `orig` 内の位置、`orig` は走査中の列の複製。
+fn synth_halves(defs: &[u32], orig: &[Inst], cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
+    let def_of = |x: Id| -> Option<&Inst> { orig.get(def_at(defs, x)?) };
     let zext32 = |x: Id| -> Option<Id> {
-        match defs.get(&x)? {
+        match def_of(x)? {
             Inst::Ext {
                 op: Ext::Zext,
                 a,
@@ -626,7 +682,7 @@ fn synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, I
         b,
         w: Wid::W64,
         ..
-    } = defs.get(&id)?
+    } = def_of(id)?
     {
         // 片側が shl(zext(hi), 32)、もう片側が zext(lo) の形を両順で試す。
         for (sh, other) in [(*a, *b), (*b, *a)] {
@@ -636,7 +692,7 @@ fn synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, I
                 b: sb,
                 w: Wid::W64,
                 ..
-            } = defs.get(&sh)?
+            } = def_of(sh)?
                 && cx.konst(*sb) == Some(32)
                 && let (Some(hi), Some(lo)) = (zext32(*sa), zext32(other))
             {
@@ -648,17 +704,17 @@ fn synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, I
 }
 
 /// `id` が `shr(合成, 32)`（合成の上位取り出し）なら半分の元の値 id を返す。
-fn shr32_synth_halves(defs: &HashMap<Id, &Inst>, cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
+fn shr32_synth_halves(defs: &[u32], orig: &[Inst], cx: &FoldCx, id: Id) -> Option<(Id, Id)> {
     if let Inst::Bin {
         op: BinOp::ShrL,
         a,
         b,
         w: Wid::W64,
         ..
-    } = defs.get(&id)?
+    } = orig.get(def_at(defs, id)?)?
         && cx.konst(*b) == Some(32)
     {
-        return synth_halves(defs, cx, *a);
+        return synth_halves(defs, orig, cx, *a);
     }
     None
 }
@@ -707,13 +763,13 @@ fn fold_bin(cx: &mut FoldCx, op: BinOp, w: Wid, a: Id, b: Id, d: Id) -> Option<I
         _ => None,
     };
     folded.map(|v| {
-        cx.vals.insert(d, Val::K(v & m));
+        cx.set_val(d, Val::K(v & m));
         Inst::Const { d, w, v: v & m }
     })
 }
 
 fn alias(cx: &mut FoldCx, d: Id, to: Id) -> Option<Inst> {
-    cx.vals.insert(d, Val::A(to));
+    cx.set_val(d, Val::A(to));
     None
 }
 
@@ -904,19 +960,45 @@ enum Key {
     Cvt(Cvt, Wid, Wid, Id, u8),
 }
 
-/// 同一式を 1 度だけ計算する。枝には外側の表を写して入り、
-/// 枝でできた式は外へ出ない。
-fn cse(ops: &mut Vec<Inst>, table: &mut HashMap<Key, Vec<Id>>) {
-    let mut rename: HashMap<Id, Id> = HashMap::new();
+/// 式の出力 Id（1 か 3 個）。`Vec` 確保を避けるため固定長。
+#[derive(Clone, Copy)]
+struct Outs {
+    a: [Id; 3],
+    n: u8,
+}
+
+impl Outs {
+    fn one(d: Id) -> Self {
+        Self { a: [d, 0, 0], n: 1 }
+    }
+
+    fn three(a: Id, b: Id, c: Id) -> Self {
+        Self { a: [a, b, c], n: 3 }
+    }
+
+    fn slice(&self) -> &[Id] {
+        &self.a[..usize::from(self.n)]
+    }
+}
+
+/// 同一式を 1 度だけ計算する。枝には外側の表をそのまま見せ、
+/// 枝でできた式は `added` に積んだ鍵を外すことで外へ出さない
+/// （従来の `table.clone()` と同じ効果で複製を避ける）。
+/// `rename` は呼び出し枠ごとの置き換え表（Id は密なので Vec）。
+fn cse(ops: &mut Vec<Inst>, table: &mut OpMap<Key, Outs>, added: &mut Vec<Key>, nvals: usize) {
+    let mut rename = vec![u32::MAX; nvals];
     let mut out = Vec::with_capacity(ops.len());
     for i in ops.drain(..) {
         let mut i = i;
-        remap_inst(&mut i, &mut |id| *rename.get(&id).unwrap_or(&id));
-        let (key, outs): (Option<Key>, Vec<Id>) = match i {
-            Inst::Const { d, w, v } => (Some(Key::K(w, v)), vec![d]),
-            Inst::Un { d, op, a, w } => (Some(Key::Un(op, w, a)), vec![d]),
-            Inst::Bin { d, op, a, b, w } => (Some(Key::Bin(op, w, a, b)), vec![d]),
-            Inst::Tri { d, op, a, b, c, w } => (Some(Key::Tri(op, w, a, b, c)), vec![d]),
+        remap_inst(&mut i, &mut |id| {
+            let r = rename.get(id as usize).copied().unwrap_or(u32::MAX);
+            if r == u32::MAX { id } else { r }
+        });
+        let (key, outs): (Option<Key>, Outs) = match i {
+            Inst::Const { d, w, v } => (Some(Key::K(w, v)), Outs::one(d)),
+            Inst::Un { d, op, a, w } => (Some(Key::Un(op, w, a)), Outs::one(d)),
+            Inst::Bin { d, op, a, b, w } => (Some(Key::Bin(op, w, a, b)), Outs::one(d)),
+            Inst::Tri { d, op, a, b, c, w } => (Some(Key::Tri(op, w, a, b, c)), Outs::one(d)),
             Inst::Adc {
                 d,
                 dc,
@@ -925,11 +1007,11 @@ fn cse(ops: &mut Vec<Inst>, table: &mut HashMap<Key, Vec<Id>>) {
                 b,
                 c,
                 w,
-            } => (Some(Key::Adc(w, a, b, c)), vec![d, dc, dv]),
-            Inst::Cmp { d, op, a, b, w } => (Some(Key::Cmp(cmp_code(op), w, a, b)), vec![d]),
-            Inst::FpCmp { d, op, a, b, w } => (Some(Key::FpCmp(op, w, a, b)), vec![d]),
-            Inst::Sel { d, c, t, f, w } => (Some(Key::Sel(w, c, t, f)), vec![d]),
-            Inst::Ext { d, op, a, from, to } => (Some(Key::Ext(op, from, to, a)), vec![d]),
+            } => (Some(Key::Adc(w, a, b, c)), Outs::three(d, dc, dv)),
+            Inst::Cmp { d, op, a, b, w } => (Some(Key::Cmp(cmp_code(op), w, a, b)), Outs::one(d)),
+            Inst::FpCmp { d, op, a, b, w } => (Some(Key::FpCmp(op, w, a, b)), Outs::one(d)),
+            Inst::Sel { d, c, t, f, w } => (Some(Key::Sel(w, c, t, f)), Outs::one(d)),
+            Inst::Ext { d, op, a, from, to } => (Some(Key::Ext(op, from, to, a)), Outs::one(d)),
             Inst::Cvt {
                 d,
                 op,
@@ -937,12 +1019,16 @@ fn cse(ops: &mut Vec<Inst>, table: &mut HashMap<Key, Vec<Id>>) {
                 from,
                 to,
                 rm,
-            } => (Some(Key::Cvt(op, from, to, a, rm)), vec![d]),
+            } => (Some(Key::Cvt(op, from, to, a, rm)), Outs::one(d)),
             Inst::If { c, t, f } => {
                 let mut t = t;
                 let mut f = f;
-                cse(&mut t, &mut table.clone());
-                cse(&mut f, &mut table.clone());
+                let mark = added.len();
+                cse(&mut t, table, added, nvals);
+                cse(&mut f, table, added, nvals);
+                for k in added.drain(mark..) {
+                    table.remove(&k);
+                }
                 out.push(Inst::If { c, t, f });
                 continue;
             }
@@ -953,13 +1039,16 @@ fn cse(ops: &mut Vec<Inst>, table: &mut HashMap<Key, Vec<Id>>) {
         };
         let key = key.expect("key");
         if let Some(prev) = table.get(&key) {
-            for (d, p) in outs.iter().zip(prev.iter()) {
-                rename.insert(*d, *p);
+            for (d, p) in outs.slice().iter().zip(prev.slice().iter()) {
+                if let Some(r) = rename.get_mut(*d as usize) {
+                    *r = *p;
+                }
             }
             // 2 つ目の同じ式は落とす（operand の置き換えは rename が担う）。
             continue;
         }
-        table.insert(key, outs);
+        table.insert(key.clone(), outs);
+        added.push(key);
         out.push(i);
     }
     *ops = out;
@@ -969,14 +1058,14 @@ fn cse(ops: &mut Vec<Inst>, table: &mut HashMap<Key, Vec<Id>>) {
 
 /// 同じ列のあとで同じ (off, w) に書く `Set` の前の `Set` は消す。
 /// 状態が見える点（`Get`/終端操作/メモリ操作/`If`/動的添字）で区切る。
-fn dse(ops: &mut Vec<Inst>, pending: &mut HashMap<(u32, Wid), usize>) {
-    let mut kill = HashSet::new();
+fn dse(ops: &mut Vec<Inst>, pending: &mut OpMap<(u32, Wid), usize>) {
+    let mut kill = vec![false; ops.len()];
     let mut i = 0;
     while i < ops.len() {
         match &mut ops[i] {
             Inst::Set { off, w, .. } => {
                 if let Some(&j) = pending.get(&(*off, *w)) {
-                    kill.insert(j);
+                    kill[j] = true;
                 }
                 pending.insert((*off, *w), i);
             }
@@ -990,8 +1079,8 @@ fn dse(ops: &mut Vec<Inst>, pending: &mut HashMap<(u32, Wid), usize>) {
             Inst::If { t, f, .. } => {
                 // 枝の中の書き込みは条件付き。表は使い回さず、枝を出たら捨てる。
                 pending.clear();
-                dse(t, &mut HashMap::new());
-                dse(f, &mut HashMap::new());
+                dse(t, &mut OpMap::default());
+                dse(f, &mut OpMap::default());
             }
             // 動的添字はどのフィールドにも当たり得る。ブロックを
             // 抜け得る操作では、そこまでの書き込みが見える。
@@ -1001,10 +1090,10 @@ fn dse(ops: &mut Vec<Inst>, pending: &mut HashMap<(u32, Wid), usize>) {
         }
         i += 1;
     }
-    if !kill.is_empty() {
+    if kill.iter().any(|&k| k) {
         let mut n = 0;
         ops.retain(|_| {
-            let keep = !kill.contains(&n);
+            let keep = !kill[n];
             n += 1;
             keep
         });
@@ -1033,36 +1122,52 @@ fn is_pure(i: &Inst) -> bool {
     )
 }
 
-/// 純粋な操作の出力 `Id` 一覧。
-fn outs(i: &Inst) -> Vec<Id> {
+/// `i` の出力 `Id` を `f` に渡す（`outs` の非確保版）。
+fn each_out(i: &Inst, mut f: impl FnMut(Id)) {
     match *i {
-        Inst::Adc { d, dc, dv, .. } => vec![d, dc, dv],
-        _ => match i {
-            Inst::Const { d, .. }
-            | Inst::Get { d, .. }
-            | Inst::GetIx { d, .. }
-            | Inst::Un { d, .. }
-            | Inst::Bin { d, .. }
-            | Inst::Tri { d, .. }
-            | Inst::Cmp { d, .. }
-            | Inst::FpCmp { d, .. }
-            | Inst::Sel { d, .. }
-            | Inst::FlagsX86 { d, .. }
-            | Inst::Ext { d, .. }
-            | Inst::Cvt { d, .. }
-            | Inst::Load { d, .. }
-            | Inst::Cmpx { d, .. }
-            | Inst::LdRes { d, .. }
-            | Inst::StCond { d, .. } => vec![*d],
-            _ => vec![],
-        },
+        Inst::Adc { d, dc, dv, .. } => {
+            f(d);
+            f(dc);
+            f(dv);
+        }
+        _ => {
+            let d = match i {
+                Inst::Const { d, .. }
+                | Inst::Get { d, .. }
+                | Inst::GetIx { d, .. }
+                | Inst::Un { d, .. }
+                | Inst::Bin { d, .. }
+                | Inst::Tri { d, .. }
+                | Inst::Cmp { d, .. }
+                | Inst::FpCmp { d, .. }
+                | Inst::Sel { d, .. }
+                | Inst::FlagsX86 { d, .. }
+                | Inst::Ext { d, .. }
+                | Inst::Cvt { d, .. }
+                | Inst::Load { d, .. }
+                | Inst::Cmpx { d, .. }
+                | Inst::LdRes { d, .. }
+                | Inst::StCond { d, .. } => *d,
+                _ => return,
+            };
+            f(d);
+        }
     }
 }
 
+/// `i` の出力のうち使われているものが 1 つでもあるか。
+fn any_out_used(i: &Inst, used: &[bool]) -> bool {
+    let mut hit = false;
+    each_out(i, |d| hit |= used.get(d as usize).copied().unwrap_or(false));
+    hit
+}
+
 /// `used` に `i` のオペランドを足す。
-fn operand_ids(i: &Inst, used: &mut HashSet<Id>) {
+fn operand_ids(i: &Inst, used: &mut [bool]) {
     remap_ref(i, &mut |id| {
-        used.insert(id);
+        if let Some(u) = used.get_mut(id as usize) {
+            *u = true;
+        }
     });
 }
 
@@ -1119,34 +1224,33 @@ fn remap_ref(i: &Inst, f: &mut impl FnMut(Id)) {
 }
 
 /// 使われない純粋な操作を消す。`If` の中は再起する。
-fn dce(ops: &mut Vec<Inst>) {
+/// 定義は必ず使用より前にあるので、後ろから 1 走査の生存伝播で
+/// 不動点反復と同じ結果が得られる。`used` は値 Id 索引の共有表
+/// （枝内の値は枝内に閉じ、参照は単調に増えるだけなので共有してよい）。
+fn dce(ops: &mut Vec<Inst>, used: &mut [bool]) {
     for i in ops.iter_mut() {
         if let Inst::If { t, f, .. } = i {
-            dce(t);
-            dce(f);
+            dce(t, used);
+            dce(f, used);
         }
     }
     // 両側が空になった `If` は消せる。
     ops.retain(|i| !matches!(i, Inst::If { t, f, .. } if t.is_empty() && f.is_empty()));
-    // 生存する値の収集を不動点まで回す。
-    let mut used = HashSet::new();
-    for i in ops.iter() {
-        if !is_pure(i) {
-            operand_ids(i, &mut used);
+    // 後ろから: 生存する値を伝播しながら死んだ純粋操作を消す。
+    let mut keep = vec![false; ops.len()];
+    for (k, i) in ops.iter().enumerate().rev() {
+        let live = !is_pure(i) || any_out_used(i, used);
+        keep[k] = live;
+        if live {
+            operand_ids(i, used);
         }
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for i in ops.iter() {
-            if is_pure(i) && outs(i).iter().any(|d| used.contains(d)) {
-                let before = used.len();
-                operand_ids(i, &mut used);
-                changed |= used.len() != before;
-            }
-        }
-    }
-    ops.retain(|i| !is_pure(i) || outs(i).iter().any(|d| used.contains(d)));
+    let mut k = 0;
+    ops.retain(|_| {
+        let r = keep[k];
+        k += 1;
+        r
+    });
 }
 
 #[cfg(test)]
