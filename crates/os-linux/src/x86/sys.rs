@@ -2174,6 +2174,7 @@ const X86_64_SYSCALLS: &[(&str, SysFn)] = &[
     ("linkat", sys_linkat),
     ("copy_file_range", sys_copy_file_range),
     ("fadvise64", sys_fadvise64),
+    ("mremap", sys_mremap),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -2253,6 +2254,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("linkat", sys_linkat),
     ("copy_file_range", sys_copy_file_range),
     ("fadvise64", sys_fadvise64),
+    ("mremap", sys_mremap),
     ("statfs", sys_statfs),
     ("fstatfs", sys_fstatfs),
     ("getrusage", sys_getrusage),
@@ -6376,6 +6378,128 @@ fn sys_fstatat64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 fn sys_mprotect(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
     crate::x86::sys_mprotect(env, cx)
+}
+
+/// mremap(old_addr, old_size, new_size, flags, new_addr)。縮小は末尾を
+/// 解除し、拡張は連続する空きがあればその場で伸ばす。MAYMOVE があれば
+/// arena から新しい番地を取ってフレームごと移す（内容のコピーは無く
+/// lazy 裏付けも引き継ぐ）。realloc の大サイズ経路が使う。
+/// Ref: SRC-LINUX (7.3) mremap(2)。
+fn sys_mremap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    use polyisa_mem::{PAGE_SIZE, PageNo, VirtAddr};
+    const MREMAP_MAYMOVE: u64 = 1;
+    const MREMAP_FIXED: u64 = 2;
+    let old_addr = get64(env, cx.r_a);
+    let old_size = get64(env, cx.r_b);
+    let new_size = get64(env, cx.r_c);
+    let flags = get64(env, cx.r_d);
+    let new_addr = get64(env, cx.r_e);
+    if old_addr & (PAGE_SIZE - 1) != 0 || new_size == 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if flags & MREMAP_FIXED != 0 && flags & MREMAP_MAYMOVE == 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED) != 0 {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    let old_count = old_size.div_ceil(PAGE_SIZE);
+    let new_count = new_size.div_ceil(PAGE_SIZE);
+    let first = PageNo(old_addr / PAGE_SIZE);
+    if !env.backend.mem.is_mapped(first) {
+        set64(env, Gpr(0), cx.neg(EFAULT));
+        return Some(TrapOutcome::Handled);
+    }
+    // 縮小・同寸。縮小ぶんの末尾を解除する。MAP_SHARED の書き戻しは
+    // 行わない近似(対象は稀で、縮小自体は正しく効く)。
+    if new_count <= old_count {
+        if new_count < old_count {
+            let tail = old_addr + new_count * PAGE_SIZE;
+            env.backend.mem.unmap(VirtAddr(tail), old_count - new_count);
+        }
+        set64(env, Gpr(0), if new_count == 0 { 0 } else { old_addr });
+        return Some(TrapOutcome::Handled);
+    }
+    let ext_count = new_count - old_count;
+    let ext_base = old_addr + old_count * PAGE_SIZE;
+    // その場拡張: 連続する空きがあれば許可を引き継いで伸ばす。
+    let mut free = true;
+    for i in 0..ext_count {
+        if env.backend.mem.is_mapped(PageNo(ext_base / PAGE_SIZE + i)) {
+            free = false;
+            break;
+        }
+    }
+    let perms = env
+        .backend
+        .mem
+        .perms_of(first)
+        .unwrap_or(polyisa_mem::Perms(0));
+    if free {
+        if env
+            .backend
+            .mem
+            .map(VirtAddr(ext_base), ext_count, perms)
+            .is_err()
+        {
+            set64(env, Gpr(0), cx.neg(ENOMEM));
+            return Some(TrapOutcome::Handled);
+        }
+        set64(env, Gpr(0), old_addr);
+        return Some(TrapOutcome::Handled);
+    }
+    if flags & MREMAP_MAYMOVE == 0 {
+        set64(env, Gpr(0), cx.neg(ENOMEM));
+        return Some(TrapOutcome::Handled);
+    }
+    // 移動。FIXED では指定番地、なければ arena から取る。移動先は空きが要る。
+    let target = if flags & MREMAP_FIXED != 0 {
+        if new_addr & (PAGE_SIZE - 1) != 0 {
+            set64(env, Gpr(0), cx.neg(EINVAL));
+            return Some(TrapOutcome::Handled);
+        }
+        new_addr
+    } else {
+        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, new_count) {
+            Some(base) => base,
+            None => {
+                set64(env, Gpr(0), cx.neg(ENOMEM));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    // 移動先の空きを検査する。旧範囲との重なりは許さない。
+    let old_end = old_addr + old_count * PAGE_SIZE;
+    let new_end = target + new_count * PAGE_SIZE;
+    if target < old_end && old_addr < new_end {
+        set64(env, Gpr(0), cx.neg(EINVAL));
+        return Some(TrapOutcome::Handled);
+    }
+    for i in 0..new_count {
+        if env.backend.mem.is_mapped(PageNo(target / PAGE_SIZE + i)) {
+            set64(env, Gpr(0), cx.neg(ENOMEM));
+            return Some(TrapOutcome::Handled);
+        }
+    }
+    env.backend
+        .mem
+        .move_range(VirtAddr(old_addr), old_count, VirtAddr(target));
+    // 拡張ぶんはゼロページで写像する。
+    let grow_at = target + old_count * PAGE_SIZE;
+    if env
+        .backend
+        .mem
+        .map(VirtAddr(grow_at), ext_count, perms)
+        .is_err()
+    {
+        set64(env, Gpr(0), cx.neg(ENOMEM));
+        return Some(TrapOutcome::Handled);
+    }
+    set64(env, Gpr(0), target);
+    Some(TrapOutcome::Handled)
 }
 
 fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

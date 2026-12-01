@@ -684,6 +684,36 @@ impl AddressSpace {
         self.invalidate_tlb_exec(had_code);
     }
 
+    /// ページの許可を返す。未写像は None。mremap の拡張が引き継ぐ。
+    #[must_use]
+    pub fn perms_of(&self, no: PageNo) -> Option<Perms> {
+        self.pages.get(&no).map(|e| e.perms)
+    }
+
+    /// 範囲の写像を新しいベースへ移す（mremap の移動）。移動元に無い
+    /// ページは移さず、移動先は空いていること。フレームは共有されるので
+    /// 内容のコピーは起こらず、lazy ページの裏付けもそのまま引き継ぐ。
+    pub fn move_range(&mut self, old_base: VirtAddr, count: u64, new_base: VirtAddr) {
+        let mut moved = Vec::new();
+        let mut had_code = false;
+        for i in 0..count {
+            let no = PageNo(old_base.0 / PAGE_SIZE + i);
+            if let Some(e) = self.pages.remove(&no) {
+                if e.perms.contains(Perms::X) || e.frame.has_code {
+                    had_code = true;
+                }
+                moved.push((i, e));
+            }
+        }
+        for (i, e) in moved {
+            self.pages.insert(PageNo(new_base.0 / PAGE_SIZE + i), e);
+        }
+        // 移動元と移動先の両方で TLB を無効化する。move は稀なので
+        // 粗く全無効化する。
+        self.invalidate_tlb_exec(true);
+        let _ = had_code;
+    }
+
     /// 写像済み範囲の許可を変える（mprotect 相当）。範囲はページ境界に
     /// 整列しているとする。未写像のページがあれば `PageFault` で失敗し、
     /// そのページより前の変更は残る。OS パーソナリティの mprotect 実装と、
