@@ -11,7 +11,7 @@ import re
 import sys
 from collections import Counter
 
-RESULT_RE = re.compile(r"^test (\S+) .* \.\.\. (ok|FAILED|ignored)", re.M)
+RESULT_RE = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)", re.M)
 SUMMARY_RE = re.compile(
     r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
 
@@ -50,8 +50,8 @@ def main():
             emu_tests[k] = v
         emu_summaries += s
     report("emulated", emu_tests, emu_summaries)
-    base_ids = Counter(base_t)
-    emu_ids = Counter(emu_tests)
+    base_ids = Counter(base_t.keys())
+    emu_ids = Counter(emu_tests.keys())
     missing = base_ids - emu_ids
     extra = emu_ids - base_ids
     print(f"missing(emu に無い): {sum(missing.values())} extra: {sum(extra.values())}")

@@ -13,6 +13,19 @@ ROOT=$PWD
 OUTDIR=${1:?outdir}; JOBS=${2:-4}; shift 2 2>/dev/null || shift 1
 [ -z "$JOBS" ] && JOBS=4
 mkdir -p "$OUTDIR"
+
+# バイナリ stem → crate root の対応表を毎回生成(cargo test は crate root で走る)
+mkdir -p "$ROOT/.local/selftest"
+cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+out={}
+for p in d['packages']:
+    for t in p['targets']:
+        if 'test' in t['kind'] or t['kind']==['lib']:
+            out[t['name'].replace('-','_')]=p['manifest_path'].rsplit('/',1)[0]
+json.dump(out,open('$ROOT/.local/selftest/binary-cwd.json','w'))
+" 2>/dev/null || echo '[shard-run] warn: binary-cwd.json の生成に失敗(既存を使う)' 
 CPU='x86:,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+movbe'
 CLI=$ROOT/target/release/polyisa-cli
 
@@ -25,14 +38,31 @@ MAX_JOBS_MEM=$(( TOTAL_MEM_GIB / RSS_PER_JOB_GIB ))
 [ "$JOBS" -lt 1 ] && JOBS=1
 echo "[shard-run] jobs=$JOBS (mem cap $MAX_JOBS_MEM, total ${TOTAL_MEM_GIB}GiB)"
 
+# バイナリ stem から crate root を引く(cargo test は crate root が cwd)。
+# 対応がなければ repo root のままにする。
+cwddir() {
+  python3 - "$1" "$ROOT/.local/selftest/binary-cwd.json" <<'PYEND'
+import json, os, re, sys
+stem = re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(sys.argv[1]))
+try:
+    m = json.load(open(sys.argv[2]))
+    print(m.get(stem, ""))
+except Exception:
+    print("")
+PYEND
+}
+
 runone() {
   local bin=$1
   local name
   name=$(basename "$bin")
   [ -f "$OUTDIR/$name.rc" ] && return 0  # 再開対応
-  POLYISA_JIT=1 timeout "${SHARD_TIMEOUT:-1800}" "$CLI" run --cpu "$CPU" \
+  local cwd
+  cwd=$(cwddir "$bin")
+  [ -z "$cwd" ] && cwd=$ROOT
+  ( cd "$cwd" && POLYISA_JIT=1 timeout "${SHARD_TIMEOUT:-1800}" "$CLI" run --cpu "$CPU" \
     --env HOME=/tmp --env PATH=/usr/bin:/bin \
-    "$bin" > "$OUTDIR/$name.log" 2>&1
+    "$bin" ) > "$OUTDIR/$name.log" 2>&1
   echo "rc=$?" > "$OUTDIR/$name.rc"
 }
 export -f runone 2>/dev/null || true
