@@ -104,6 +104,7 @@ pub const GETRUSAGE: u64 = 98;
 pub const FACCESSAT2: u64 = 439;
 pub const EXECVE: u64 = 59;
 pub const WAIT4: u64 = 61;
+pub const WAITID: u64 = 247;
 pub const KILL: u64 = 62;
 pub const SETPGID: u64 = 109;
 pub const SETSID: u64 = 112;

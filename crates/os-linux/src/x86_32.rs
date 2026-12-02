@@ -102,6 +102,7 @@ pub const FSTATFS64: u64 = 269;
 pub const CLONE: u64 = 120;
 pub const EXECVE: u64 = 11;
 pub const WAIT4: u64 = 114;
+pub const WAITID: u64 = 284;
 pub const PIPE2: u64 = 331;
 pub const SETPGID: u64 = 57;
 pub const GETPGID: u64 = 132;
