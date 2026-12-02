@@ -262,8 +262,15 @@ fn code_write(ctx: *mut RtCtx, addr: u64) {
 static RT_COUNTS: std::sync::Mutex<Option<std::collections::HashMap<&'static str, u64>>> =
     std::sync::Mutex::new(None);
 
+/// POLYISA_RT_COUNT の有効化判定。rt helper は実行中に数百万回
+/// 呼ばれるため、環境変数の走査を毎回行わず一度だけ確かめる。
+fn rt_count_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_RT_COUNT").is_some())
+}
+
 fn rt_count(name: &'static str) {
-    if std::env::var_os("POLYISA_RT_COUNT").is_none() {
+    if !rt_count_enabled() {
         return;
     }
     let mut g = RT_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -375,7 +382,7 @@ rt!(
 rt!(
     rt_alu(_ctx, bb, op: u64, w: u64, a: *const u128, b2: *const u128, out: *mut u128) -> u64,
     {
-        if std::env::var_os("POLYISA_RT_COUNT").is_some() {
+        if rt_count_enabled() {
             // op 別の内訳。文字列を使い回すため静止表で引く。
             static NAMES: [&str; 24] = [
                 "alu_add",

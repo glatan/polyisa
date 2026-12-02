@@ -103,6 +103,18 @@ impl ElfSys for polyisa_os_semihost::SemiA32 {
 /// AArch64 を振り分ける。
 /// 番号表の出典は各 `run_elf_*` 側にある。RV32 を含むそれ以外の組み合わせは
 /// 未対応として拒否する（従来の `run_elf` も RV32 を受け付けない）。
+/// POLYISA_JIT の有効判定。変数の存在ではなく値を見る: 未設定・
+/// 空・"0" は無効、それ以外は有効。以前は存在だけで判定していて
+/// `POLYISA_JIT=0` でも JIT が有効になり、interpreter との比較
+/// 計測が全て JIT 同士になっていた。
+#[must_use]
+pub fn jit_enabled() -> bool {
+    match std::env::var_os("POLYISA_JIT") {
+        Some(v) => !v.is_empty() && v != "0",
+        None => false,
+    }
+}
+
 pub fn run_path(path: &str, argv: &[String]) -> Result<u64, String> {
     run_path_with(path, argv, None)
 }

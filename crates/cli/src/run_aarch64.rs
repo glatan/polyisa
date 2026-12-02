@@ -628,7 +628,11 @@ pub fn run_elf_aarch64_root(
     let mut sys = polyisa_os_linux::aarch64::sys::Linux::default();
     // JIT は `POLYISA_JIT` 指定時のみ opt-in。既定はインタプリタ。
     let mut jit_owned = polyisa_jit::Jit::new();
-    let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
+    let jit = if crate::jit_enabled() {
+        Some(&mut jit_owned)
+    } else {
+        None
+    };
     run_elf_aarch64_impl(path, argv, sel, &mut sys, root, jit)
 }
 
@@ -678,7 +682,11 @@ pub fn run_elf_aarch64_semi(
 ) -> Result<u64, String> {
     // JIT は `POLYISA_JIT` 指定時のみ opt-in（linux 経路と同じ）。
     let mut jit_owned = polyisa_jit::Jit::new();
-    let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
+    let jit = if crate::jit_enabled() {
+        Some(&mut jit_owned)
+    } else {
+        None
+    };
     run_elf_aarch64_impl(path, argv, sel, semi, root, jit)
 }
 

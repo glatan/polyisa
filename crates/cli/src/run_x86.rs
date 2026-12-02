@@ -18,6 +18,23 @@ use polyisa_guest_x86::{Insn, decode_model_ex};
 
 pub use polyisa_engine::run::{Outcome, TrapHandler, TrapOutcome};
 
+/// 実行ファイルのパスを絶対パスにする。/proc/self/exe の readlink は
+/// Linux では常に絶対パスを返し、glibc の `_dl_get_origin` は先頭が
+/// '/' であることを前提にする。symlink も実 Linux と同じく解決する。
+/// 解決に失敗したときだけ cwd との結合に落ちる。
+fn absolutize_exe_path(prog: &str) -> String {
+    if let Ok(p) = std::fs::canonicalize(prog) {
+        return p.to_string_lossy().into_owned();
+    }
+    if prog.starts_with('/') {
+        return prog.to_string();
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => cwd.join(prog).to_string_lossy().into_owned(),
+        Err(_) => prog.to_string(),
+    }
+}
+
 fn acc_fetch() -> Access {
     Access {
         endian: Endian::Le,
@@ -12162,6 +12179,18 @@ fn amx_tile_exec(
 }
 /// オペコード表経路の 1 命令。表に無いか `dispatch_map` が未対応なら `None`
 /// で呼び出し側が従来経路に下りる。
+/// interp 経路の区間計測（rdtsc。POLYISA_JIT_PROF 指定時のみ）。
+/// JIT 側の prof と同じ単位で揃え、backend 比較を可能にする。
+static PROF_X86_DECODE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static PROF_X86_STEP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static PROF_X86_AFTERSTEP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// interp 区間計測の有効化判定（POLYISA_JIT_PROF に揃える）。
+fn x86_prof() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
+}
+
 fn step_x86_map(
     env: &mut BareEnv,
     sys: &mut dyn TrapHandler,
@@ -12184,6 +12213,8 @@ fn step_x86_map(
     };
     let mut buf = [0u8; 15];
     let mut n = 0usize;
+    let prof = x86_prof();
+    let ft0 = if prof { host_tsc() } else { 0 };
     while n < 15 {
         // 実モードでは IP が 16 ビットで折り返す（命令が IP=FFFF を跨ぐ）。
         // cs*16+ip が 20 ビットを超えるときも addr_mask で折り返す。
@@ -12201,6 +12232,12 @@ fn step_x86_map(
             break;
         }
         n += 1;
+    }
+    if prof {
+        PROF_X86_DECODE.fetch_add(
+            host_tsc().wrapping_sub(ft0),
+            core::sync::atomic::Ordering::Relaxed,
+        );
     }
     let opd = match mode {
         16 => polyisa_guest_x86::MODE_OPD_O16,
@@ -12445,6 +12482,25 @@ fn step_x86(
     feats: u128,
     hist: &mut std::collections::VecDeque<(u32, String)>,
 ) -> Result<(), Outcome> {
+    let prof = x86_prof();
+    let t0 = if prof { host_tsc() } else { 0 };
+    let r = step_x86_inner(env, sys, mode, feats, hist);
+    if prof {
+        PROF_X86_STEP.fetch_add(
+            host_tsc().wrapping_sub(t0),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    r
+}
+
+fn step_x86_inner(
+    env: &mut BareEnv,
+    sys: &mut dyn TrapHandler,
+    mode: u8,
+    feats: u128,
+    hist: &mut std::collections::VecDeque<(u32, String)>,
+) -> Result<(), Outcome> {
     let is64 = mode == 64;
     let pc = eip_of(env) as u64;
     trace_insn(pc);
@@ -12479,7 +12535,16 @@ fn step_x86_legacy(
     hist: &mut std::collections::VecDeque<(u32, String)>,
 ) -> Result<(), Outcome> {
     let pc = eip_of(env) as u64;
-    let d = decode_x86(&env.backend.mem, pc, is64, feats, hist)?;
+    let prof = x86_prof();
+    let dt0 = if prof { host_tsc() } else { 0 };
+    let d = decode_x86(&env.backend.mem, pc, is64, feats, hist);
+    if prof {
+        PROF_X86_DECODE.fetch_add(
+            host_tsc().wrapping_sub(dt0),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    let d = d?;
     let DecodedX86 {
         insn,
         word,
@@ -12603,7 +12668,16 @@ fn x86_post_step(
             });
         }
     }
-    sys.after_step(env);
+    if x86_prof() {
+        let t0 = host_tsc();
+        sys.after_step(env);
+        PROF_X86_AFTERSTEP.fetch_add(
+            host_tsc().wrapping_sub(t0),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+    } else {
+        sys.after_step(env);
+    }
     if let Some(code) = sys.take_async_exit()
         && !sys.take_exit(env, code)
     {
@@ -20930,7 +21004,7 @@ fn run_image_x86_64_impl(
     }
     image_end += main_bias;
     sys.init_brk(image_end);
-    sys.exe_path = prog.to_string();
+    sys.exe_path = absolutize_exe_path(prog);
     let top = 0x7fff_0000u64;
     let mut arg_bytes = vec![prog.as_bytes().to_vec()];
     for a in argv {
@@ -21272,6 +21346,19 @@ fn run_image_x86_64_impl(
             let (lp, lb) = polyisa_mem::lazy_fill_counts();
             eprintln!("stats: mem reads={r} writes={w} tlb_hits={th} tlb_misses={tm}");
             eprintln!("stats: lazy_fill pages={lp} bytes={lb}");
+            let (fl, flb, fa, ff) = polyisa_mem::frame_counts();
+            eprintln!("stats: frames live={fl} live_bytes={flb} allocs={fa} frees={ff}");
+            if x86_prof() {
+                eprintln!(
+                    "stats: x86_interp_ticks step={} decode={} afterstep={}",
+                    PROF_X86_STEP.load(core::sync::atomic::Ordering::Relaxed),
+                    PROF_X86_DECODE.load(core::sync::atomic::Ordering::Relaxed),
+                    PROF_X86_AFTERSTEP.load(core::sync::atomic::Ordering::Relaxed),
+                );
+            }
+            if let Some(hwm) = peak_rss_bytes() {
+                eprintln!("stats: peak_rss_bytes={hwm}");
+            }
             eprintln!("stats: syscall_time={:?}", sys.syscall_time);
         }
         if let Some(agg) = &sys.agg {
@@ -21286,6 +21373,24 @@ fn run_image_x86_64_impl(
             );
             let total: u64 = a.syscalls.values().sum();
             eprintln!("stats: agg syscalls total={total}");
+            let mut tv: Vec<(u64, std::time::Duration)> =
+                a.syscall_time_by_nr.iter().map(|(k, v)| (*k, *v)).collect();
+            tv.sort_by_key(|(_, d)| core::cmp::Reverse(*d));
+            for (nr, d) in tv.iter().take(10) {
+                let nm = polyisa_os_linux::syscall_name(
+                    if x32 {
+                        polyisa_os_linux::GuestAbi::X32Linux
+                    } else {
+                        polyisa_os_linux::GuestAbi::X86_64Linux
+                    },
+                    *nr,
+                );
+                let cnt = a.syscalls.get(nr).copied().unwrap_or(0);
+                eprintln!(
+                    "stats: agg syscall_time {}({nr})={d:?} n={cnt}",
+                    nm.unwrap_or("?")
+                );
+            }
         }
         if let Some(counts) = &sys.syscall_counts {
             let total: u64 = counts.values().sum();
@@ -21464,7 +21569,11 @@ pub fn run_elf_x86_64_root_env(
     }
     // JIT は `POLYISA_JIT` 指定時のみ opt-in。既定はインタプリタ。
     let mut jit_owned = polyisa_jit::Jit::new();
-    let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
+    let jit = if crate::jit_enabled() {
+        Some(&mut jit_owned)
+    } else {
+        None
+    };
     run_image_x86_64_sel_env(&bytes, path, argv, envp, &mut sys, sel, jit)
 }
 
@@ -22026,6 +22135,18 @@ impl polyisa_jit::Translate for X86Tx {
 
 /// `polyisa_jit::host_tsc` の別名（unsafe を cli に持ち込まない）。
 #[inline]
+/// /proc/self/status の VmHWM（ピーク RSS）。linux ホスト以外は None。
+fn peak_rss_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let kb: u64 = rest.trim().strip_suffix("kB")?.trim().parse().ok()?;
+            return Some(kb * 1024);
+        }
+    }
+    None
+}
+
 fn host_tsc() -> u64 {
     polyisa_jit::host_tsc()
 }
@@ -23286,7 +23407,7 @@ mod tests {
             }
         }
         sys.init_brk(image_end);
-        sys.exe_path = prog.to_string();
+        sys.exe_path = absolutize_exe_path(prog);
         let top = 0x7fff_0000u64;
         let mut arg_bytes = vec![prog.as_bytes().to_vec()];
         for a in argv {

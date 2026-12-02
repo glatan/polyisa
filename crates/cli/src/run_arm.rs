@@ -267,7 +267,11 @@ pub fn run_elf_arm_sel(
     let mut sys = polyisa_os_linux::arm::sys::Linux::new();
     // JIT は `POLYISA_JIT` 指定時のみ opt-in。既定はインタプリタ。
     let mut jit_owned = polyisa_jit::Jit::new();
-    let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
+    let jit = if crate::jit_enabled() {
+        Some(&mut jit_owned)
+    } else {
+        None
+    };
     run_elf_arm_impl(path, argv, sel, &mut sys, jit)
 }
 
@@ -303,7 +307,11 @@ pub fn run_elf_arm_semi(
 ) -> Result<u64, String> {
     // JIT は `POLYISA_JIT` 指定時のみ opt-in（linux 経路と同じ）。
     let mut jit_owned = polyisa_jit::Jit::new();
-    let jit = std::env::var_os("POLYISA_JIT").map(|_| &mut jit_owned);
+    let jit = if crate::jit_enabled() {
+        Some(&mut jit_owned)
+    } else {
+        None
+    };
     run_elf_arm_impl(path, argv, sel, semi, jit)
 }
 

@@ -23,6 +23,42 @@ static TLB_MISSES: AtomicU64 = AtomicU64::new(0);
 static LAZY_FILL_PAGES: AtomicU64 = AtomicU64::new(0);
 static LAZY_FILL_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// 実体化済みフレームの生存量（POLYISA_STATS のメモリ消費分解）。
+/// `Real` の Vec が作られるたびに増え、FrameData の drop で減る。
+/// lazy ページは fill の時点で数える（Vec の確保点）。生存バイト数
+/// と host RSS の比較で fragmentation と論理リークを分ける。
+static FRAME_LIVE: AtomicU64 = AtomicU64::new(0);
+static FRAME_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+/// 累積の確保・解放回数（churn の診断）。
+static FRAME_ALLOCS: AtomicU64 = AtomicU64::new(0);
+static FRAME_FREES: AtomicU64 = AtomicU64::new(0);
+
+/// 実体フレームの確保を帳簿に記す。
+fn frame_alloc(bytes: u64) {
+    FRAME_LIVE.fetch_add(1, Ordering::Relaxed);
+    FRAME_LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+    FRAME_ALLOCS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// 実体フレームの解放を帳簿に記す。
+fn frame_free(bytes: u64) {
+    FRAME_LIVE.fetch_sub(1, Ordering::Relaxed);
+    FRAME_LIVE_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+    FRAME_FREES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// フレームの生存量と累積 churn を返す（診断用）。
+/// (live, live_bytes, allocs, frees)。
+#[must_use]
+pub fn frame_counts() -> (u64, u64, u64, u64) {
+    (
+        FRAME_LIVE.load(Ordering::Relaxed),
+        FRAME_LIVE_BYTES.load(Ordering::Relaxed),
+        FRAME_ALLOCS.load(Ordering::Relaxed),
+        FRAME_FREES.load(Ordering::Relaxed),
+    )
+}
+
 /// read/write に費やした時間の総数（ナノ秒。POLYISA_JIT_PROF 指定時
 /// だけ計測）。read は fetch・IR 解釈・rt の低速経路・OS パーソナリ
 /// ティのコピーを全部含む包括量で、JIT 側の成分とは重複して数えら
@@ -32,6 +68,7 @@ static MEM_READ_NS: AtomicU64 = AtomicU64::new(0);
 static MEM_WRITE_NS: AtomicU64 = AtomicU64::new(0);
 
 /// read/write の累積時間を返す（POLYISA_JIT_PROF の診断用）。
+/// 計測 overhead を含む上限値（`prof_now` のコメント）。
 #[must_use]
 pub fn mem_access_time() -> (std::time::Duration, std::time::Duration) {
     (
@@ -44,6 +81,16 @@ pub fn mem_access_time() -> (std::time::Duration, std::time::Duration) {
 fn mem_prof() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var_os("POLYISA_JIT_PROF").is_some())
+}
+
+/// 区間計測の時刻源。`Instant::now` は vDSO 経由で 1 回 20ns 以上
+/// かかり、アクセスごとに 2 回挟むと計測自体が mem 時間を倍程度に
+/// 歪める点に注意（MEM_*_NS は実コストに計測 overhead を含む上限値
+/// として読む）。rdtsc は x86-64 専用で mem は host アーキテクチャ
+/// 非依存の規則（devtool の cfg 検査）なので使えない。
+#[inline]
+fn prof_now() -> std::time::Instant {
+    std::time::Instant::now()
 }
 
 /// lazy fill の累計（ページ数, 読み出しバイト数）。診断用。
@@ -191,16 +238,44 @@ enum FrameData {
 impl Clone for FrameData {
     fn clone(&self) -> Self {
         match self {
-            Self::Real(v) => Self::Real(v.clone()),
+            Self::Real(v) => {
+                let v = v.clone();
+                frame_alloc(v.len() as u64);
+                Self::Real(v)
+            }
             Self::Lazy {
                 backing,
                 bytes,
                 faulted,
-            } => Self::Lazy {
-                backing: backing.clone(),
-                bytes: bytes.clone(),
-                faulted: std::sync::atomic::AtomicBool::new(faulted.load(Ordering::Relaxed)),
-            },
+            } => {
+                // OnceLock の複製は初期化済みなら中の Vec を写す
+                // （新しい確保）。生存量の帳簿に乗せる。
+                let bytes = bytes.clone();
+                if bytes.get().is_some() {
+                    frame_alloc(PAGE_SIZE);
+                }
+                Self::Lazy {
+                    backing: backing.clone(),
+                    bytes,
+                    faulted: std::sync::atomic::AtomicBool::new(faulted.load(Ordering::Relaxed)),
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FrameData {
+    fn drop(&mut self) {
+        match self {
+            Self::Real(v) => frame_free(v.len() as u64),
+            // fill 済みの lazy は Vec を抱えている。take 済み
+            // （ensure_real で実体を移した）なら確保は移動していて
+            // ここでは減らさない。
+            Self::Lazy { bytes, .. } => {
+                if bytes.get().is_some() {
+                    frame_free(PAGE_SIZE);
+                }
+            }
         }
     }
 }
@@ -238,6 +313,7 @@ fn fill_page(backing: &FileBacking, faulted: &std::sync::atomic::AtomicBool) -> 
         }
     }
     LAZY_FILL_PAGES.fetch_add(1, Ordering::Relaxed);
+    frame_alloc(PAGE_SIZE);
     v
 }
 
@@ -259,6 +335,7 @@ impl PageFrame {
     /// ゼロ埋めのフレームを作る。
     #[must_use]
     pub fn zeroed() -> Self {
+        frame_alloc(PAGE_SIZE);
         Self {
             data: Arc::new(FrameData::Real(vec![0u8; PAGE_SIZE as usize])),
             has_code: false,
@@ -271,9 +348,10 @@ impl PageFrame {
     /// の対象にはならない。書き込みは `make_mut` の COW で私物化される。
     fn shared_zero() -> Self {
         static ZERO: std::sync::OnceLock<Arc<FrameData>> = std::sync::OnceLock::new();
-        let data = Arc::clone(
-            ZERO.get_or_init(|| Arc::new(FrameData::Real(vec![0u8; PAGE_SIZE as usize]))),
-        );
+        let data = Arc::clone(ZERO.get_or_init(|| {
+            frame_alloc(PAGE_SIZE);
+            Arc::new(FrameData::Real(vec![0u8; PAGE_SIZE as usize]))
+        }));
         Self {
             data,
             has_code: false,
@@ -300,6 +378,7 @@ impl PageFrame {
         if bytes.len() != PAGE_SIZE as usize {
             return None;
         }
+        frame_alloc(PAGE_SIZE);
         Some(Self {
             data: Arc::new(FrameData::Real(bytes.to_vec())),
             has_code: false,
@@ -367,6 +446,7 @@ impl PageFrame {
             }
         }
         let v = self.as_slice().to_vec();
+        frame_alloc(v.len() as u64);
         self.data = Arc::new(FrameData::Real(v));
     }
 
@@ -755,7 +835,7 @@ impl AddressSpace {
     pub fn read(&self, addr: VirtAddr, buf: &mut [u8], acc: Access) -> Result<(), MemError> {
         MEM_READS.fetch_add(1, Ordering::Relaxed);
         if mem_prof() {
-            let t0 = std::time::Instant::now();
+            let t0 = prof_now();
             let r = self.read_body(addr, buf, acc);
             MEM_READ_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
             return r;
@@ -838,7 +918,7 @@ impl AddressSpace {
     pub fn write(&mut self, addr: VirtAddr, buf: &[u8]) -> Result<(), MemError> {
         MEM_WRITES.fetch_add(1, Ordering::Relaxed);
         if mem_prof() {
-            let t0 = std::time::Instant::now();
+            let t0 = prof_now();
             let r = self.write_body(addr, buf);
             MEM_WRITE_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
             return r;

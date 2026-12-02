@@ -77,6 +77,9 @@ pub struct AggStats {
     pub mmap_copy_bytes: u64,
     /// mmap 処理の累積時間。
     pub mmap_time: std::time::Duration,
+    /// syscall 番号 → 処理時間の累積。fork/exec/exit/mmap 等の
+    /// 重い syscall の分解を回数だけでなく時間で見るため。
+    pub syscall_time_by_nr: std::collections::BTreeMap<u64, std::time::Duration>,
 }
 
 /// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
@@ -9495,7 +9498,12 @@ impl TrapHandler for Linux {
             let e = t.elapsed();
             self.syscall_time += e;
             if let Some(agg) = &self.agg {
-                agg.borrow_mut().syscall_time += e;
+                let nr = get64(env, Gpr(0));
+                let mut a = agg.borrow_mut();
+                a.syscall_time += e;
+                *a.syscall_time_by_nr
+                    .entry(nr)
+                    .or_insert(std::time::Duration::ZERO) += e;
             }
         }
         out
