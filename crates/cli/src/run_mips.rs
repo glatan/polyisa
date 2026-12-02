@@ -2005,7 +2005,7 @@ mod tests {
         be32(&mut file, 60, 0x1000);
         be32(&mut file, 68, 12);
         be32(&mut file, 72, 12);
-        be32(&mut file, 76, 5);
+        be32(&mut file, 76, 7);
         be32(&mut file, 80, 0x1000);
         for word in code {
             file.extend(word.to_be_bytes());
@@ -2042,7 +2042,7 @@ mod tests {
         be32(&mut file, 60, 0x1000);
         be32(&mut file, 68, (code.len() * 4) as u32);
         be32(&mut file, 72, memsz);
-        be32(&mut file, 76, 5);
+        be32(&mut file, 76, 7);
         be32(&mut file, 80, 0x1000);
         for (i, word) in code.iter().enumerate() {
             be32(&mut file, 84 + i * 4, *word);
