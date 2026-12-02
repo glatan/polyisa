@@ -3975,10 +3975,14 @@ fn mmap_arena_alloc(mmap_base: &mut u64, env: &BareEnv, is64: bool, count: u64) 
     // x86-64 の arena 上限。rustc 級の大型プロセスは 2GiB 幅の
     // 旧上限（0x1_0000_0000）を使い切って mmap が ENOMEM になるため、
     // ユーザー空間の canonical 域より手前まで拡げる。
-    let arena_limit = if is64 {
-        0x7fff_0000_0000u64
+    // プロセスの実効アドレス幅（addr_mask）でも絞る。x32 相当の
+    // 狭い空間ではそちらが効く。
+    let hard = if is64 { 0x7fff_0000_0000u64 } else { u64::MAX };
+    let mask_limit = env.backend.addr_mask.wrapping_add(1);
+    let arena_limit = if mask_limit == 0 {
+        hard
     } else {
-        env.backend.addr_mask.wrapping_add(1)
+        hard.min(mask_limit)
     };
     let start = *mmap_base;
     let mut base = crate::x86::find_free_run(env, start, count);
@@ -10066,12 +10070,12 @@ mod tests {
         set64(&mut env, Gpr(9), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0x8000_0000);
-        // 空間の末尾を跨ぐ割り当ては ENOMEM。
+        // bump カーソルが末尾に達しても、低位に空きがあれば再利用する。
         sys.mmap_base = 0xffff_f000;
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(6), 0x2000);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(ENOMEM));
+        assert_eq!(get64(&mut env, Gpr(0)), 0x8000_1000);
     }
 
     #[test]
