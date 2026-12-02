@@ -6024,7 +6024,10 @@ fn sys_statx(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     let path_bytes = crate::x86::guest_c_string(env, path_addr).unwrap_or_default();
     let is_empty = path_bytes.is_empty();
     let is_relative = !path_bytes.starts_with('/');
-    if cx.is_at_fdcwd(dirfd) && !is_relative {
+    // AT_FDCWD の相対パスは cwd 相対で解決するのが Linux の規約。
+    // fd 解決に流すと AT_FDCWD(-100) を fd 番号と誤認して EBADF になる。
+    let fd_stat = is_empty && flags & AT_EMPTY_PATH != 0;
+    if cx.is_at_fdcwd(dirfd) && !fd_stat {
         sys.ensure_cwd();
         let root = sys.guest_root.clone();
         let cwd = sys.cwd.clone();

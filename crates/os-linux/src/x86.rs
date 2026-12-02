@@ -500,7 +500,7 @@ pub fn sys_access(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Opti
 }
 pub fn sys_faccessat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // faccessat(dirfd, path, mode)。AT_FDCWD のみ、存在確認のみ行う.
-    let (dirfd, path_addr) = if cx.is64 {
+    let (_dirfd, path_addr) = if cx.is64 {
         (get64(env, Gpr(7)), get64(env, Gpr(6)))
     } else {
         (
@@ -508,10 +508,6 @@ pub fn sys_faccessat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> O
             u64::from(env.backend.get(Gpr(1).state())),
         )
     };
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
@@ -693,11 +689,7 @@ pub fn sys_mkdir(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Optio
 }
 pub fn sys_mkdirat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // mkdirat(dirfd, path, mode)。AT_FDCWD の相対パスは作業ディレクトリから作る。
-    let (dirfd, path_addr) = (get64(env, cx.r_a), get64(env, cx.r_b));
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
+    let (_dirfd, path_addr) = (get64(env, cx.r_a), get64(env, cx.r_b));
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
@@ -1650,13 +1642,9 @@ pub fn sys_newfstatat(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    let dirfd = get64(env, cx.r_a);
+    let _dirfd = get64(env, cx.r_a);
     let path_addr = get64(env, cx.r_b);
     let stat_addr = get64(env, cx.r_c);
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
@@ -1738,14 +1726,10 @@ pub fn sys_statx_impl(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    let dirfd = get64(env, cx.r_a);
+    let _dirfd = get64(env, cx.r_a);
     let path_addr = get64(env, cx.r_b);
     let flags = get64(env, cx.r_c);
     let buf = get64(env, cx.r_e);
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
@@ -2343,7 +2327,7 @@ pub fn sys_readlinkat(
 ) -> Option<TrapOutcome> {
     // readlinkat(dirfd, pathname, buf, bufsiz)。AT_FDCWD+絶対パスのみ.
     // ホストの read_link に直結し、切詰めて返す（NUL 終端なし）。
-    let (dirfd, path_addr, buf, bufsiz) = if cx.is64 {
+    let (_dirfd, path_addr, buf, bufsiz) = if cx.is64 {
         (
             get64(env, Gpr(7)),
             get64(env, Gpr(6)),
@@ -2358,10 +2342,6 @@ pub fn sys_readlinkat(
             u64::from(env.backend.get(Gpr(6).state())),
         )
     };
-    if !cx.is_at_fdcwd(dirfd) {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     if bufsiz == 0 {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
