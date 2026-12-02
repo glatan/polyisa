@@ -5541,12 +5541,17 @@ fn read_timespec(sys: &Linux, env: &mut BareEnv, ptr: u64) -> Option<(i64, i64)>
 /// REALTIME は MONOTONIC と同じ速さで進み、差は基底 946688400 秒で一定。
 fn realtime_to_waitclock(sys: &mut Linux, rt_ns: i128) -> u64 {
     const REALTIME_BASE_NS: i128 = 946_688_400 * 1_000_000_000;
-    let mono_target = rt_ns - REALTIME_BASE_NS;
+    mono_to_waitclock(sys, rt_ns - REALTIME_BASE_NS)
+}
+
+/// MONOTONIC(mono_start 起点)の絶対時刻 ns を wait 時計の期限へ換算する。
+/// 二つの時計は同じ速さで進み、起点 inst の差だけずれるので一度だけ補正する。
+fn mono_to_waitclock(sys: &mut Linux, mono_ns_abs: i128) -> u64 {
     let now = sys.mono_ns();
     let report_start = *sys.mono_start.get_or_insert_with(std::time::Instant::now);
     let report_now = report_start.elapsed().as_nanos() as i128;
     let offset = now as i128 - report_now;
-    (mono_target + offset).max(0) as u64
+    (mono_ns_abs + offset).max(0) as u64
 }
 
 /// futex。WAIT/WAKE に加えてタイムアウトと WAIT/WAKE_BITSET を持つ。
@@ -5636,7 +5641,17 @@ fn sys_futex(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
                 let ns = (sec as i128) * 1_000_000_000 + nsec as i128;
                 let absolute = op == FUTEX_WAIT_BITSET || clock_rt;
                 if absolute {
-                    Some(realtime_to_waitclock(sys, ns))
+                    // FUTEX_WAIT_BITSET の絶対時刻は CLOCK_REALTIME フラグが
+                    // なければ CLOCK_MONOTONIC 基準(futex(2))。Rust std の
+                    // parker は MONOTONIC 絶対時刻で眠るので、REALTIME へ
+                    // 誤読すると期限が基底分だけ過去へ倒れて即時 ETIMEDOUT
+                    // の spin になる(emu 内 mpsc recv_timeout が5秒間
+                    // CPU を回し続けた原因)。
+                    if clock_rt {
+                        Some(realtime_to_waitclock(sys, ns))
+                    } else {
+                        Some(mono_to_waitclock(sys, ns))
+                    }
                 } else {
                     if sec < 0 {
                         set64(env, Gpr(0), cx.neg(EINVAL));
