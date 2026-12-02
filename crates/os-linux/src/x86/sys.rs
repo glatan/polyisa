@@ -1687,7 +1687,29 @@ impl Linux {
         if let Some(g) = self.mm_group {
             let mem = core::mem::take(&mut env.backend.mem);
             if mem.page_count() != 0 {
-                queue.0.borrow_mut().mms.insert(g, mem);
+                // 退出済みでグループに生存者がいないならメモリは二度と
+                // 参照されない。cargo 級の workload では rustc が何度も
+                // fork+exit し、そのたびにイメージ全体が mms に残って
+                // RSS が単調増加していた。reap ではなく exit 時点で落とす。
+                // スワップ先が同じグループのときは実メモリの引き継ぎが
+                // あるので残す必要がある。
+                let self_exited = queue
+                    .0
+                    .borrow()
+                    .meta
+                    .is_exited(polyisa_kernel::ThreadId(self.pid));
+                let needed = other.linux.mm_group == Some(g) || {
+                    let borrowed = queue.0.borrow();
+                    borrowed.parked.iter().any(|task| {
+                        task.linux.mm_group == Some(g)
+                            && !borrowed
+                                .meta
+                                .is_exited(polyisa_kernel::ThreadId(task.linux.pid))
+                    })
+                };
+                if !(self_exited && !needed) {
+                    queue.0.borrow_mut().mms.insert(g, mem);
+                }
             }
         }
         if let Some(g) = other.linux.mm_group
