@@ -1661,10 +1661,6 @@ pub fn sys_newfstatat(
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
     };
-    if !path.starts_with('/') {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     let path = match resolve_guest_path(root, cwd, &path) {
         Some(p) => guest_exe_redirect(exe_path, &p).unwrap_or(p),
         None => {
@@ -1754,10 +1750,6 @@ pub fn sys_statx_impl(
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
     };
-    if !path.starts_with('/') {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     let path = match resolve_guest_path(root, cwd, &path) {
         Some(p) => guest_exe_redirect(exe_path, &p).unwrap_or(p),
         None => {
@@ -2378,10 +2370,6 @@ pub fn sys_readlinkat(
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
     };
-    if !path.starts_with('/') {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
     // 拡張しすぎは失敗扱い.
     const MAX_READLINK: u64 = 4096;
     if bufsiz > MAX_READLINK {
