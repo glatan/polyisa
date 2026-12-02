@@ -3886,7 +3886,7 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         if hint_free {
             hint
         } else {
-            match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, count) {
+            match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64 && !cx.x32, count) {
                 Some(b) => b,
                 None => {
                     set64(env, Gpr(0), cx.neg(ENOMEM));
@@ -3895,7 +3895,7 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
             }
         }
     } else {
-        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, count) {
+        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64 && !cx.x32, count) {
             Some(b) => b,
             None => {
                 set64(env, Gpr(0), cx.neg(ENOMEM));
@@ -3971,15 +3971,23 @@ fn mmap_arena_alloc(mmap_base: &mut u64, env: &BareEnv, is64: bool, count: u64) 
         // 直上）から昇順。32ビットは従来どおり 0x4000_0000。
         *mmap_base = if is64 { 0x8000_0000 } else { 0x4000_0000 };
     }
-    let base = crate::x86::find_free_run(env, *mmap_base, count)?;
     let aligned_len = count * PAGE_SIZE;
-    // ゲストのアドレス空間に収まる割り当てだけを返す。x86-64 は
-    // 4GiB 上限（D0）。32ビットは addr_mask の範囲。
-    if is64 && (base >= 0x1_0000_0000 || aligned_len > 0x1_0000_0000 - base) {
-        return None;
+    // x86-64 の arena 上限。rustc 級の大型プロセスは 2GiB 幅の
+    // 旧上限（0x1_0000_0000）を使い切って mmap が ENOMEM になるため、
+    // ユーザー空間の canonical 域より手前まで拡げる。
+    let arena_limit = if is64 {
+        0x7fff_0000_0000u64
+    } else {
+        env.backend.addr_mask.wrapping_add(1)
+    };
+    let start = *mmap_base;
+    let mut base = crate::x86::find_free_run(env, start, count);
+    // bump 探索が上限に達したら arena の先頭から空きを再利用する。
+    if base.is_none_or(|b| b >= arena_limit || aligned_len > arena_limit - b) {
+        base = crate::x86::find_free_run(env, if is64 { 0x8000_0000 } else { 0x4000_0000 }, count);
     }
-    let limit = env.backend.addr_mask.wrapping_add(1);
-    if limit != 0 && (base >= limit || aligned_len > limit - base) {
+    let base = base?;
+    if arena_limit != 0 && (base >= arena_limit || aligned_len > arena_limit - base) {
         return None;
     }
     *mmap_base = base + aligned_len;
@@ -6535,7 +6543,7 @@ fn sys_mremap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         }
         new_addr
     } else {
-        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64, new_count) {
+        match mmap_arena_alloc(&mut sys.mmap_base, env, cx.is64 && !cx.x32, new_count) {
             Some(base) => base,
             None => {
                 set64(env, Gpr(0), cx.neg(ENOMEM));
