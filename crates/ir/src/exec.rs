@@ -53,6 +53,10 @@ pub enum IrOutcome {
 /// 既定の次（記録した `Recorded::fall`）。
 pub fn exec<B: Concrete>(ir: &Ir, b: &mut B, fall: u64) -> IrOutcome {
     let mut vals = vec![0u128; ir.wids.len()];
+    if memprof_on() {
+        MPROF.set((u64::MAX, u64::MAX, u64::MAX, u64::MAX));
+        MEMPROF_BLKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     let mut ctrl = fall;
     match exec_ops(&ir.ops, ir, b, &mut vals, &mut ctrl) {
         Some(o) => o,
@@ -216,10 +220,13 @@ fn exec_ops<B: Concrete>(
                 acc,
                 pc,
                 next,
-            } => match load_w(b, w, vals[addr as usize] as u64, acc) {
-                Ok(v) => vals[d as usize] = v,
-                Err(e) => return Some(exit_of(e, pc, next)),
-            },
+            } => {
+                memprof(0, vals[addr as usize] as u64);
+                match load_w(b, w, vals[addr as usize] as u64, acc) {
+                    Ok(v) => vals[d as usize] = v,
+                    Err(e) => return Some(exit_of(e, pc, next)),
+                }
+            }
             Inst::Store {
                 addr,
                 v,
@@ -229,6 +236,7 @@ fn exec_ops<B: Concrete>(
                 next,
             } => {
                 let (a, x) = (vals[addr as usize] as u64, vals[v as usize]);
+                memprof(1, a);
                 if let Err(e) = store_w(b, w, a, x, acc) {
                     return Some(exit_of(e, pc, next));
                 }
@@ -634,6 +642,66 @@ thread_local! {
     pub static MEMLOG_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub static MEMLOG_PRE: std::cell::RefCell<Vec<(u64, u32, u128)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// ページ再訪計測の exec 単位の状態。exec の先頭で初期化する。
+    /// (load の直前ページ, store の直前ページ, 全アクセスの直前ページ,
+    ///  直前の mem op のページ)
+    static MPROF: std::cell::Cell<(u64, u64, u64, u64)> =
+        const { std::cell::Cell::new((u64::MAX, u64::MAX, u64::MAX, u64::MAX)) };
+}
+
+/// ページ再訪率の計測（POLYISA_MEMPROF）。exec 単位の
+/// 「ブロック内で同じページへ再アクセスする率」を数える。
+pub static MEMPROF_LD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_LD_SAME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_LD_ANY: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_LD_PREV: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_ST: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_ST_SAME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_ST_ANY: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_ST_PREV: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static MEMPROF_BLKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn memprof_on() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_MEMPROF").is_some())
+}
+
+/// `op`: 0=load, 1=store。ページ番号 `pg` が直前アクセスと
+/// 同じか3つのモデルで数える: same=同種の直前、any=全アクセスの
+/// 直前、prev=直前の mem op（1 項キャッシュのヒット率）。
+fn memprof(op: u8, addr: u64) {
+    if !memprof_on() {
+        return;
+    }
+    let pg = addr >> 12;
+    let (ld, st, any, prev) = MPROF.get();
+    use core::sync::atomic::Ordering::Relaxed as R;
+    if op == 0 {
+        MEMPROF_LD.fetch_add(1, R);
+        if pg == ld {
+            MEMPROF_LD_SAME.fetch_add(1, R);
+        }
+        if pg == any {
+            MEMPROF_LD_ANY.fetch_add(1, R);
+        }
+        if pg == prev {
+            MEMPROF_LD_PREV.fetch_add(1, R);
+        }
+        MPROF.set((pg, st, pg, pg));
+    } else {
+        MEMPROF_ST.fetch_add(1, R);
+        if pg == st {
+            MEMPROF_ST_SAME.fetch_add(1, R);
+        }
+        if pg == any {
+            MEMPROF_ST_ANY.fetch_add(1, R);
+        }
+        if pg == prev {
+            MEMPROF_ST_PREV.fetch_add(1, R);
+        }
+        MPROF.set((ld, pg, pg, pg));
+    }
 }
 
 fn memlog(op: u8, addr: u64, w: Wid, v: u128) {

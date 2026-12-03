@@ -21204,6 +21204,7 @@ fn run_image_x86_64_impl(
                 jit_sec_evicted += jit.sec_evicted();
                 jit_sec_dropped += jit.sec_dropped();
                 eprintln!("stats: jitmem {}", jit.mem_report());
+                eprintln!("stats: m6 {}", jit.m6_report());
                 eprintln!(
                     "stats: chains={} avg_len={:.2}",
                     jit.chains(),
@@ -21335,6 +21336,34 @@ fn run_image_x86_64_impl(
                 polyisa_mem::mem_access_time().0,
                 polyisa_mem::mem_access_time().1
             );
+            {
+                use core::sync::atomic::Ordering::Relaxed as R;
+                eprintln!(
+                    "stats: memfast blocks={} ld={} st={}",
+                    polyisa_jit::MEMFAST_BLOCKS.load(R),
+                    polyisa_jit::MEMFAST_LD.load(R),
+                    polyisa_jit::MEMFAST_ST.load(R),
+                );
+                eprintln!(
+                    "stats: flagfuse hit={} miss={} fail={} ticks={}",
+                    polyisa_jit::PROF_FUSE_HIT.load(R),
+                    polyisa_jit::PROF_FUSE_MISS.load(R),
+                    polyisa_jit::PROF_FUSE_FAIL.load(R),
+                    polyisa_jit::PROF_FUSE_TICKS.load(R),
+                );
+                eprintln!(
+                    "stats: memprof blks={} ld={}(same={} any={} prev={}) st={}(same={} any={} prev={})",
+                    polyisa_ir::exec::MEMPROF_BLKS.load(R),
+                    polyisa_ir::exec::MEMPROF_LD.load(R),
+                    polyisa_ir::exec::MEMPROF_LD_SAME.load(R),
+                    polyisa_ir::exec::MEMPROF_LD_ANY.load(R),
+                    polyisa_ir::exec::MEMPROF_LD_PREV.load(R),
+                    polyisa_ir::exec::MEMPROF_ST.load(R),
+                    polyisa_ir::exec::MEMPROF_ST_SAME.load(R),
+                    polyisa_ir::exec::MEMPROF_ST_ANY.load(R),
+                    polyisa_ir::exec::MEMPROF_ST_PREV.load(R),
+                );
+            }
         }
         if std::env::var_os("POLYISA_RT_COUNT").is_some() {
             for (name, n) in polyisa_jit::rt_counts_dump().iter().take(16) {
@@ -21389,6 +21418,23 @@ fn run_image_x86_64_impl(
             );
             let total: u64 = a.syscalls.values().sum();
             eprintln!("stats: agg syscalls total={total}");
+            {
+                let s = &a.spawn;
+                let dur = |ns: u64| std::time::Duration::from_nanos(ns);
+                eprintln!(
+                    "stats: spawn n_fork={} n_thread={} n_vfork={} n_exec={} env_clone={:?} mem_fork={:?} dup={:?} exec_read={:?} exec_read_mb={:.1} elfload={:?}",
+                    s.n_fork,
+                    s.n_thread,
+                    s.n_vfork,
+                    s.n_exec,
+                    dur(s.env_clone_ns),
+                    dur(s.mem_fork_ns),
+                    dur(s.dup_ns),
+                    dur(s.exec_read_ns),
+                    s.exec_read_bytes as f64 / 1e6,
+                    dur(s.exec_elfload_ns),
+                );
+            }
             let mut tv: Vec<(u64, std::time::Duration)> =
                 a.syscall_time_by_nr.iter().map(|(k, v)| (*k, *v)).collect();
             tv.sort_by_key(|(_, d)| core::cmp::Reverse(*d));

@@ -29,6 +29,17 @@ impl BareEnv {
         }
     }
 
+    /// メモリを除く複製。spawn 系の「複製して即差し替え」で
+    /// 空間の深い複製を作らないためのもの。
+    #[must_use]
+    pub fn clone_without_mem(&self) -> Self {
+        Self {
+            backend: self.backend.clone_without_mem(),
+            pc: self.pc,
+            steps: self.steps,
+        }
+    }
+
     /// 読み書き可のページを写像する。範囲はページ境界に整列しているとする。
     pub fn map_rw(&mut self, base: u64, count: u64) -> Result<(), polyisa_mem::MemError> {
         self.backend.mem.map(VirtAddr(base), count, Perms::RW)

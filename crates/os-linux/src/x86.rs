@@ -2749,9 +2749,9 @@ pub fn sys_fstat(
                 use polyisa_kernel::FdTarget;
                 let mode: Option<u32> = match fds.target(fd) {
                     Some(FdTarget::PipeEnd { .. }) => Some(0o010000 | 0o600),
-                    Some(FdTarget::PairSock { .. }) | Some(FdTarget::HostSock(_)) => {
-                        Some(0o140000 | 0o777)
-                    }
+                    Some(FdTarget::PairSock { .. }) => Some(0o140000 | 0o777),
+                    #[cfg(unix)]
+                    Some(FdTarget::HostSock(_)) => Some(0o140000 | 0o777),
                     Some(_) => Some(0o100000 | 0o600),
                     None => None,
                 };

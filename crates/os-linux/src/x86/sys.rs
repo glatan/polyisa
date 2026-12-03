@@ -80,6 +80,34 @@ pub struct AggStats {
     /// syscall 番号 → 処理時間の累積。fork/exec/exit/mmap 等の
     /// 重い syscall の分解を回数だけでなく時間で見るため。
     pub syscall_time_by_nr: std::collections::BTreeMap<u64, std::time::Duration>,
+    /// M6 計装: fork/exec の内訳。
+    pub spawn: SpawnAgg,
+}
+
+/// M6 計装: spawn 系 syscall の内訳カウンタ（全プロセス共有）。
+#[derive(Default)]
+pub struct SpawnAgg {
+    /// spawn_child（実メモリ複製を伴う fork 系）の回数。
+    pub n_fork: u64,
+    /// spawn_thread（CLONE_VM スレッド）の回数。
+    pub n_thread: u64,
+    /// spawn_vfork の回数。
+    pub n_vfork: u64,
+    /// install_exec の呼び出し回数（成否両方）。
+    pub n_exec: u64,
+    /// env.clone() の累積時間。fork 系 3 経路の合算。メモリ全体の
+    /// 深い複製を含み、直後に差し替えられることが多い。
+    pub env_clone_ns: u64,
+    /// `AddressSpace::fork` の累積時間。
+    pub mem_fork_ns: u64,
+    /// `sys.duplicate()`（fd 表の複製等）の累積時間。
+    pub dup_ns: u64,
+    /// execve の `std::fs::read`（実行ファイル・interp の読み出し）
+    /// の累積時間とバイト数。
+    pub exec_read_ns: u64,
+    pub exec_read_bytes: u64,
+    /// `load_elf_image` の累積時間。
+    pub exec_elfload_ns: u64,
 }
 
 /// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
@@ -8761,13 +8789,13 @@ fn spawn_thread(
     let parent = sys.ensure_self();
     // スレッドは wait 対象にも SIGCHLD にもしない区別付きで登録する。
     let child_pid = sys.procs.borrow_mut().fork_thread(parent);
-    let mut child_env = env.clone();
-    // メモリはコピーしない。複製された実体を空へ差し替え、共有グループの
-    // 実メモリは親（実行中）の env に残す。子が初めて走るときに親から
-    // ホルダー経由で移る。frame_limit だけは設定なので引き継ぐ。
-    let frame_limit = child_env.backend.mem.frame_limit;
-    child_env.backend.mem = polyisa_mem::AddressSpace::new();
-    child_env.backend.mem.frame_limit = frame_limit;
+    // メモリはコピーしない(深い複製を作って即捨てる無駄を避ける)。
+    // 共有グループの実メモリは親（実行中）の env に残す。子が初めて
+    // 走るときに親からホルダー経由で移る。frame_limit は引き継ぐ。
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
+    let mut child_env = env.clone_without_mem();
+    let t_envclone = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    child_env.backend.mem.frame_limit = env.backend.mem.frame_limit;
     set64(&mut child_env, Gpr(0), 0);
     if stack != 0 {
         set64(&mut child_env, Gpr(4), stack);
@@ -8781,7 +8809,15 @@ fn spawn_thread(
     child_env
         .backend
         .set(polyisa_guest_x86::sem::eip_ref(), eip.wrapping_add(2));
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     let mut child_linux = sys.duplicate();
+    let t_dup = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    if let Some(agg) = &sys.agg {
+        let s = &mut agg.borrow_mut().spawn;
+        s.n_thread += 1;
+        s.env_clone_ns += t_envclone;
+        s.dup_ns += t_dup;
+    }
     child_linux.pid = child_pid.0;
     child_linux.steps = 0;
     child_linux.wait = None;
@@ -8845,12 +8881,12 @@ fn spawn_thread(
 fn spawn_vfork(sys: &mut Linux, env: &mut BareEnv, stack: u64, _flags: u64) -> Option<TrapOutcome> {
     let parent = sys.ensure_self();
     let child_pid = sys.procs.borrow_mut().fork(parent);
-    let mut child_env = env.clone();
     // メモリはコピーしない。共有グループの実メモリは親の env に残し、
     // 子が初めて走るときにホルダー経由で移る(spawn_thread と同じ)。
-    let frame_limit = child_env.backend.mem.frame_limit;
-    child_env.backend.mem = polyisa_mem::AddressSpace::new();
-    child_env.backend.mem.frame_limit = frame_limit;
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
+    let mut child_env = env.clone_without_mem();
+    let t_envclone = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    child_env.backend.mem.frame_limit = env.backend.mem.frame_limit;
     set64(&mut child_env, Gpr(0), 0);
     if stack != 0 {
         set64(&mut child_env, Gpr(4), stack);
@@ -8861,7 +8897,15 @@ fn spawn_vfork(sys: &mut Linux, env: &mut BareEnv, stack: u64, _flags: u64) -> O
         .set(polyisa_guest_x86::sem::eip_ref(), eip.wrapping_add(2));
     // duplicate() は fd 表を複製し sigacts はコピー・mm_group は None。
     // posix_spawn が要求する「メモリ以外は独立」の素性が揃う。
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     let mut child_linux = sys.duplicate();
+    let t_dup = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    if let Some(agg) = &sys.agg {
+        let s = &mut agg.borrow_mut().spawn;
+        s.n_vfork += 1;
+        s.env_clone_ns += t_envclone;
+        s.dup_ns += t_dup;
+    }
     child_linux.pid = child_pid.0;
     child_linux.steps = 0;
     child_linux.wait = None;
@@ -8910,13 +8954,19 @@ fn spawn_child(sys: &mut Linux, env: &mut BareEnv, stack: u64, flags: u64) -> Op
         parent
     };
     let child_pid = sys.procs.borrow_mut().fork(proc_parent);
-    let mut child_env = env.clone();
+    // M6 計装: env.clone（空間の深い複製を含む）と fork の時間を分ける。
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
+    // 空間は直後に fork() で全面差し替えるので深い複製は作らない。
+    let mut child_env = env.clone_without_mem();
+    let t_envclone = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     // アドレス空間の派生 Clone は親の shadow TLB の直接書き込み項目を
     // 無効化しないので、共有フレームへ JIT の fast path が検査なしに
     // 書き込み、fork 後の親の書き込みが子に見えてしまう。
     // AddressSpace::fork は親の TLB を落とし、子に独立した space_id を
     // 採番する正しい手続きなので、メモリだけを差し替える。
     child_env.backend.mem = env.backend.mem.fork();
+    let t_memfork = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
     set64(&mut child_env, Gpr(0), 0);
     if stack != 0 {
         set64(&mut child_env, Gpr(4), stack);
@@ -8926,7 +8976,16 @@ fn spawn_child(sys: &mut Linux, env: &mut BareEnv, stack: u64, flags: u64) -> Op
     child_env
         .backend
         .set(polyisa_guest_x86::sem::eip_ref(), eip.wrapping_add(2));
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     let mut child_linux = sys.duplicate();
+    let t_dup = m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    if let Some(agg) = &sys.agg {
+        let s = &mut agg.borrow_mut().spawn;
+        s.n_fork += 1;
+        s.env_clone_ns += t_envclone;
+        s.mem_fork_ns += t_memfork;
+        s.dup_ns += t_dup;
+    }
     child_linux.pid = child_pid.0;
     child_linux.steps = 0;
     child_linux.wait = None;
@@ -8995,6 +9054,8 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
             }
         }
     };
+    // M6 計装: 実行ファイルのホスト読み出し時間。
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -9006,6 +9067,11 @@ fn sys_execve(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
             return Some(TrapOutcome::Handled);
         }
     };
+    if let Some(agg) = &sys.agg {
+        let s = &mut agg.borrow_mut().spawn;
+        s.exec_read_ns += m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+        s.exec_read_bytes += bytes.len() as u64;
+    }
     match install_exec(sys, env, &bytes, &path, &argv, &envp) {
         Ok(()) => {
             // vfork の親は子の exec で動き出す。共有メモリは避難済みで、
@@ -9326,6 +9392,7 @@ fn install_exec(
     // 像の構築は初期ロードと共通の `elfload` に委譲する。
     // ET_DYN の bias・PT_INTERP の動的ローダ・auxv が揃う。
     let root = sys.guest_root().to_string();
+    let m6 = sys.agg.is_some().then(std::time::Instant::now);
     let img = crate::x86::elfload::load_elf_image(
         bytes,
         argv,
@@ -9337,6 +9404,11 @@ fn install_exec(
         ),
     )
     .map_err(|_| ENOEXEC)?;
+    if let Some(agg) = &sys.agg {
+        let s = &mut agg.borrow_mut().spawn;
+        s.n_exec += 1;
+        s.exec_elfload_ns += m6.map(|t| t.elapsed().as_nanos() as u64).unwrap_or(0);
+    }
     let mem = img.mem;
     let sp = img.sp;
     let image_end = img.image_end;
@@ -9355,7 +9427,14 @@ fn install_exec(
     env.backend.mem = mem;
     env.backend.reservation = polyisa_mem::Reservation::empty();
     polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), sp);
-    set64(env, Gpr(0), 0);
+    // Linux の start_thread は GP レジスタをすべてクリアする。
+    // クリアしないと exec 前の rdx が静的 glibc の rtld_fini として
+    // 登録され exit 時に死ぬ(実害を計測で確認)。
+    for r in 0..16u8 {
+        if r != 4 {
+            polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(r), 0);
+        }
+    }
     env.backend
         .set(polyisa_guest_x86::sem::eip_ref(), entry as u32);
     sys.init_brk(image_end);

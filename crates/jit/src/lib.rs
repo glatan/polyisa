@@ -24,7 +24,10 @@ pub mod ctx;
 // の関数を呼ぶので、x86-64 の Unix 系ホストだけが機械語を持てる。
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod rt;
-pub use rt::{rt_counts_dump, rt_store_widths};
+// 計装レジストリは sysv64 ABI を持たないホストでも参照するので
+// rt から分離してある(wasm 自己ホストの統計出力)。
+mod rtcount;
+pub use rtcount::{rt_counts_dump, rt_store_widths};
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod x64;
 
@@ -302,6 +305,24 @@ pub struct Jit {
     sec_dropped: u64,
     /// eviction で掃除したエントリ数（POLYISA_STATS 出力用）。
     sec_evicted: u64,
+    /// M6 計装: secondary hit のうち機械語をそのまま再利用した回数。
+    sec_hit_code: u64,
+    /// M6 計装: secondary hit のうち記録だけを再利用した回数。
+    sec_hit_rec: u64,
+    /// M6 計装: 空間×鍵での初訪回数（per-space 再暖機イベント）。
+    first_visits: u64,
+    /// M6 計装: 初訪を観測した空間（space_id）の集合。
+    spaces_seen: HashSet<u64>,
+    /// M6 計装: 空間ごとのコンパイル回数。
+    compiles_per_space: FastMap<u64, u64>,
+    /// M6 計装: 内容（ck,バイト列ハッシュ）ごとのコンパイル回数。
+    /// 2 以上のエントリは fs/gs 違いか同 pc 別内容の再コンパイル。
+    compiles_per_content: FastMap<(u64, u64), u32>,
+    /// M6 計装: コンパイルの起因。secondary の記録再利用とミス理由別。
+    compile_via_rec: u64,
+    compile_via_noent: u64,
+    compile_via_seg: u64,
+    compile_via_hash: u64,
     /// 直近に実行したブロックの guest 命令数。連鎖の量子計算に使う。
     cur_insns: u32,
     /// まだコンパイルしていない入口の呼び出し数。
@@ -366,6 +387,16 @@ impl Jit {
             sec_seq: 0,
             sec_dropped: 0,
             sec_evicted: 0,
+            sec_hit_code: 0,
+            sec_hit_rec: 0,
+            first_visits: 0,
+            spaces_seen: HashSet::new(),
+            compiles_per_space: FastMap::default(),
+            compiles_per_content: FastMap::default(),
+            compile_via_rec: 0,
+            compile_via_noent: 0,
+            compile_via_seg: 0,
+            compile_via_hash: 0,
             cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
@@ -486,6 +517,41 @@ impl Jit {
     #[must_use]
     pub fn chains(&self) -> u64 {
         self.chains
+    }
+
+    /// M6 計装の集約（POLYISA_STATS 出力用）。per-space 再暖機の定量:
+    /// 空間ごとの初訪・コンパイル数、secondary hit の内訳（機械語の
+    /// そのまま再利用 / 記録のみ再利用）、コンパイルの起因、同一内容の
+    /// 再コンパイル（fs/gs 違い・同 pc 別内容）を返す。
+    #[must_use]
+    pub fn m6_report(&self) -> String {
+        let dup_contents = self
+            .compiles_per_content
+            .values()
+            .filter(|&&n| n > 1)
+            .count();
+        let excess: u64 = self
+            .compiles_per_content
+            .values()
+            .map(|&n| u64::from(n.saturating_sub(1)))
+            .sum();
+        let max_per_space = self.compiles_per_space.values().copied().max().unwrap_or(0);
+        format!(
+            "first_visits={} spaces={} spaces_w_compile={} max_compiles_per_space={} sec_hit_code={} sec_hit_rec={} compile_via rec={} noent={} seg={} hash={} dup_contents={} excess_compiles={} ninv={}",
+            self.first_visits,
+            self.spaces_seen.len(),
+            self.compiles_per_space.len(),
+            max_per_space,
+            self.sec_hit_code,
+            self.sec_hit_rec,
+            self.compile_via_rec,
+            self.compile_via_noent,
+            self.compile_via_seg,
+            self.compile_via_hash,
+            dup_contents,
+            excess,
+            self.ninv,
+        )
     }
 
     /// ブロックを全部捨てる（コードの書き込み・フォーク）。
@@ -614,9 +680,13 @@ impl Jit {
             t,
         };
         let ep = self.chain_epoch(t, b);
+        #[cfg(all(unix, target_arch = "x86_64"))]
+        let hook = chain_lookup::<T> as *const () as usize;
+        #[cfg(not(all(unix, target_arch = "x86_64")))]
+        let hook = 0usize;
         let mut chain =
             (self.mc && !nochain && !verify_enabled() && !self.verify).then(|| ChainIo {
-                hook: chain_lookup::<T> as *const () as usize,
+                hook,
                 data: core::ptr::from_ref(&scope) as usize,
                 budget,
                 insns: 0,
@@ -736,6 +806,11 @@ impl Jit {
             *n += 1;
             *n
         };
+        if n == 1 {
+            // M6 計装: この空間・世代・seg・モードでの初訪。
+            self.first_visits += 1;
+            self.spaces_seen.insert(b.mem.space_id());
+        }
         if n < self.threshold
             && !noircache_enabled()
             && let Some(r) = self.ircache.get(&key)
@@ -784,6 +859,7 @@ impl Jit {
             }
             let e = &self.secondary.get(&ck).expect("sec_find が返した鍵")[i];
             if let Some(c) = &e.code {
+                self.sec_hit_code += 1;
                 // 機械語ごと再利用: 記録も翻訳も飛ばして fast cache に載せる。
                 let c = std::rc::Rc::clone(c);
                 let insns = e.insns;
@@ -816,6 +892,7 @@ impl Jit {
             // キャッシュして再利用する（コード書き込みでは
             // invalidate が ircache ごと全て落とす）。
             if let Some((ck, i)) = sec {
+                self.sec_hit_rec += 1;
                 // 二次キャッシュの記録を再利用して記録自体を飛ばす。
                 let r = self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
                     .rec
@@ -846,13 +923,16 @@ impl Jit {
         self.hot.remove(&key);
         // 二次キャッシュの記録があれば翻訳へ直行（記録を飛ばす）。
         let (r, sec_slot) = match sec {
-            Some((ck, i)) => (
-                self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
-                    .rec
-                    .clone()
-                    .expect("code なしのエントリは rec を持つ"),
-                Some((ck, i)),
-            ),
+            Some((ck, i)) => {
+                self.sec_hit_rec += 1;
+                (
+                    self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
+                        .rec
+                        .clone()
+                        .expect("code なしのエントリは rec を持つ"),
+                    Some((ck, i)),
+                )
+            }
             None => match record_block(prof, t, b, pc) {
                 Some(r) => (std::rc::Rc::new(r), None),
                 None => {
@@ -868,10 +948,21 @@ impl Jit {
         // 機械連結対応でコンパイルするのは実行側でも連結し得るとき
         // だけ。verify 中は連結しないので従来形でよい。
         let mc = self.mc && !self.verify && !verify_enabled();
-        let ct0 = unsafe { core::arch::x86_64::_rdtsc() };
+        // M6 計装: 空間別のコンパイル数と起因（記録再利用 / ミス理由）。
+        *self.compiles_per_space.entry(b.mem.space_id()).or_insert(0) += 1;
+        if sec.is_some() {
+            self.compile_via_rec += 1;
+        } else {
+            match miss {
+                SecFind::NoEntry | SecFind::Hit(_) => self.compile_via_noent += 1,
+                SecFind::Seg => self.compile_via_seg += 1,
+                SecFind::Hash => self.compile_via_hash += 1,
+            }
+        }
+        let ct0 = host_tsc();
         PROF_IR_OPS.fetch_add(r.ir.ops.len() as u64, core::sync::atomic::Ordering::Relaxed);
         let cres = backend::compile_opts(&r, mc);
-        let ct1 = unsafe { core::arch::x86_64::_rdtsc() };
+        let ct1 = host_tsc();
         PROF_COMPILE_TICKS.fetch_add(ct1 - ct0, core::sync::atomic::Ordering::Relaxed);
         PROF_COMPILE_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         match cres {
@@ -883,6 +974,7 @@ impl Jit {
                             let e =
                                 &mut self.secondary.get_mut(&ck).expect("sec_find が返した鍵")[i];
                             e.code = Some(std::rc::Rc::clone(&c));
+                            *self.compiles_per_content.entry((ck, e.hash)).or_insert(0) += 1;
                             // 機械語があるなら verify 以外では記録を捨てて
                             // エントリを軽くする。
                             if !verify_enabled() && !self.verify {
@@ -960,6 +1052,9 @@ impl Jit {
         let Some(hash) = hash_fetch(&b.mem, pc, rec.fall) else {
             return;
         };
+        if code.is_some() {
+            *self.compiles_per_content.entry((ck, hash)).or_insert(0) += 1;
+        }
         if self.sec_len >= sec_cap() && !self.sec_evict_one() {
             // clock が一周しても退避対象がない = 全部が直近に再利用
             // された働いているキャッシュなので挿入を諦める。
@@ -1050,6 +1145,15 @@ pub static PROF_COMPILE_TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 pub static PROF_C_PASS1: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static PROF_C_PASS2: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static PROF_C_MEM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// FlagsX86→抽出→分岐 の融合が決まった分岐 op の数（適用率計測）。
+pub static PROF_FUSE_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 融合できなかった `If`/`Branch` op の数。
+pub static PROF_FUSE_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 純粋旗錐なのに融合できなかった分岐の数（適用率の残り分）。
+pub static PROF_FUSE_FAIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 融合検出パス自体の rdtsc 累計（POLYISA_JIT_PROF 分解用）。
+pub static PROF_FUSE_TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static PROF_COMPILE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 計測用: コンパイルした IR の総 op 数。
@@ -1090,6 +1194,11 @@ pub static PROF_INTERP: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// の rdtsc 総数。exec_block の外側で wall の残りを分解するためのもの
 /// （計測は呼び出し側の `cli` が行う）。
 pub static PROF_SCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// コンパイル済みブロック中の fast-path 適格メモリ操作の計数。
+pub static MEMFAST_BLOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static MEMFAST_LD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static MEMFAST_ST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// POLYISA_JIT_PROF: 区間計測の有効化。既定では rdtsc の発行自体を
 /// 省くため、各計測点はこのフラグで囲う（OnceLock で 1 回だけ解決）。
@@ -1134,9 +1243,9 @@ fn prof_tick<R>(on: bool, ctr: &std::sync::atomic::AtomicU64, f: impl FnOnce() -
     if !on {
         return f();
     }
-    let t0 = unsafe { core::arch::x86_64::_rdtsc() };
+    let t0 = host_tsc();
     let r = f();
-    let t1 = unsafe { core::arch::x86_64::_rdtsc() };
+    let t1 = host_tsc();
     ctr.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
     r
 }
@@ -1555,6 +1664,7 @@ struct ChainIo {
 /// `ctx` は生成コードの実行中だけ有効な `RtCtx` で、`ctx.chain_data`
 /// は呼び出し側が生かしている `ChainScope<T>` を指す。`site` は
 /// 呼び出し元ブロックのコード内を指す（`patch_at` が範囲を検査する）。
+#[cfg(all(unix, target_arch = "x86_64"))]
 unsafe extern "sysv64" fn chain_lookup<T: Translate>(
     ctx: *mut RtCtx,
     pc: u64,
@@ -1678,6 +1788,10 @@ fn call_block(
         chain_epoch: ch.as_ref().map_or(0, |x| x.epoch),
         chain_calls: 0,
         chain_patches: 0,
+        mem_ld_page: u64::MAX,
+        mem_ld_delta: 0,
+        mem_st_page: u64::MAX,
+        mem_st_delta: 0,
     };
     // SAFETY: ctx はこの呼び出しの間だけ有効で、backend/state は
     // 生きた InterpBackend を指す。生成コードは ctx 経由だけが触る。
@@ -1791,6 +1905,331 @@ mod tests {
             }
             _ => panic!("Raise で抜けるはず: {x:?}"),
         }
+    }
+
+    /// M4: FlagsX86→抽出→If/Branch の融合経路の照合。
+    /// kind(add/sub/logic)×抽出条件の形×被演算子の直積で、IR 解釈と
+    /// 生成コードの結果（If 腕が書く state と Branch の出口）を比較する。
+    #[test]
+    fn fused_flags_branch_matches_ir_exec() {
+        use polyisa_ir::{BinOp, Inst, Ir, Wid};
+        use polyisa_sem::{Cmp, W32};
+
+        // 抽出条件の形。フラグワード f (W32) から W1 条件を作る
+        // op 列を push してその Id を返す。guest の cc() の IR 展開をなぞる。
+        fn cone_ops(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, f: u32, shape: u8) -> u32 {
+            fn def(wids: &mut Vec<Wid>, w: Wid) -> u32 {
+                let d = wids.len() as u32;
+                wids.push(w);
+                d
+            }
+            fn konst(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, v: u128) -> u32 {
+                let d = def(wids, Wid::W32);
+                ops.push(Inst::Const { d, w: Wid::W32, v });
+                d
+            }
+            fn and(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, a: u32, k: u128) -> u32 {
+                let k = konst(ops, wids, k);
+                let d = def(wids, Wid::W32);
+                ops.push(Inst::Bin {
+                    d,
+                    op: BinOp::And,
+                    a,
+                    b: k,
+                    w: Wid::W32,
+                });
+                d
+            }
+            fn cmp(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, op: Cmp, a: u32, b: u32) -> u32 {
+                let d = def(wids, Wid::W1);
+                ops.push(Inst::Cmp {
+                    d,
+                    op,
+                    a,
+                    b,
+                    w: Wid::W32,
+                });
+                d
+            }
+            fn num(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, c: u32) -> u32 {
+                let one = konst(ops, wids, 1);
+                let z = konst(ops, wids, 0);
+                let d = def(wids, Wid::W32);
+                ops.push(Inst::Sel {
+                    d,
+                    c,
+                    t: one,
+                    f: z,
+                    w: Wid::W32,
+                });
+                d
+            }
+            fn or(ops: &mut Vec<Inst>, wids: &mut Vec<Wid>, a: u32, b: u32) -> u32 {
+                let d = def(wids, Wid::W32);
+                ops.push(Inst::Bin {
+                    d,
+                    op: BinOp::Or,
+                    a,
+                    b,
+                    w: Wid::W32,
+                });
+                d
+            }
+            let zero = konst(ops, wids, 0);
+            match shape {
+                0 => {
+                    let m = and(ops, wids, f, 0x40);
+                    cmp(ops, wids, Cmp::Ne, m, zero) // ZF
+                }
+                1 => {
+                    let m = and(ops, wids, f, 0x40);
+                    cmp(ops, wids, Cmp::Eq, m, zero) // !ZF
+                }
+                2 => {
+                    let m = and(ops, wids, f, 0x01);
+                    cmp(ops, wids, Cmp::Ne, m, zero) // CF
+                }
+                3 => {
+                    let m = and(ops, wids, f, 0x01);
+                    cmp(ops, wids, Cmp::Eq, m, zero) // !CF
+                }
+                4 => {
+                    let m = and(ops, wids, f, 0x80);
+                    cmp(ops, wids, Cmp::Ne, m, zero) // SF
+                }
+                5 => {
+                    let m = and(ops, wids, f, 0x800);
+                    cmp(ops, wids, Cmp::Ne, m, zero) // OF
+                }
+                6 => {
+                    let m = and(ops, wids, f, 0x04);
+                    cmp(ops, wids, Cmp::Ne, m, zero) // PF
+                }
+                7 => {
+                    // CF|ZF (jbe)
+                    let cf = and(ops, wids, f, 0x01);
+                    let zf = and(ops, wids, f, 0x40);
+                    let o = or(ops, wids, cf, zf);
+                    cmp(ops, wids, Cmp::Ne, o, zero)
+                }
+                8 | 9 => {
+                    // sf==of (jge) / sf!=of (jl)
+                    let m1 = and(ops, wids, f, 0x80);
+                    let c1 = cmp(ops, wids, Cmp::Ne, m1, zero);
+                    let sn = num(ops, wids, c1);
+                    let m2 = and(ops, wids, f, 0x800);
+                    let c2 = cmp(ops, wids, Cmp::Ne, m2, zero);
+                    let on = num(ops, wids, c2);
+                    let op = if shape == 8 { Cmp::Eq } else { Cmp::Ne };
+                    cmp(ops, wids, op, sn, on)
+                }
+                _ => {
+                    // !CF & !ZF (ja): !(cf|zf)
+                    let cf = and(ops, wids, f, 0x01);
+                    let zf = and(ops, wids, f, 0x40);
+                    let o = or(ops, wids, cf, zf);
+                    cmp(ops, wids, Cmp::Eq, o, zero)
+                }
+            }
+        }
+
+        // (x, y, old_flags) の入力セット。非旗ビットにゴミを入れて
+        // 併合側の経路も実際に通す。
+        let cases32: [(u64, u64, u64); 10] = [
+            (0, 0, 0x202),
+            (1, 1, 0xffff0b57),
+            (0, 1, 0x202),
+            (0x7fff_ffff, 1, 0xffff0b57),
+            (0x8000_0000, 0x7fff_ffff, 0x202),
+            (0xffff_ffff, 1, 0xffff0b57),
+            (0x1234_5678, 0x9abc_def0, 0x202),
+            (5, 5, 0xffff0b57),
+            (0xffff_ffff, 0xffff_ffff, 0x202),
+            (0x4000_0000, 0x4000_0000, 0xffff0b57),
+        ];
+        let cases64: [(u64, u64, u64); 4] = [
+            (0, 0, 0x202),
+            (0x8000_0000_0000_0000, 1, 0xffff0b57),
+            (u64::MAX, 1, 0x202),
+            (0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, 0xffff0b57),
+        ];
+
+        let hit0 = PROF_FUSE_HIT.load(core::sync::atomic::Ordering::Relaxed);
+        for wide in [false, true] {
+            let w = if wide { Wid::W64 } else { Wid::W32 };
+            let cases: &[(u64, u64, u64)] = if wide { &cases64 } else { &cases32 };
+            for kind in 0u8..3 {
+                for shape in 0u8..11 {
+                    for &(xi, yi, oldi) in cases.iter() {
+                        let mut wids: Vec<Wid> = Vec::new();
+                        let mut ops: Vec<Inst> = Vec::new();
+                        macro_rules! def {
+                            ($w:expr) => {{
+                                let d = wids.len() as u32;
+                                wids.push($w);
+                                d
+                            }};
+                        }
+                        let x = def!(w);
+                        ops.push(Inst::Get { d: x, off: 0, w });
+                        let y = def!(w);
+                        ops.push(Inst::Get { d: y, off: 8, w });
+                        let v = def!(w);
+                        let bop = match kind {
+                            0 => BinOp::Add,
+                            1 => BinOp::Sub,
+                            _ => BinOp::And,
+                        };
+                        ops.push(Inst::Bin {
+                            d: v,
+                            op: bop,
+                            a: x,
+                            b: y,
+                            w,
+                        });
+                        let old = def!(Wid::W32);
+                        ops.push(Inst::Get {
+                            d: old,
+                            off: 68,
+                            w: Wid::W32,
+                        });
+                        let bits = def!(Wid::W32);
+                        ops.push(Inst::FlagsX86 {
+                            d: bits,
+                            kind,
+                            x,
+                            y,
+                            v,
+                            w,
+                        });
+                        let km = def!(Wid::W32);
+                        ops.push(Inst::Const {
+                            d: km,
+                            w: Wid::W32,
+                            v: !0x8D5u64 as u128,
+                        });
+                        let cleared = def!(Wid::W32);
+                        ops.push(Inst::Bin {
+                            d: cleared,
+                            op: BinOp::And,
+                            a: old,
+                            b: km,
+                            w: Wid::W32,
+                        });
+                        let f = def!(Wid::W32);
+                        ops.push(Inst::Bin {
+                            d: f,
+                            op: BinOp::Or,
+                            a: cleared,
+                            b: bits,
+                            w: Wid::W32,
+                        });
+                        ops.push(Inst::Set {
+                            off: 68,
+                            w: Wid::W32,
+                            v: f,
+                        });
+                        let c = cone_ops(&mut ops, &mut wids, f, shape);
+                        // If: 条件で off 16 に 0xAA/0xBB を書き分ける。
+                        // Branch: 条件で 0x300 に飛ぶ（両方を同一 IR に混ぜると
+                        // Branch 先の制御が絡むので If と Branch は別 rec）。
+                        for use_branch in [false, true] {
+                            let mut ops2 = ops.clone();
+                            let mut wids2 = wids.clone();
+                            if use_branch {
+                                ops2.push(Inst::Branch { c, target: 0x300 });
+                            } else {
+                                let ka = wids2.len() as u32;
+                                wids2.push(Wid::W64);
+                                ops2.push(Inst::Const {
+                                    d: ka,
+                                    w: Wid::W64,
+                                    v: 0xAA,
+                                });
+                                let kb = wids2.len() as u32;
+                                wids2.push(Wid::W64);
+                                ops2.push(Inst::Const {
+                                    d: kb,
+                                    w: Wid::W64,
+                                    v: 0xBB,
+                                });
+                                ops2.push(Inst::If {
+                                    c,
+                                    t: vec![Inst::Set {
+                                        off: 16,
+                                        w: Wid::W64,
+                                        v: ka,
+                                    }],
+                                    f: vec![Inst::Set {
+                                        off: 16,
+                                        w: Wid::W64,
+                                        v: kb,
+                                    }],
+                                });
+                            }
+                            let mut ir = Ir {
+                                wids: wids2,
+                                ops: ops2,
+                                opt: false,
+                            };
+                            polyisa_ir::optimize(&mut ir);
+                            let rec = polyisa_ir::Recorded {
+                                entry: 0x100,
+                                fall: 0x104,
+                                ir,
+                                insns: 1,
+                            };
+                            // IR 解釈
+                            let mut want = InterpBackend::new(128);
+                            want.set(StateRef::<W64>::from_offset(0), xi);
+                            want.set(StateRef::<W64>::from_offset(8), yi);
+                            want.set(StateRef::<W32>::from_offset(68), oldi as u32);
+                            let out = polyisa_ir::exec(&rec.ir, &mut want, rec.fall);
+                            // 生成コード
+                            let cc = backend::compile_opts(&rec, false).expect("コンパイル");
+                            let mut got = InterpBackend::new(128);
+                            got.set(StateRef::<W64>::from_offset(0), xi);
+                            got.set(StateRef::<W64>::from_offset(8), yi);
+                            got.set(StateRef::<W32>::from_offset(68), oldi as u32);
+                            let (x_out, _inv) = call_block(&mut got, &cc, &mut None);
+                            assert_eq!(
+                                got.get(StateRef::<W32>::from_offset(68)),
+                                want.get(StateRef::<W32>::from_offset(68)),
+                                "eflags wide={wide} kind={kind} shape={shape} x={xi:#x} y={yi:#x} old={oldi:#x} br={use_branch}"
+                            );
+                            if use_branch {
+                                let want_next = match out {
+                                    polyisa_ir::IrOutcome::Next(t) => t,
+                                    o => panic!("IR exec {o:?}"),
+                                };
+                                let got_next = match x_out {
+                                    BlockExit::Next(t) => t,
+                                    o => panic!("compiled {o:?}"),
+                                };
+                                assert_eq!(
+                                    got_next, want_next,
+                                    "branch wide={wide} kind={kind} shape={shape} x={xi:#x} y={yi:#x} br"
+                                );
+                            } else {
+                                assert_eq!(
+                                    got.get(StateRef::<W64>::from_offset(16)),
+                                    want.get(StateRef::<W64>::from_offset(16)),
+                                    "if-arm wide={wide} kind={kind} shape={shape} x={xi:#x} y={yi:#x} old={oldi:#x}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 全 shape×kind×幅で融合が立ったこと（立たなければこのテストは
+        // 融合経路を何も検証していないことになる）。
+        let hits = PROF_FUSE_HIT.load(core::sync::atomic::Ordering::Relaxed) - hit0;
+        // 並列テストの分も足り得るので下限だけ見る。
+        assert!(
+            hits >= (2 * 3 * 11 * 10 + 2 * 3 * 11 * 4) as u64,
+            "hits={hits}"
+        );
     }
 }
 

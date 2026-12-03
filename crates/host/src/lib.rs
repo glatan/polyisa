@@ -33,6 +33,13 @@ pub fn flock(file: &std::fs::File, op: i32) -> std::io::Result<()> {
     }
 }
 
+/// 非 Unix ホストでは成功だけ返す。wasm 自己ホストは単一プロセスで
+/// エミュレータをまたぐ共有が起きない(chmod と同じ扱い)。
+#[cfg(not(unix))]
+pub fn flock(_file: &std::fs::File, _op: i32) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// glibc mallinfo2 の struct レイアウト（x86-64 size_t × 10）。
 #[cfg(target_os = "linux")]
 #[repr(C)]

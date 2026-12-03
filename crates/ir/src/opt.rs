@@ -845,7 +845,7 @@ fn remap_inst(i: &mut Inst, f: &mut impl FnMut(Id) -> Id) {
 
 // ---- 値の評価（インタプリタと同じ全域性）----
 
-fn eval_bin(op: BinOp, w: Wid, x: u128, y: u128) -> u128 {
+pub fn eval_bin(op: BinOp, w: Wid, x: u128, y: u128) -> u128 {
     let m = w.mask();
     let bits = w.bits();
     let (x, y) = (x & m, y & m);
@@ -901,7 +901,7 @@ fn eval_bin(op: BinOp, w: Wid, x: u128, y: u128) -> u128 {
     }
 }
 
-fn eval_cmp(op: Cmp, w: Wid, x: u128, y: u128) -> bool {
+pub fn eval_cmp(op: Cmp, w: Wid, x: u128, y: u128) -> bool {
     let m = w.mask();
     let (x, y) = (x & m, y & m);
     let bits = w.bits();
@@ -923,7 +923,7 @@ fn eval_cmp(op: Cmp, w: Wid, x: u128, y: u128) -> bool {
     }
 }
 
-fn eval_ext(op: Ext, from: Wid, to: Wid, x: u128) -> u128 {
+pub fn eval_ext(op: Ext, from: Wid, to: Wid, x: u128) -> u128 {
     let x = x & from.mask();
     match op {
         Ext::Zext | Ext::Trunc => x & to.mask(),
@@ -1129,7 +1129,7 @@ fn is_pure(i: &Inst) -> bool {
 }
 
 /// `i` の出力 `Id` を `f` に渡す（`outs` の非確保版）。
-fn each_out(i: &Inst, mut f: impl FnMut(Id)) {
+pub fn each_out(i: &Inst, mut f: impl FnMut(Id)) {
     match *i {
         Inst::Adc { d, dc, dv, .. } => {
             f(d);

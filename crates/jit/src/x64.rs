@@ -47,6 +47,48 @@ fn mem_fast_enabled() -> bool {
     std::env::var_os("POLYISA_JIT_NOFASTMEM").is_none()
 }
 
+/// ctx の最終アクセスページキャッシュ（`mem_ld_*`/`mem_st_*`）を
+/// 生成コードで使うか。`POLYISA_JIT_NOPGCACHE` で無効化。
+fn pcache_enabled() -> bool {
+    std::env::var_os("POLYISA_JIT_NOPGCACHE").is_none()
+}
+
+// コンパイルされたブロック中の fast-path 適格メモリ操作の計数は
+// `crate::{MEMFAST_BLOCKS, MEMFAST_LD, MEMFAST_ST}`（POLYISA_STATS で出力）。
+
+/// `ops`（と If の腕）中の fast-path 適格 Load/Store を数える。
+fn memfast_scan(ops: &[Inst]) -> (u64, u64) {
+    use polyisa_mem::{AccessKind, Align, Endian};
+    let mut ld = 0u64;
+    let mut st = 0u64;
+    for i in ops {
+        match i {
+            Inst::Load { acc, .. }
+                if acc.endian == Endian::Le
+                    && acc.align != Align::Natural
+                    && acc.kind == AccessKind::DataRead =>
+            {
+                ld += 1;
+            }
+            Inst::Store { acc, .. }
+                if acc.endian == Endian::Le
+                    && acc.align != Align::Natural
+                    && acc.kind == AccessKind::DataWrite =>
+            {
+                st += 1;
+            }
+            Inst::If { t, f, .. } => {
+                let (l2, s2) = memfast_scan(t);
+                let (l3, s3) = memfast_scan(f);
+                ld += l2 + l3;
+                st += s2 + s3;
+            }
+            _ => {}
+        }
+    }
+    (ld, st)
+}
+
 /// フレーム内の値スロットの先頭。16 の倍数（`u128` の整列）。
 const VALS: i32 = 80;
 /// ヘルパー呼び出しのスクラッチ領域。16 の倍数（`u128` の整列）。
@@ -155,10 +197,27 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
         Some(ds)
     };
     let t1 = unsafe { core::arch::x86_64::_rdtsc() };
+    {
+        let (ld, st) = memfast_scan(&rec.ir.ops);
+        use core::sync::atomic::Ordering::Relaxed as R;
+        crate::MEMFAST_BLOCKS.fetch_add(1, R);
+        crate::MEMFAST_LD.fetch_add(ld, R);
+        crate::MEMFAST_ST.fetch_add(st, R);
+    }
     let mut g = Gen::new(rec, tabs, false);
     g.deadstore = deadstore.clone();
     g.e.deadstore = deadstore;
     g.chain = chain;
+    if !nofuse_enabled() {
+        let ft0 = unsafe { core::arch::x86_64::_rdtsc() };
+        let (skip, br) = detect_flag_fuse(&rec.ir, &g.uses);
+        crate::PROF_FUSE_TICKS.fetch_add(
+            unsafe { core::arch::x86_64::_rdtsc() } - ft0,
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        g.fuse_skip = skip;
+        g.fuse_br = br;
+    }
     let code = g.build();
     let t2 = unsafe { core::arch::x86_64::_rdtsc() };
     if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
@@ -242,6 +301,11 @@ struct Gen<'a> {
     chain: bool,
     /// chain entry（entry1）のオフセット。0=連結非対応。
     chain_off: u32,
+    /// FlagsX86→抽出連鎖→分岐 の融合計画。`fuse_skip` が立つ位置の
+    /// op（抽出連鎖の純粋 op）は発行しない。`fuse_br[pos]` が
+    /// `Some` なら If/Branch を host flag-set + jcc にする。
+    fuse_skip: Vec<bool>,
+    fuse_br: Vec<Option<FusedBr>>,
 }
 
 /// エミッタ。
@@ -1193,6 +1257,8 @@ impl Gen<'_> {
             deadstore: None,
             chain: false,
             chain_off: 0,
+            fuse_skip: Vec::new(),
+            fuse_br: Vec::new(),
         }
     }
 
@@ -1488,6 +1554,11 @@ impl Gen<'_> {
         self.depth += 1;
         for (pos, i) in ops.iter().enumerate() {
             self.pos = pos as u32;
+            // 融合で発行を省く抽出連鎖の op（トップレベル位置のみ）。
+            // If 腕内の pos はトップレベルと衝突するので depth==1 に限る。
+            if self.depth == 1 && self.fuse_skip.get(pos).copied().unwrap_or(false) {
+                continue;
+            }
             // キャッシュ対応は Bin の inline 算術だけ。それ以外は
             // レジスタを黙って使うので先に落とす（write-through なので
             // 落とすだけで正しさは保たれる）。
@@ -1890,7 +1961,7 @@ impl Gen<'_> {
                 if fast {
                     self.load_fast(d, addr, w, acc);
                 } else {
-                    self.rt_call(
+                    self.rt_call_mem(
                         rt::rt_load as *const (),
                         &[
                             Arg::Val(addr),
@@ -1921,7 +1992,7 @@ impl Gen<'_> {
                 if fast {
                     self.store_fast(addr, v, w, acc);
                 } else {
-                    self.rt_call(
+                    self.rt_call_mem(
                         rt::rt_store as *const (),
                         &[
                             Arg::Val(addr),
@@ -1940,7 +2011,7 @@ impl Gen<'_> {
                 pc,
                 next,
             } => {
-                self.rt_call(
+                self.rt_call_mem(
                     rt::rt_probe as *const (),
                     &[
                         Arg::Val(addr),
@@ -1969,7 +2040,7 @@ impl Gen<'_> {
                 self.e.mov_mr(RSP, SCRATCH + 16, RAX);
                 self.e.mov_rm(RAX, RSP, slot(new) + 8);
                 self.e.mov_mr(RSP, SCRATCH + 24, RAX);
-                self.rt_call(
+                self.rt_call_mem(
                     rt::rt_cmpx as *const (),
                     &[
                         Arg::Val(addr),
@@ -1992,7 +2063,7 @@ impl Gen<'_> {
                 pc,
                 next,
             } => {
-                self.rt_call(
+                self.rt_call_mem(
                     rt::rt_ldres as *const (),
                     &[
                         Arg::Val(addr),
@@ -2012,7 +2083,7 @@ impl Gen<'_> {
                 pc,
                 next,
             } => {
-                self.rt_call(
+                self.rt_call_mem(
                     rt::rt_stcond as *const (),
                     &[
                         Arg::Val(addr),
@@ -2027,6 +2098,22 @@ impl Gen<'_> {
                 self.e.st8(RSP, slot(d), RAX);
             }
             Inst::If { c, ref t, ref f } => {
+                if self.depth == 1
+                    && let Some(fb) = self.fuse_br.get(self.pos as usize).copied().flatten()
+                {
+                    // 融合: ホスト算術で旗を立て直し jcc にする。
+                    // 条件が偽(取らない)側へ飛ぶので cc を反転する。
+                    self.gen_flag_set(fb);
+                    let els = self.e.jcc(fb.cc ^ 1);
+                    self.gen_ops(t);
+                    self.vflush();
+                    let end = self.e.jmp();
+                    self.e.patch(els);
+                    self.gen_ops(f);
+                    self.vflush();
+                    self.e.patch(end);
+                    return;
+                }
                 self.gtest_cond(c);
                 let els = self.e.jcc(0x4); // jz -> else
                 self.gen_ops(t);
@@ -2049,6 +2136,16 @@ impl Gen<'_> {
                 self.e.mov_mr(RSP, 0, RAX);
             }
             Inst::Branch { c, target } => {
+                if self.depth == 1
+                    && let Some(fb) = self.fuse_br.get(self.pos as usize).copied().flatten()
+                {
+                    self.gen_flag_set(fb);
+                    let skip = self.e.jcc(fb.cc ^ 1);
+                    self.e.mov_ri(RAX, target);
+                    self.e.mov_mr(RSP, 0, RAX);
+                    self.e.patch(skip);
+                    return;
+                }
                 self.gtest_cond(c);
                 let skip = self.e.jcc(0x4);
                 self.e.mov_ri(RAX, target);
@@ -2067,6 +2164,10 @@ impl Gen<'_> {
     /// +16 perms。読み出しは写像が生きているかぎり正しい。
     /// 書き込み側は複製前に項目を落とすので stale にならない。
     fn load_fast(&mut self, d: Id, addr: Id, w: Wid, acc: polyisa_mem::Access) {
+        if pcache_enabled() {
+            self.load_fast_pc(d, addr, w, acc);
+            return;
+        }
         let bytes = w.bytes() as i32;
         self.e.vload(RAX, addr, Wid::W64);
         // rcx = 項目の番地、rdx = ページ番号。
@@ -2138,11 +2239,169 @@ impl Gen<'_> {
         self.e.patch(done);
     }
 
+    /// `src` の指すホスト番地から `d` に幅 `w` で読む。
+    /// `src` と `d` の受け側（rcx）が被らないよう内部で避ける。
+    fn emit_load_data(&mut self, src: u8, d: Id, w: Wid) {
+        match w {
+            Wid::W8 => {
+                self.e.movzx8(src, src, 0);
+                self.e.vstore(d, src, w);
+            }
+            Wid::W16 => {
+                self.e.movzx16(src, src, 0);
+                self.e.vstore(d, src, w);
+            }
+            Wid::W32 => {
+                self.e.mov_rm32(src, src, 0);
+                self.e.vstore(d, src, w);
+            }
+            Wid::W64 => {
+                self.e.mov_rm(src, src, 0);
+                self.e.vstore(d, src, w);
+            }
+            Wid::W128 => {
+                let hi = if src == RCX { RDX } else { RCX };
+                self.e.mov_rm(hi, src, 8);
+                self.e.mov_rm(src, src, 0);
+                self.e.store(RSP, slot(d), src, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, hi, Wid::W64);
+            }
+            Wid::W1 => unreachable!("1 ビットの load はない"),
+        }
+    }
+
+    /// `ptr` の指すホスト番地へ値 `v` を幅 `w` で書く。
+    /// 値の一時レジスタは `ptr` 以外を使う。
+    fn emit_store_data(&mut self, ptr: u8, v: Id, w: Wid) {
+        let tmp = if ptr == RAX { RDX } else { RAX };
+        if w == Wid::W128 {
+            // 16 バイトは 8 バイトずつ 2 連装で書く。値は
+            // write-through のスロットにあるので半分ずつ読める。
+            self.e.load(tmp, RSP, slot(v), Wid::W64, false);
+            self.e.mov_mr(ptr, 0, tmp);
+            self.e.load(tmp, RSP, slot(v) + 8, Wid::W64, false);
+            self.e.mov_mr(ptr, 8, tmp);
+        } else {
+            self.e.vload(tmp, v, w);
+            match w {
+                Wid::W8 => self.e.mov_mr8(ptr, 0, tmp),
+                Wid::W16 => self.e.mov_mr16(ptr, 0, tmp),
+                Wid::W32 => self.e.mov_mr32(ptr, 0, tmp),
+                Wid::W64 => self.e.mov_mr(ptr, 0, tmp),
+                _ => unreachable!("store fast path は W128 まで"),
+            }
+        }
+    }
+
+    /// 最終アクセスページキャッシュを捨てる。写像・フレームの
+    /// 私物化（COW）・DIRECT_W 充填可否を変えうるヘルパーを
+    /// 呼んだあとに焼く（ページ番号を u64::MAX に戻す）。
+    fn pcache_nuke(&mut self) {
+        self.e.st_imm32(RBX, coff!(mem_ld_page), -1);
+        self.e.st_imm32(RBX, coff!(mem_st_page), -1);
+    }
+
+    /// メモリ空間を触りうるヘルパーの呼び出し。戻ったあとの
+    /// ページキャッシュは必ず捨てる（参照するのは高速経路の
+    /// 生成だけだが、無効でも 2 命令なので一括で処理する）。
+    fn rt_call_mem(&mut self, f: *const (), args: &[Arg]) {
+        self.rt_call(f, args);
+        if pcache_enabled() {
+            self.pcache_nuke();
+        }
+    }
+
+    /// ページキャッシュつきの load 高速経路。
+    ///
+    /// 最初は ctx の `mem_ld_page` とページ番号を比べ、一致すれば
+    /// TLB 添字形成・タグ/許可検査を省いて `mem_ld_delta` を足すだけ。
+    /// delta は「タグ一致・R 許可」を通った項目からだけ充填するので
+    /// ページの写像そのものへの言及になる。充填以降に写像や host を
+    /// 変えうるのはメモリヘルパー（rt_load/rt_store/rt_cmpx/…）だけで、
+    /// その帰り道は必ず `pcache_nuke` が割り込むため、ヒット側は
+    /// 検査を再実行しなくてよい。
+    /// `mem_ld_page` は u64::MAX が空を表す（ページ番号は 2^52
+    /// 未満）。呼び出しは `call_block` ごとなのでキャッシュの寿命は
+    /// 連結チェーン 1 本ぶん — 連結内の別ブロックのアクセスにも効く。
+    fn load_fast_pc(&mut self, d: Id, addr: Id, w: Wid, acc: polyisa_mem::Access) {
+        let bytes = w.bytes() as i32;
+        let mut dones: Vec<usize> = Vec::new();
+        let mut slows: Vec<usize> = Vec::new();
+        self.e.vload(RAX, addr, Wid::W64);
+        // rdx = ページ番号。
+        self.e.mov_rr(RDX, RAX);
+        self.e.shr_ri(RDX, 12);
+        // 直前に検査したページなら delta を足すだけ。
+        self.e.alu_rm(0x3B, RDX, RBX, coff!(mem_ld_page)); // cmp rdx,[ctx]
+        let full0 = self.e.jcc(0x5); // jne -> full
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        slows.push(self.e.jcc(0x3)); // jae -> slow（ページ跨ぎ）
+        self.e.alu_rm(0x03, RAX, RBX, coff!(mem_ld_delta)); // add rax,[ctx]
+        self.emit_load_data(RAX, d, w);
+        self.e.xor_rr(RAX, RAX);
+        dones.push(self.e.jmp());
+        // 通常経路: shadow TLB を引く。rdx はページ番号のまま生きる。
+        let full = self.e.pos();
+        self.e.patch_to(full0, full);
+        self.e.mov_rr(RCX, RDX);
+        self.e.and_ri(RCX, 4095);
+        self.e.shl_ri(RCX, 5);
+        self.e.alu_rm(0x03, RCX, RBX, coff!(tlb_base)); // add rcx, [ctx.tlb]
+        self.e.alu_rm(0x3B, RDX, RCX, 0); // cmp rdx, [rcx]
+        slows.push(self.e.jcc(0x5)); // jne -> slow
+        // 読み許可（Perms::R = 1）の検査。
+        self.e.test8_mi(RCX, 16, 1);
+        slows.push(self.e.jcc(0x4)); // jz -> slow
+        // 検査を通った項目から {page, delta} を充填する。
+        // delta = host_base - page_base。
+        self.e.mov_mr(RBX, coff!(mem_ld_page), RDX);
+        self.e.shl_ri(RDX, 12);
+        self.e.neg_r(true, RDX);
+        self.e.alu_rm(0x03, RDX, RCX, 8); // add rdx, [rcx+8]
+        self.e.mov_mr(RBX, coff!(mem_ld_delta), RDX);
+        // ページ跨ぎの検査: offset + bytes <= 4096。
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        slows.push(self.e.jcc(0x3)); // jae -> slow
+        // host 番地 = host_base + offset を rdx に作って読む。
+        self.e.alu_rm(0x03, RDX, RCX, 8); // add rdx, [rcx+8]
+        self.emit_load_data(RDX, d, w);
+        // fault_check 合流の前に rax を 0 にする（値はスロットに収めた）。
+        self.e.xor_rr(RAX, RAX);
+        dones.push(self.e.jmp());
+        // 低速経路: ヘルパーへ。戻り道でキャッシュを捨てる
+        // （lazy 充填・複製・許可変更がありうる）。
+        let slow = self.e.pos();
+        for p in slows {
+            self.e.patch_to(p, slow);
+        }
+        self.rt_call_mem(
+            rt::rt_load as *const (),
+            &[
+                Arg::Val(addr),
+                Arg::Imm(u64::from(w.bits())),
+                Arg::Imm(rt::pack_access(acc)),
+                Arg::Ptr(d),
+            ],
+        );
+        let done = self.e.pos();
+        for p in dones {
+            self.e.patch_to(p, done);
+        }
+    }
+
     /// store の高速経路。shadow TLB の項目がタグ一致・W 許可・
     /// 直接書き込み可（DIRECT_W）でページ内に収まるときだけ、
     /// ホストメモリへ直接書く。外れるときはヘルパーへ落ちる
     /// （COW の複製・コード書き込み検出・許可検査はそちら）。
     fn store_fast(&mut self, addr: Id, v: Id, w: Wid, acc: polyisa_mem::Access) {
+        if pcache_enabled() {
+            self.store_fast_pc(addr, v, w, acc);
+            return;
+        }
         let bytes = w.bytes() as i32;
         self.e.vload(RAX, addr, Wid::W64);
         // rcx = 項目の番地、rdx = ページ番号。
@@ -2203,6 +2462,83 @@ impl Gen<'_> {
             ],
         );
         self.e.patch(done);
+    }
+
+    /// ページキャッシュつきの store 高速経路。考え方は
+    /// `load_fast_pc` と同じで、`mem_st_*` は W+DIRECT_W の
+    /// 検査を通った項目だけが充填する。DIRECT_W が充填後に
+    /// 落ちうるのは予約の有効化（LdRes のヘルパー）・コード印
+    /// （mark_code・コンパイル側の仕事で実行中には走らない）
+    /// ・COW 複製（rt_store 等）だけで、いずれもヘルパー呼び出し
+    /// 経路に乗るため帰り道の nuke で担保する。
+    fn store_fast_pc(&mut self, addr: Id, v: Id, w: Wid, acc: polyisa_mem::Access) {
+        let bytes = w.bytes() as i32;
+        let mut dones: Vec<usize> = Vec::new();
+        let mut slows: Vec<usize> = Vec::new();
+        self.e.vload(RAX, addr, Wid::W64);
+        // rdx = ページ番号。
+        self.e.mov_rr(RDX, RAX);
+        self.e.shr_ri(RDX, 12);
+        // 直前に検査したページなら delta を足して書くだけ。
+        self.e.alu_rm(0x3B, RDX, RBX, coff!(mem_st_page)); // cmp rdx,[ctx]
+        let full0 = self.e.jcc(0x5); // jne -> full
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        slows.push(self.e.jcc(0x3)); // jae -> slow
+        self.e.alu_rm(0x03, RAX, RBX, coff!(mem_st_delta)); // add rax,[ctx]
+        self.emit_store_data(RAX, v, w);
+        self.e.xor_rr(RAX, RAX);
+        dones.push(self.e.jmp());
+        // 通常経路: shadow TLB。
+        let full = self.e.pos();
+        self.e.patch_to(full0, full);
+        self.e.mov_rr(RCX, RDX);
+        self.e.and_ri(RCX, 4095);
+        self.e.shl_ri(RCX, 5);
+        self.e.alu_rm(0x03, RCX, RBX, coff!(tlb_base)); // add rcx, [ctx.tlb]
+        self.e.alu_rm(0x3B, RDX, RCX, 0); // cmp rdx, [rcx]
+        slows.push(self.e.jcc(0x5)); // jne -> slow
+        // 書き許可（Perms::W = 2）と直接書き込み可（bit 8）の検査。
+        self.e.test8_mi(RCX, 16, 2);
+        slows.push(self.e.jcc(0x4)); // jz -> slow
+        self.e.test8_mi(RCX, 17, 1);
+        slows.push(self.e.jcc(0x4)); // jz -> slow
+        // 検査を通った項目から {page, delta} を充填する。
+        self.e.mov_mr(RBX, coff!(mem_st_page), RDX);
+        self.e.shl_ri(RDX, 12);
+        self.e.neg_r(true, RDX);
+        self.e.alu_rm(0x03, RDX, RCX, 8); // add rdx, [rcx+8]
+        self.e.mov_mr(RBX, coff!(mem_st_delta), RDX);
+        // ページ跨ぎの検査。
+        self.e.mov_rr(RDX, RAX);
+        self.e.and_ri(RDX, 4095);
+        self.e.cmp_ri(RDX, 4097 - bytes);
+        slows.push(self.e.jcc(0x3)); // jae -> slow
+        // host 番地を rdx に作って書く。
+        self.e.alu_rm(0x03, RDX, RCX, 8); // add rdx, [rcx+8]
+        self.emit_store_data(RDX, v, w);
+        self.e.xor_rr(RAX, RAX);
+        dones.push(self.e.jmp());
+        // 低速経路。rt_store は COW・予約解除・コード検出で
+        // 写像や DIRECT_W を変えうるので帰り道で nuke する。
+        let slow = self.e.pos();
+        for p in slows {
+            self.e.patch_to(p, slow);
+        }
+        self.rt_call_mem(
+            rt::rt_store as *const (),
+            &[
+                Arg::Val(addr),
+                Arg::Imm(u64::from(w.bits())),
+                Arg::Imm(rt::pack_access(acc)),
+                Arg::Ptr(v),
+            ],
+        );
+        let done = self.e.pos();
+        for p in dones {
+            self.e.patch_to(p, done);
+        }
     }
 
     /// `Bin` のコード生成。
@@ -2527,6 +2863,22 @@ impl Gen<'_> {
         self.e.and_ri32(RAX, mask);
         self.e.or_rr32(RAX, RCX);
         self.e.mov_mr32(RSP, slot(d), RAX);
+    }
+
+    /// 融合分岐の旗立て。`gen_flags_x86` の再実行部だけを行い、
+    /// ホスト旗を生きたままにする（直後に jcc が続く）。
+    fn gen_flag_set(&mut self, fb: FusedBr) {
+        if fb.wide {
+            self.e.mov_rm(RCX, RSP, slot(fb.xv));
+        } else {
+            self.e.mov_rm32(RCX, RSP, slot(fb.xv));
+        }
+        match fb.kind {
+            0 => self.e.alu_rm_w(fb.wide, 0x03, RCX, RSP, slot(fb.y)), // add
+            1 => self.e.alu_rm_w(fb.wide, 0x2B, RCX, RSP, slot(fb.y)), // sub
+            _ => self.e.test_rr_w(fb.wide, RCX),
+        }
+        self.vclobber(RCX);
     }
 
     fn gen_bin(&mut self, d: Id, op: BinOp, a: Id, b: Id, w: Wid) {
@@ -3410,6 +3762,494 @@ impl<'a> Sim<'a> {
     }
 }
 
+// ---- host EFLAGS の producer→consumer 融合 ----
+
+/// `FlagsX86 → 併合 → Set → 抽出連鎖 → If/Branch` の典型形で、
+/// 抽出連鎖の emission を全部省いて分岐直前にホスト算術を再実行し、
+/// host jcc に置き換える。フラグワードの物質化・併合・Set は
+/// そのまま発行する（eflags の状態更新は観測され得るので省けない;
+/// 省けるのは抽出側だけ）。融合の枝情報。
+#[derive(Clone, Copy)]
+struct FusedBr {
+    /// FlagsX86 の kind（0=add 1=sub 2=logic）。
+    kind: u8,
+    /// ホスト算術の左被演算子。kind 0/1 は x、2 は v。
+    xv: Id,
+    /// kind 0/1 の右被演算子 y。kind 2 では未使用。
+    y: Id,
+    /// 幅は W32/W64 だけ（FlagsX86 の約束）。
+    wide: bool,
+    /// guest 条件が真 ⇔ この cc の host jcc が取られる（0-F）。
+    cc: u8,
+}
+
+/// `fuse_cone` の使い回しバッファ（分岐ごとの alloc を避ける）。
+/// `mark` は世代スタンプ: `== epoch` で走査済み、`epoch+1` で併合 f 葉、
+/// `epoch+2` で bits 葉。呼ぶたびに epoch を 3 進めるので消去が要らない。
+#[derive(Default)]
+struct FuseScratch {
+    epoch: u32,
+    mark: Vec<u32>,
+    inuse: Vec<u32>,
+    order: Vec<u32>,
+    vals: Vec<u128>,
+    stack: Vec<Id>,
+    tmp: Vec<Id>,
+}
+
+impl FuseScratch {
+    fn reset(&mut self, n: usize) {
+        self.epoch += 3;
+        if self.epoch == u32::MAX {
+            // スタンプが回り切ったら全部 0 にして再開（実際には
+            // 届かないが形式化しておく）。
+            self.mark.iter_mut().for_each(|x| *x = 0);
+            self.epoch = 3;
+        }
+        self.mark.resize(n, 0);
+        self.inuse.resize(n, 0);
+        self.order.clear();
+        self.vals.resize(n, 0);
+        self.stack.clear();
+        self.tmp.clear();
+    }
+}
+
+/// `or(and(x,k), flags)` / `or(flags, and(x,k))` の形から
+/// FlagsX86 の定義位置を取り出す。and 側は定数マスクで旗ビット
+/// （0x8D5）を含まないこと（= 併合で bits の旗がそのまま残る）。
+fn merge_flags_pos(ops: &[Inst], defs: &[u32], a: Id, b: Id) -> Option<u32> {
+    let def_of = |u: Id| -> Option<&Inst> {
+        let p = *defs.get(u as usize)?;
+        (p != u32::MAX).then(|| &ops[p as usize])
+    };
+    let const_of = |u: Id| -> Option<u128> {
+        match def_of(u)? {
+            Inst::Const { v, w, .. } => Some(*v & w.mask()),
+            _ => None,
+        }
+    };
+    let side = |x: Id, y: Id| -> Option<u32> {
+        if !matches!(def_of(y)?, Inst::FlagsX86 { .. }) {
+            return None;
+        }
+        if let Inst::Bin {
+            op: BinOp::And,
+            a: xa,
+            b: xb,
+            ..
+        } = def_of(x)?
+        {
+            let ok = [*xa, *xb]
+                .iter()
+                .any(|&k| const_of(k).is_some_and(|k| k & 0x8D5 == 0));
+            if ok {
+                return Some(defs[y as usize]);
+            }
+        }
+        None
+    };
+    side(a, b).or(side(b, a))
+}
+
+/// 分岐条件 `c` の依存錐を辿り、FlagsX86 派生の純粋な旗条件なら
+/// 融合情報と「発行を省ける錐の値 Id 列」を返す。
+/// 葉は `FlagsX86` の出力（bits）か、それを旧旗と併合した
+/// `or(and(old, !0x8D5 部分集合), bits)`（フラグワード f）に限る。
+/// それ以外の葉（Get や別の演算結果）が混ざれば None。
+/// `okcone[c]` が落ちている時点で return する（分岐ごとの DFS を省く）。
+fn fuse_cone(
+    ir: &polyisa_ir::Ir,
+    defs: &[u32],
+    uses: &[u32],
+    okcone: &[bool],
+    c: Id,
+    s: &mut FuseScratch,
+) -> Option<(FusedBr, Vec<Id>)> {
+    if !okcone.get(c as usize).copied().unwrap_or(false) {
+        return None;
+    }
+    let ops = &ir.ops;
+    let n = ir.wids.len();
+    s.reset(n);
+    let epoch = s.epoch;
+    let FuseScratch {
+        mark,
+        inuse,
+        order,
+        vals,
+        stack,
+        tmp,
+        ..
+    } = &mut *s;
+    // `or(and, flags)` の形か。flags 側の FlagsX86 の位置を返す。
+    let merge_src = |a: Id, b: Id| merge_flags_pos(ops, defs, a, b);
+    // 依存錐を DFS。発行を省く錐の値は `cone`、フラグワードとして
+    // 入力を与える葉は `leaf_is_f`（true=併合結果 f・false=bits）。
+    let mut cone: Vec<Id> = Vec::new();
+    let mut src: Option<(u8, Id, Id, Id, Wid)> = None;
+    stack.push(c);
+    while let Some(u) = stack.pop() {
+        if u as usize >= n {
+            return None;
+        }
+        if mark[u as usize] >= epoch {
+            continue;
+        }
+        mark[u as usize] = epoch;
+        order.push(u);
+        let p = *defs.get(u as usize)?;
+        if p == u32::MAX {
+            return None;
+        }
+        match *ops.get(p as usize)? {
+            Inst::Const { .. } => {}
+            Inst::FlagsX86 {
+                kind, x, y, v, w, ..
+            } => {
+                match src {
+                    Some((k0, x0, y0, v0, w0))
+                        if k0 != kind || x0 != x || y0 != y || v0 != v || w0 != w =>
+                    {
+                        return None;
+                    }
+                    _ => src = Some((kind, x, y, v, w)),
+                }
+                mark[u as usize] = epoch + 2;
+            }
+            Inst::Bin {
+                op: BinOp::Or,
+                a,
+                b,
+                w: Wid::W32,
+                ..
+            } if merge_src(a, b).is_some() || merge_src(b, a).is_some() => {
+                let p2 = merge_src(a, b).or(merge_src(b, a))?;
+                let Inst::FlagsX86 {
+                    kind, x, y, v, w, ..
+                } = *ops.get(p2 as usize)?
+                else {
+                    return None;
+                };
+                match src {
+                    Some((k0, x0, y0, v0, w0))
+                        if k0 != kind || x0 != x || y0 != y || v0 != v || w0 != w =>
+                    {
+                        return None;
+                    }
+                    _ => src = Some((kind, x, y, v, w)),
+                }
+                mark[u as usize] = epoch + 1;
+            }
+            // 純粋な op だけ錐に入れる（評価で再現できるもの）。
+            Inst::Bin { a, b, .. } | Inst::Cmp { a, b, .. } => {
+                cone.push(u);
+                stack.push(a);
+                stack.push(b);
+            }
+            Inst::Sel { c: cc, t, f, .. } => {
+                cone.push(u);
+                stack.push(cc);
+                stack.push(t);
+                stack.push(f);
+            }
+            Inst::Un {
+                op: UnOp::Not, a, ..
+            } => {
+                cone.push(u);
+                stack.push(a);
+            }
+            Inst::Ext { a, .. } => {
+                cone.push(u);
+                stack.push(a);
+            }
+            _ => return None,
+        }
+    }
+    let (kind, x, y, v, w) = src?;
+    if !matches!(w, Wid::W32 | Wid::W64) || ir.wids[c as usize] != Wid::W1 {
+        return None;
+    }
+    // 融合枝が読む被演算子の値が錐に入ると、その定義 op を省くので
+    // スロットが古い値のままになる。
+    if cone.contains(&x) || cone.contains(&y) || cone.contains(&v) {
+        return None;
+    }
+    // 錐の値の全使用が錐 ∪ {c の分岐} に収まるか。錐の op の発行を
+    // 省くので、他から読まれる値のスロットを空にできない。
+    // 錐内部の使用回数を数え、全体使用回数と比較する。
+    // inuse は前回呼び出しの値が残るので読む要素だけ 0 に戻す。
+    for &u in &cone {
+        inuse[u as usize] = 0;
+    }
+    for &u in &cone {
+        collect_uses(&ops[defs[u as usize] as usize], tmp);
+        for &u2 in tmp.iter() {
+            inuse[u2 as usize] += 1;
+        }
+        tmp.clear();
+    }
+    for &u in &cone {
+        let need = inuse[u as usize] + u32::from(u == c);
+        if uses.get(u as usize).copied().unwrap_or(0) != need {
+            return None;
+        }
+    }
+    // 評価順: 葉・定数・錐の定義位置を昇順に。
+    for u in order.iter_mut() {
+        *u = defs[*u as usize];
+    }
+    order.sort_unstable();
+    order.dedup();
+    let eval = |vals: &mut [u128], input: &dyn Fn(Id) -> u128| -> u128 {
+        for &p in order.iter() {
+            match ops[p as usize] {
+                Inst::Const { d, v, w } => vals[d as usize] = v & w.mask(),
+                Inst::FlagsX86 { d, .. } => vals[d as usize] = input(d),
+                Inst::Bin { d, op, a, b, w } => {
+                    vals[d as usize] = if mark[d as usize] > epoch {
+                        input(d)
+                    } else {
+                        polyisa_ir::opt::eval_bin(op, w, vals[a as usize], vals[b as usize])
+                    };
+                }
+                Inst::Cmp { d, op, a, b, w } => {
+                    vals[d as usize] = u128::from(polyisa_ir::opt::eval_cmp(
+                        op,
+                        w,
+                        vals[a as usize],
+                        vals[b as usize],
+                    ));
+                }
+                Inst::Sel {
+                    d,
+                    c: cc,
+                    t,
+                    f: ff,
+                    w,
+                } => {
+                    let v = if vals[cc as usize] != 0 {
+                        vals[t as usize]
+                    } else {
+                        vals[ff as usize]
+                    };
+                    vals[d as usize] = v & w.mask();
+                }
+                Inst::Un { d, op, a, w } => {
+                    debug_assert_eq!(op, UnOp::Not);
+                    vals[d as usize] = !vals[a as usize] & w.mask();
+                }
+                Inst::Ext { d, op, a, from, to } => {
+                    vals[d as usize] = polyisa_ir::opt::eval_ext(op, from, to, vals[a as usize]);
+                }
+                _ => unreachable!("錐に入れたのは純粋 op のみ"),
+            }
+        }
+        vals[c as usize] & 1
+    };
+    // host jcc の条件関数。cc は 0-F。
+    let host_cc = |o: u8, h: u32| -> bool {
+        let cf = h & 1 != 0;
+        let pf = h >> 2 & 1 != 0;
+        let zf = h >> 6 & 1 != 0;
+        let sf = h >> 7 & 1 != 0;
+        let of = h >> 11 & 1 != 0;
+        match o {
+            0x0 => of,
+            0x1 => !of,
+            0x2 => cf,
+            0x3 => !cf,
+            0x4 => zf,
+            0x5 => !zf,
+            0x6 => cf || zf,
+            0x7 => !(cf || zf),
+            0x8 => sf,
+            0x9 => !sf,
+            0xA => pf,
+            0xB => !pf,
+            0xC => sf != of,
+            0xD => sf == of,
+            0xE => zf || sf != of,
+            _ => !zf && sf == of,
+        }
+    };
+    // 実現可能なフラグワード値を列挙。kind 0/1 は 6 旗すべて実、
+    // kind 2(logic)は CF/OF/AF が 0 で SZP のみ動く。
+    let combos: &[u32] = match kind {
+        0 | 1 => &(0..64u32)
+            .map(|b| {
+                (b & 1)
+                    | ((b & 2) << 1)
+                    | ((b & 4) << 2)
+                    | ((b & 8) << 3)
+                    | ((b & 16) << 3)
+                    | ((b & 32) << 6)
+            })
+            .collect::<Vec<u32>>(),
+        2 => &(0..8u32)
+            .map(|b| ((b & 1) << 2) | ((b & 2) << 5) | ((b & 4) << 5))
+            .collect::<Vec<u32>>(),
+        _ => return None,
+    };
+    // 条件錐の真理値表を 1 パスで作る。同時に f 系の葉の非旗ビットを
+    // 全立ちでプローブし、錐が非旗ビットを読む形（=旗だけの関数で
+    // ないもの）を除く。
+    const JUNK: u32 = !0x8D5;
+    let mut tt = 0u128;
+    for (i, &b) in combos.iter().enumerate() {
+        let base = eval(vals.as_mut_slice(), &|_| u128::from(b));
+        let probed = eval(vals.as_mut_slice(), &|u| {
+            u128::from(if mark[u as usize] == epoch + 1 {
+                b | JUNK
+            } else {
+                b
+            })
+        });
+        if probed != base {
+            return None;
+        }
+        tt |= base << i;
+    }
+    // 真理値表が一致する host cc を探す（cc 側の表はこの場で作る。
+    // eval 1 回分より安い）。
+    let cc = (0u8..16).find(|&o| {
+        combos
+            .iter()
+            .enumerate()
+            .all(|(i, &b)| (tt >> i & 1 != 0) == host_cc(o, b))
+    })?;
+    Some((
+        FusedBr {
+            kind,
+            xv: if kind == 2 { v } else { x },
+            y,
+            wide: w == Wid::W64,
+            cc,
+        },
+        cone,
+    ))
+}
+/// ブロック全体の融合計画。分岐 op の位置 → `FusedBr`、省く op の
+/// 位置の集合を返す。
+/// ブロック全体の融合計画。分岐 op の位置 → `FusedBr`、省く op の
+/// 位置の集合を返す。`uses` は `ScanTabs` で計算済みのものを使う。
+fn detect_flag_fuse(ir: &polyisa_ir::Ir, uses: &[u32]) -> (Vec<bool>, Vec<Option<FusedBr>>) {
+    let ops = &ir.ops;
+    let n = ir.wids.len();
+    // 分岐か FlagsX86 がなければ仕事がない（op 走査自体も省く）。
+    if !ops
+        .iter()
+        .any(|i| matches!(i, Inst::If { .. } | Inst::Branch { .. }))
+        || !ops.iter().any(|i| matches!(i, Inst::FlagsX86 { .. }))
+    {
+        return (Vec::new(), Vec::new());
+    }
+    // 値→定義位置の表と「純粋旗錐の前置き判定」を 1 パスで作る。
+    // 葉が Const/FlagsX86/併合 Or だけの錐だけが融合対象になるので、
+    // 非旗条件の分岐（大半）は分岐ごとの DFS を呼ばずに O(1) で落ちる。
+    let mut defs = vec![u32::MAX; n];
+    let mut okcone = vec![false; n];
+    for (p, i) in ops.iter().enumerate() {
+        let ok = match *i {
+            Inst::Const { .. } | Inst::FlagsX86 { .. } => true,
+            Inst::Bin {
+                op: BinOp::Or,
+                a,
+                b,
+                w: Wid::W32,
+                ..
+            } if merge_flags_pos(ops, &defs, a, b).is_some() => true,
+            Inst::Bin { a, b, .. } | Inst::Cmp { a, b, .. } => {
+                okcone.get(a as usize).copied().unwrap_or(false)
+                    && okcone.get(b as usize).copied().unwrap_or(false)
+            }
+            Inst::Sel { c, t, f, .. } => {
+                okcone.get(c as usize).copied().unwrap_or(false)
+                    && okcone.get(t as usize).copied().unwrap_or(false)
+                    && okcone.get(f as usize).copied().unwrap_or(false)
+            }
+            Inst::Un {
+                op: UnOp::Not, a, ..
+            }
+            | Inst::Ext { a, .. } => okcone.get(a as usize).copied().unwrap_or(false),
+            _ => false,
+        };
+        polyisa_ir::opt::each_out(i, |d| {
+            defs[d as usize] = p as u32;
+            okcone[d as usize] = ok;
+        });
+    }
+    // hit しないブロック（大半）では配列を確保しない。
+    let mut skip: Vec<bool> = Vec::new();
+    let mut br: Vec<Option<FusedBr>> = Vec::new();
+    let mut any = false;
+    let mut scratch = FuseScratch::default();
+    for (q, i) in ops.iter().enumerate() {
+        let c = match *i {
+            Inst::If { c, .. } | Inst::Branch { c, .. } => c,
+            _ => continue,
+        };
+        if let Some((fb, cone)) = fuse_cone(ir, &defs, uses, &okcone, c, &mut scratch) {
+            if !any {
+                any = true;
+                skip.resize(ops.len(), false);
+                br.resize_with(ops.len(), || None);
+            }
+            for &u in &cone {
+                skip[defs[u as usize] as usize] = true;
+            }
+            br[q] = Some(fb);
+            crate::PROF_FUSE_HIT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        } else {
+            crate::PROF_FUSE_MISS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if okcone.get(c as usize).copied().unwrap_or(false) {
+                crate::PROF_FUSE_FAIL.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            }
+            if fusetrace_enabled() && cone_has_flags(ir, &defs, c) {
+                eprintln!("fusetrace miss entry? op[{q}]={i:?}");
+                for (j, o) in ops.iter().enumerate() {
+                    eprintln!("  {j}: {o:?}");
+                }
+            }
+        }
+    }
+    (skip, br)
+}
+
+fn nofuse_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOFUSE").is_some())
+}
+
+/// POLYISA_JIT_FUSETRACE: 融合できなかった旗由来の分岐を IR ごと出す。
+fn fusetrace_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_FUSETRACE").is_some())
+}
+
+/// `c` の依存をたどって FlagsX86/eflags Get が絡むか（診断用）。
+fn cone_has_flags(ir: &polyisa_ir::Ir, defs: &[u32], c: Id) -> bool {
+    let ops = &ir.ops;
+    let mut seen = vec![false; ir.wids.len()];
+    let mut stack = vec![c];
+    while let Some(u) = stack.pop() {
+        if u as usize >= ir.wids.len() || seen[u as usize] {
+            continue;
+        }
+        seen[u as usize] = true;
+        let p = defs.get(u as usize).copied().unwrap_or(u32::MAX);
+        if p == u32::MAX {
+            continue;
+        }
+        match ops[p as usize] {
+            Inst::FlagsX86 { .. } => return true,
+            Inst::Get { off: 68, .. } => return true,
+            _ => collect_uses(&ops[p as usize], &mut stack),
+        }
+    }
+    false
+}
+
 /// deadstore 計画を emission なしの状態遷移走査で計算する。
 /// 戻り値の `ds[i]` は「値 `i` のスロットが一度も読まれない」
 /// （escape もスロット読み出しもない）こと。
@@ -3986,5 +4826,190 @@ mod tests {
                 },
             }
         }
+    }
+
+    /// FlagsX86→抽出→If の典型形で融合が検出され、ZF 条件が
+    /// host の jz (cc=0x4) に写像されることを見る(M4)。
+    #[test]
+    fn fuse_opt_cmp_jcc() {
+        let mut wids: Vec<Wid> = Vec::new();
+        let mut ops: Vec<Inst> = Vec::new();
+        let mut def = |w: Wid| -> Id {
+            let d = wids.len() as Id;
+            wids.push(w);
+            d
+        };
+        let x = def(Wid::W32);
+        ops.push(Inst::Get {
+            d: x,
+            off: 0,
+            w: Wid::W32,
+        });
+        let y = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: y,
+            w: Wid::W32,
+            v: 3,
+        });
+        let v = def(Wid::W32);
+        ops.push(Inst::Bin {
+            d: v,
+            op: BinOp::Sub,
+            a: x,
+            b: y,
+            w: Wid::W32,
+        });
+        let old = def(Wid::W32);
+        ops.push(Inst::Get {
+            d: old,
+            off: 68,
+            w: Wid::W32,
+        });
+        let bits = def(Wid::W32);
+        ops.push(Inst::FlagsX86 {
+            d: bits,
+            kind: 1,
+            x,
+            y,
+            v,
+            w: Wid::W32,
+        });
+        let km = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: km,
+            w: Wid::W32,
+            v: !0x8D5u64 as u128,
+        });
+        let cleared = def(Wid::W32);
+        ops.push(Inst::Bin {
+            d: cleared,
+            op: BinOp::And,
+            a: old,
+            b: km,
+            w: Wid::W32,
+        });
+        let f = def(Wid::W32);
+        ops.push(Inst::Bin {
+            d: f,
+            op: BinOp::Or,
+            a: cleared,
+            b: bits,
+            w: Wid::W32,
+        });
+        ops.push(Inst::Set {
+            off: 68,
+            w: Wid::W32,
+            v: f,
+        });
+        // その間に別の op があることもある(cmove 用 cmp など)
+        let flags = def(Wid::W32);
+        ops.push(Inst::Get {
+            d: flags,
+            off: 68,
+            w: Wid::W32,
+        });
+        let kzf = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: kzf,
+            w: Wid::W32,
+            v: 0x40,
+        });
+        let masked = def(Wid::W32);
+        ops.push(Inst::Bin {
+            d: masked,
+            op: BinOp::And,
+            a: flags,
+            b: kzf,
+            w: Wid::W32,
+        });
+        let k0 = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: k0,
+            w: Wid::W32,
+            v: 0,
+        });
+        let zf = def(Wid::W1);
+        ops.push(Inst::Cmp {
+            d: zf,
+            op: Cmp::Ne,
+            a: masked,
+            b: k0,
+            w: Wid::W32,
+        });
+        let k1 = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: k1,
+            w: Wid::W32,
+            v: 1,
+        });
+        let k0b = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: k0b,
+            w: Wid::W32,
+            v: 0,
+        });
+        let zsel = def(Wid::W32);
+        ops.push(Inst::Sel {
+            d: zsel,
+            c: zf,
+            t: k1,
+            f: k0b,
+            w: Wid::W32,
+        });
+        let cc = def(Wid::W1);
+        ops.push(Inst::Cmp {
+            d: cc,
+            op: Cmp::Eq,
+            a: zsel,
+            b: k0b,
+            w: Wid::W32,
+        });
+        let t32 = def(Wid::W32);
+        ops.push(Inst::Const {
+            d: t32,
+            w: Wid::W32,
+            v: 0x4066e1,
+        });
+        let t64 = def(Wid::W64);
+        ops.push(Inst::Const {
+            d: t64,
+            w: Wid::W64,
+            v: 0x4066e1,
+        });
+        ops.push(Inst::If {
+            c: cc,
+            t: vec![
+                Inst::Set {
+                    off: 64,
+                    w: Wid::W32,
+                    v: t32,
+                },
+                Inst::Jump { v: t64 },
+            ],
+            f: vec![],
+        });
+        let mut ir = polyisa_ir::Ir {
+            wids,
+            ops,
+            opt: false,
+        };
+        polyisa_ir::optimize(&mut ir);
+        let mut uses = vec![0u32; ir.wids.len()];
+        for i in &ir.ops {
+            count_uses(i, &mut uses);
+        }
+        let (skip, br) = detect_flag_fuse(&ir, &uses);
+        let ifpos = ir
+            .ops
+            .iter()
+            .position(|i| matches!(i, Inst::If { .. }))
+            .expect("If が残っている");
+        let fb = br[ifpos].expect("融合が検出される");
+        // 組んだ条件は zsel==0 ⇔ ZF=0 なので host jnz (0x5)。
+        assert_eq!(fb.cc, 0x5, "ZF=0 条件は host jnz");
+        assert_eq!(fb.kind, 1);
+        // 抽出錐(And→Cmp→Sel→Cmp)の 4 op が skip に入る。
+        let skipped = skip.iter().filter(|&&s| s).count();
+        assert_eq!(skipped, 4);
     }
 }

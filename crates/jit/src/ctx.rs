@@ -59,6 +59,19 @@ pub struct RtCtx {
     pub chain_calls: u64,
     /// パッチサイトを書き換えた回数。
     pub chain_patches: u64,
+    /// 直前に fast path が検査した load ページの番号。
+    /// u64::MAX は空（ページ番号は 2^52 未満なので衝突しない）。
+    /// 一致すれば `mem_ld_delta` でホスト番地を直接作れる。
+    /// 写像・直接書き込み可否を変えうるヘルパーは呼び出し後に
+    /// 生成コードがここへ u64::MAX を書き戻す（nuke）。
+    pub mem_ld_page: u64,
+    /// `mem_ld_page` のページの host 差分（host_addr = guest + delta）。
+    pub mem_ld_delta: u64,
+    /// store 側のページ番号。検査した許可が W+DIRECT_W まで含む点が
+    /// load 側と違うため別項目にする。
+    pub mem_st_page: u64,
+    /// `mem_st_page` の host 差分。
+    pub mem_st_delta: u64,
 }
 
 /// 遅延パッチサイトのレイアウト。x64 生成側と `chain_lookup` が共有する

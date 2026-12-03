@@ -63,6 +63,23 @@ pub struct InterpBackend {
 }
 
 impl InterpBackend {
+    /// メモリを除く複製。mem は空の空間になる。
+    /// spawn 系で「複製直後に空間を差し替える」経路が、深い複製を
+    /// 作って即捨てる無駄を避けるためのもの。
+    #[must_use]
+    pub fn clone_without_mem(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            mem: AddressSpace::new(),
+            ctrl: self.ctrl,
+            reservation: self.reservation,
+            fp_flags: self.fp_flags,
+            addr_mask: self.addr_mask,
+            ports: self.ports.clone(),
+            params: self.params.clone(),
+        }
+    }
+
     #[must_use]
     pub fn new(state_bytes: usize) -> Self {
         Self {
