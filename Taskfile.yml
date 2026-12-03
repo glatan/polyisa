@@ -78,6 +78,69 @@ tasks:
     cmds:
       - cargo test --release -p polyisa-engine --test bench_generic_direct -- --nocapture
 
+  # --- x86 エミュレータ性能計測(tools/perf/bench の task 面)---
+  # 設計は .local/bench-redesign.md、ベンチ定義の正本は tools/perf/bench.defs。
+  # task bench(上)は engine 内部のベンチで別物。
+  perf:prepare:
+    desc: "perf 計測の前提(release cli と bench バイナリ)を用意する"
+    internal: true
+    cmds:
+      - cargo build --release -p polyisa-cli
+      - python3 tools/perf/bench build
+
+  perf:quick:
+    desc: "壊滅的退化の単発スクリーン(~1分・コミット前用)"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench quick
+
+  perf:micro:
+    desc: "micro 5種 x host/jit 交差計測"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench micro {{.CLI_ARGS}}
+
+  perf:compile:
+    desc: "compile bench host/jit 交差計測"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench compile {{.CLI_ARGS}}
+
+  perf:compare:
+    desc: "N腕 A/B 判定(例: task perf:compare -- --arm base:.local/snaps/base --arm new)"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench compare {{.CLI_ARGS}}
+
+  perf:record:
+    desc: "正典キャンペーン(例: task perf:record -- <tag>)"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench record {{.CLI_ARGS}}
+
+  perf:profile:
+    desc: "PROF 分解(判定用ではない。例: task perf:profile -- --bench cpubench)"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench profile {{.CLI_ARGS}}
+
+  perf:seed:
+    desc: "compile bench 用依存の seed+SEED 記録"
+    cmds:
+      - python3 tools/perf/bench seed
+
+  perf:snapshot:
+    desc: "cli を provenance つきで保存(例: task perf:snapshot -- base)"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench snapshot {{.CLI_ARGS}}
+
+  perf:calibrate:
+    desc: "iters 再較正の提案を表示する"
+    deps: [perf:prepare]
+    cmds:
+      - python3 tools/perf/bench calibrate
+
   doctor:
     desc: "外部ツールとターゲットの有無と版を表示する"
     cmds:

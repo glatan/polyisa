@@ -30,6 +30,11 @@ polyisa では CI を使わず、すべての検査とテストを開発者の�
 | `task status` | [実装状況](../status.md)（`docs/status.md`）を再生成 |
 | `task status:dump` | 全 19 ISA の命令・モデル詳細一覧を `target/status/` へ書き出し |
 | `task bench` | 総称バックエンドと直接実装の比較ベンチマーク（`bench_generic_direct`）を実行 |
+| `task perf:quick` | x86 エミュレータ性能の壊滅的退化スクリーン（正典記録基準・コミット前用） |
+| `task perf:compare -- --arm X --arm Y` | 最適化の N 腕 A/B 判定（交差・min-of-N・inconclusive 印字） |
+| `task perf:micro` / `task perf:compile` | micro 5 種・compile bench の host/jit 交差計測 |
+| `task perf:record -- <tag>` | 正典キャンペーン（results.tsv への公式記録） |
+| `task perf:profile` / `perf:seed` / `perf:snapshot` / `perf:calibrate` | 分解分析・seed・cli 保存・較正（詳細は `tools/perf/bench --help`） |
 | `task doctor` | 外部ツールとインストール済み Rust ターゲットの版を表示 |
 | `task hooks:install` | `task check` を実行する Git pre-commit フックを `.git/hooks/pre-commit` に配置 |
 | `task container:build` | `Containerfile` から `localhost/polyisa-dev` イメージをビルド |
