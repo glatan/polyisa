@@ -93,7 +93,7 @@ pub struct SpawnAgg {
     pub n_thread: u64,
     /// spawn_vfork の回数。
     pub n_vfork: u64,
-    /// install_exec の呼び出し回数（成否両方）。
+    /// install_exec の呼び出し回数（elfload 成功分）。
     pub n_exec: u64,
     /// env.clone() の累積時間。fork 系 3 経路の合算。メモリ全体の
     /// 深い複製を含み、直後に差し替えられることが多い。
@@ -9447,6 +9447,15 @@ fn install_exec(
     sys.mmap_base = 0;
     sys.exe_path = path.to_string();
     env.backend.set(polyisa_guest_x86::sem::fs_base_ref(), 0);
+    // Linux の start_thread/flush_thread に揃える(M6 レビュー指摘)。
+    // fs は上で既に 0。gs もセレクタ 0 に戻る(x32 の TLS が gs 経由)。
+    // eflags は IF 立ちの初期値で DF/TF/AC の持ち越しを防ぐ。
+    // x87/SSE の制御状態も init state に戻す(丸め・例外マスクが
+    // 実行結果に効くので ABI として意味を持つ)。
+    env.backend.set(polyisa_guest_x86::sem::gs_base_ref(), 0);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x202);
+    env.backend.set(polyisa_guest_x86::sem::fcw_ref(), 0x037F);
+    env.backend.set(polyisa_guest_x86::sem::mxcsr_ref(), 0x1F80);
     // execve は捕捉済みハンドラを SIG_DFL に戻す。SIG_IGN と
     // マスク・保留は維持される。
     for a in sys.sigacts.borrow_mut().iter_mut() {
