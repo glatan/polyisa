@@ -2271,6 +2271,10 @@ impl Gen<'_> {
                     self.gen_ops(strip_jump(t));
                     self.vflush();
                     self.emit_tail(CtrlSrc::Imm(tpc));
+                    // t 腕内の早期出口(exit/unimpl/fault)はエピローグに
+                    // write-back を委譲するので、t 側の汚れは最終の
+                    // エピローグ集合へ合流させる必要がある。
+                    let dirty_t = self.dirty;
                     let p = self.e.jmp();
                     self.epi.push(p);
                     // f 経路の write-back は If 以前・f 自身の汚れ
@@ -2280,6 +2284,12 @@ impl Gen<'_> {
                     self.gen_ops(strip_jump(f));
                     self.vflush();
                     self.emit_tail(CtrlSrc::Imm(fpc));
+                    // キャッシュレジスタは常に対応フィールドの現値を
+                    // 持つので、エピローグの集合を保守的に広げても
+                    // 書き戻す値は正しい。
+                    for i in 0..4 {
+                        self.dirty[i] |= dirty_t[i];
+                    }
                     return;
                 }
                 if self.depth == 1

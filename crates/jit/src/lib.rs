@@ -4087,4 +4087,99 @@ mod chain_tests {
             }
         }
     }
+
+    /// M3 レビュー項1の回帰: t 腕内でキャッシュ対象フィールドを
+    /// 汚したあと Exit(epi 出口)で抜ける形。dirty を dirty0 に
+    /// 復元するだけだとエピローグの write-back 集合から t 側が
+    /// 抜け、state[16] の更新が静かに失われる。
+    #[test]
+    fn chain_two_site_taken_arm_exit_writes_back_dirty() {
+        let e = GuestException {
+            kind: ExceptionKind::Protection,
+            code: 0xbeef,
+            addr: None,
+            in_delay_slot: false,
+        };
+        // 0x100: if state[0] != 0 { state[16] = 7; raise; goto 0x200 }
+        //        else { 0x300 }
+        // 腕末尾が Jump{konst} なので二サイト化の対象。実行は Exit
+        // で抜けるので Jump には到達しない。
+        let head = Recorded {
+            entry: 0x100,
+            fall: 0x300,
+            ir: Ir {
+                opt: false,
+                wids: vec![Wid::W64, Wid::W64, Wid::W1, Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Get {
+                        d: 0,
+                        off: 0,
+                        w: Wid::W64,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: 0,
+                    },
+                    Inst::Cmp {
+                        d: 2,
+                        op: polyisa_sem::Cmp::Ne,
+                        a: 0,
+                        b: 1,
+                        w: Wid::W64,
+                    },
+                    Inst::Const {
+                        d: 3,
+                        w: Wid::W64,
+                        v: 7,
+                    },
+                    Inst::Const {
+                        d: 4,
+                        w: Wid::W64,
+                        v: 0x200,
+                    },
+                    Inst::If {
+                        c: 2,
+                        t: vec![
+                            Inst::Set {
+                                off: 16,
+                                w: Wid::W64,
+                                v: 3,
+                            },
+                            Inst::Exit {
+                                e,
+                                pc: 0x108,
+                                next: 0x110,
+                            },
+                            Inst::Jump { v: 4 },
+                        ],
+                        f: vec![],
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, head),
+                (0x200, blk_fall(0x200, 0x208, 1)),
+                (0x300, blk_fall(0x300, 0x308, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // コンパイルを通す 1 周目(条件真で t 腕の経路を compile)。
+        got.state[..8].copy_from_slice(&1u64.to_le_bytes());
+        let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        // 本番: 条件真で t 腕に入り Exit で抜ける。state[16]=7 が
+        // 書き戻されていなければオラクルとずれる。
+        got.state.fill(0);
+        got.state[..8].copy_from_slice(&1u64.to_le_bytes());
+        let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+        let mut want = InterpBackend::new(64);
+        want.state[..8].copy_from_slice(&1u64.to_le_bytes());
+        let (wx, _) = oracle(&mut want, &tx, 0x100);
+        assert!(same_exit(&gx, &wx), "{gx:?} vs {wx:?}");
+        assert_same(&want, &got, &[]);
+    }
 }
