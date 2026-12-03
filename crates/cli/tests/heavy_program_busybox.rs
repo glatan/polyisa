@@ -62,6 +62,34 @@ fn list_excludes_only_df() {
     assert!(target.iter().all(|name| *name != "df"));
 }
 
+/// exec の回帰: sh が exec で像を置き換えたあと正常に終了する。
+/// exec で汎用レジスタをクリアしないと、静的バイナリは rdx を
+/// rtld_fini として登録して exit 時に死ぬ(M6 分析で再現)。
+#[test]
+fn exec_chain_exits_cleanly() {
+    let path = busybox();
+    let ps = path.to_str().expect("utf-8 path").to_string();
+    for script in [
+        format!("exec {ps} echo exec-chain-ok"),
+        // 二段の exec でも同じ(状態が世代をまたがないこと)。
+        format!("exec {ps} sh -c 'exec {ps} echo exec-chain2-ok'"),
+    ] {
+        let argv: Vec<String> = ["sh", "-c", &script]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let (code, out) = polyisa_cli::run_x86::run_elf_x86_64_captured(&ps, &argv)
+            .unwrap_or_else(|e| panic!("{script}: {e}"));
+        assert_eq!(code, 0, "{script}");
+        let expect = if script.contains("chain2") {
+            b"exec-chain2-ok\n".as_slice()
+        } else {
+            b"exec-chain-ok\n".as_slice()
+        };
+        assert_eq!(out.as_slice(), expect, "{script}");
+    }
+}
+
 #[test]
 fn true_echo_uname_id_match() {
     let path = busybox();

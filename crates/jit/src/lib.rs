@@ -1200,6 +1200,16 @@ pub static MEMFAST_BLOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub static MEMFAST_LD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static MEMFAST_ST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// POLYISA_CHAIN_MEASURE 計装: `chain_lookup` 呼出の内訳。
+/// UNRES = 完全鍵でターゲットが引けなかった（未翻訳・世代/空間違い）、
+/// ALT = サイトがこのエポックで別ターゲットに束縛済み（条件分岐の
+/// 第2方向や多形态の交互）、STALE = サイトが過去エポック束縛
+/// （CNT>0）、COLD = サイトがまだ一度も張られていない。
+pub static CHAIN_UNRES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CHAIN_ALT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CHAIN_STALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CHAIN_COLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// POLYISA_JIT_PROF: 区間計測の有効化。既定では rdtsc の発行自体を
 /// 省くため、各計測点はこのフラグで囲う（OnceLock で 1 回だけ解決）。
 #[must_use]
@@ -1697,7 +1707,11 @@ unsafe fn chain_lookup_body<T: Translate>(
     let t = unsafe { &*sc.t };
     let blocks = unsafe { &*sc.blocks };
     let key = t.key(b, pc);
+    let meas = chain_measure_enabled();
     let Some((c, _, insns)) = blocks.get(&key) else {
+        if meas {
+            CHAIN_UNRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
         return 0;
     };
     let Some(addr) = c.chain_addr() else { return 0 };
@@ -1706,6 +1720,17 @@ unsafe fn chain_lookup_body<T: Translate>(
     if !site.is_null() && ctx.chain_epoch != 0 {
         let skey = t.key(b, src);
         if let Some((sc_, _, _)) = blocks.get(&skey) {
+            if meas {
+                use core::sync::atomic::Ordering::Relaxed;
+                let epo = sc_.site_read(site as usize, chain_site::EPO).unwrap_or(0);
+                if epo == ctx.chain_epoch {
+                    CHAIN_ALT.fetch_add(1, Relaxed);
+                } else if sc_.site_read(site as usize, chain_site::CNT).unwrap_or(0) == 0 {
+                    CHAIN_COLD.fetch_add(1, Relaxed);
+                } else {
+                    CHAIN_STALE.fetch_add(1, Relaxed);
+                }
+            }
             let epoch = ctx.chain_epoch;
             // EPO は RX のまま読めるので、現行束縛なら書き込み窓を
             // 開けない。多形态の別ターゲットはここで抜ける。
@@ -3131,6 +3156,11 @@ mod chain_tests {
         !verify_enabled()
     }
 
+    /// 方向別サイトが有効な場合だけ検査できる項目用。
+    fn two_site_possible() -> bool {
+        chaining_possible() && x64::chain2_enabled()
+    }
+
     /// 直線連結: A→B→C と機械連結で進み、未翻訳の番地で止まる。
     /// 全体を IR オラクルと照合する。
     #[test]
@@ -3948,6 +3978,111 @@ mod chain_tests {
                 assert!(
                     (1..=3).contains(&calls),
                     "gen={g}: 末端 miss 以外の hook: {calls}"
+                );
+            }
+        }
+    }
+
+    /// 末端 If の方向別サイト: `If { c, t:[Set, Jump{konst}], f:[] }` は
+    /// taken/fall に別々のサイトを立て、両方向とも遅延パッチで直跳びに
+    /// なる。単一サイトでは第2方向が永遠に hook を呼ぶので、張り替え
+    /// 後の hook 呼出数が分岐の検査になる。全体は IR オラクルと照合。
+    #[test]
+    fn chain_jcc_two_sites_matches_oracle() {
+        // 0x100: if state[0] != 0 { state[16] = 7; goto 0x200 } else { 0x300 }。
+        // 実際の x86 Jcc と同じく、定数は上位 op、腕は [Set, Jump]。
+        let head = Recorded {
+            entry: 0x100,
+            fall: 0x300,
+            ir: Ir {
+                opt: false,
+                wids: vec![Wid::W64, Wid::W64, Wid::W1, Wid::W64, Wid::W64],
+                ops: vec![
+                    Inst::Get {
+                        d: 0,
+                        off: 0,
+                        w: Wid::W64,
+                    },
+                    Inst::Const {
+                        d: 1,
+                        w: Wid::W64,
+                        v: 0,
+                    },
+                    Inst::Cmp {
+                        d: 2,
+                        op: polyisa_sem::Cmp::Ne,
+                        a: 0,
+                        b: 1,
+                        w: Wid::W64,
+                    },
+                    Inst::Const {
+                        d: 3,
+                        w: Wid::W64,
+                        v: 7,
+                    },
+                    Inst::Const {
+                        d: 4,
+                        w: Wid::W64,
+                        v: 0x200,
+                    },
+                    Inst::If {
+                        c: 2,
+                        t: vec![
+                            Inst::Set {
+                                off: 16,
+                                w: Wid::W64,
+                                v: 3,
+                            },
+                            Inst::Jump { v: 4 },
+                        ],
+                        f: vec![],
+                    },
+                ],
+            },
+            insns: 1,
+        };
+        let tx = Tx {
+            map: HashMap::from([
+                (0x100, head),
+                (0x200, blk_jmp(0x200, 0x400, 8, 0xAA, 1)),
+                (0x300, blk_jmp(0x300, 0x400, 8, 0xBB, 1)),
+                (0x400, blk_fall(0x400, 0x500, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut got = InterpBackend::new(64);
+        // 2 周ずつ: 1 周目でコンパイル、2 周目で両サイトを張る。
+        for _ in 0..2 {
+            for d in [1u64, 0] {
+                got.state.fill(0);
+                got.state[..8].copy_from_slice(&d.to_le_bytes());
+                let _ = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+            }
+        }
+        // 本番: 両方向ともサイト hit。hook を呼ぶのは末端の未翻訳
+        // 遷移（0x400→0x500）だけなので各 run の増分は 1。
+        // 単一サイトでは第2方向が毎回 hook を呼び 2 になる。
+        for d in [1u64, 0] {
+            got.state.fill(0);
+            got.state[..8].copy_from_slice(&d.to_le_bytes());
+            let mc0 = jit.mc_ran();
+            let c0 = jit.mc_calls();
+            let (gx, _) = jit_run(&mut jit, &tx, &tx.map, &mut got, 0x100);
+            let mut want = InterpBackend::new(64);
+            want.state[..8].copy_from_slice(&d.to_le_bytes());
+            let (wx, _) = oracle(&mut want, &tx, 0x100);
+            assert!(same_exit(&gx, &wx), "d={d}: {gx:?} vs {wx:?}");
+            assert_same(&want, &got, &[]);
+            // POLYISA_JIT_NORAN はサイトの RMW を止めるので
+            // mc_ran は増えない（hit 自体は起きている）。
+            if chaining_possible() && x64::ran_stats_enabled() {
+                assert!(jit.mc_ran() > mc0, "d={d}: 機械連結が発火していない");
+            }
+            if two_site_possible() {
+                assert_eq!(
+                    jit.mc_calls() - c0,
+                    1,
+                    "d={d}: 方向別サイトの hit なら hook は末端 miss のみ"
                 );
             }
         }

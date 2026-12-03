@@ -44,13 +44,15 @@ const R15: u8 = 15;
 /// verify は最終メモリ状態の照合に対して行うため fast memory path を
 /// 抑制しない。production 経路のコードをそのまま検証できる。
 fn mem_fast_enabled() -> bool {
-    std::env::var_os("POLYISA_JIT_NOFASTMEM").is_none()
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOFASTMEM").is_none())
 }
 
 /// ctx の最終アクセスページキャッシュ（`mem_ld_*`/`mem_st_*`）を
 /// 生成コードで使うか。`POLYISA_JIT_NOPGCACHE` で無効化。
 fn pcache_enabled() -> bool {
-    std::env::var_os("POLYISA_JIT_NOPGCACHE").is_none()
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOPGCACHE").is_none())
 }
 
 // コンパイルされたブロック中の fast-path 適格メモリ操作の計数は
@@ -301,6 +303,10 @@ struct Gen<'a> {
     chain: bool,
     /// chain entry（entry1）のオフセット。0=連結非対応。
     chain_off: u32,
+    /// 末端 If の方向別サイト化: Some((taken_pc, fall_pc))。
+    /// 両方向の pc が静的既知のとき、ctrl スロットを介さずに
+    /// 腕ごとの遅延パッチサイトを立てる。
+    tail2: Option<(u64, u64)>,
     /// FlagsX86→抽出連鎖→分岐 の融合計画。`fuse_skip` が立つ位置の
     /// op（抽出連鎖の純粋 op）は発行しない。`fuse_br[pos]` が
     /// `Some` なら If/Branch を host flag-set + jcc にする。
@@ -1178,6 +1184,83 @@ fn slot(id: Id) -> i32 {
     VALS + id as i32 * 16
 }
 
+/// 遷移先 pc の材料。`Slot` は [rsp+0] の合流 ctrl、`Imm` は
+/// 静的既知の値（末端 If の方向別サイト）。
+#[derive(Clone, Copy)]
+enum CtrlSrc {
+    Slot,
+    Imm(u64),
+}
+
+/// `POLYISA_JIT_NOCHAIN2`: 末端 If の方向別サイト化を止める
+/// （全ブロックが合流点 ctrl を読む単一サイトに戻る）。
+pub(crate) fn chain2_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOCHAIN2").is_none())
+}
+
+/// `POLYISA_JIT_NORAN`: サイトの `chain_ran` RMW を発行しない。
+/// 統計専用のカウンタなので `mc_ran`/`avg_len` は hook 分だけを
+/// 数えるようになる（機能を殺す診断用の殺しスイッチではない）。
+pub(crate) fn ran_stats_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NORAN").is_none())
+}
+
+/// 腕の末尾の `Jump` を取り除く（方向別サイトが pc を即値で担う
+/// ので [rsp+0] への書き戻し自体が不要になる）。
+fn strip_jump(ops: &[Inst]) -> &[Inst] {
+    match ops.last() {
+        Some(Inst::Jump { .. }) => &ops[..ops.len() - 1],
+        _ => ops,
+    }
+}
+
+/// `If` の腕の出口 pc: 末尾が `Jump{konst}` ならその定数、ctrl を
+/// 書かない腕は上位（= `fall`）を継ぐ。それ以外は静的に決まらない。
+fn arm_pc(ops: &[Inst], kmap: &[Option<u128>], wids: &[Wid], fall: u64) -> Option<u64> {
+    match ops.last() {
+        Some(Inst::Jump { v }) => {
+            let w = *wids.get(*v as usize)?;
+            if w == Wid::W128 {
+                return None;
+            }
+            // `Jump` の引数の定義は SSA の支配関係上、(a) `If` より前の
+            // 上位 op（`kmap` がカバー）か (b) 同じ腕内の先行 op のみ。
+            // x86 sem は前者、腕内に Const を置く構成もあるので両方見る。
+            let k = kmap.get(*v as usize).copied().flatten().or_else(|| {
+                ops[..ops.len() - 1].iter().find_map(|i| match i {
+                    Inst::Const { d, v: k, .. } if *d == *v => Some(*k),
+                    _ => None,
+                })
+            })?;
+            Some((k & w.mask()) as u64)
+        }
+        _ if !ops.iter().any(Inst::has_flow) => Some(fall),
+        _ => None,
+    }
+}
+
+/// ブロック末尾が「両方向の pc が静的既知の条件分岐」なら
+/// (taken_pc, fall_pc) を返す。方向別に遅延パッチサイトを 2 本
+/// 立て、第2方向も直跳び hit にするための判定。末端 If 以外に
+/// ctrl を書く op が残っていると合流値が不確定になるので対象外
+/// （各腕が末尾 `Jump{konst}` で上書きする分には腕内の中間的な
+/// Jump は許す）。
+fn two_site_pcs(rec: &Recorded, kmap: &[Option<u128>]) -> Option<(u64, u64)> {
+    let ops = &rec.ir.ops;
+    let Some(Inst::If { t, f, .. }) = ops.last() else {
+        return None;
+    };
+    if ops[..ops.len() - 1].iter().any(Inst::has_flow) {
+        return None;
+    }
+    let tp = arm_pc(t, kmap, &rec.ir.wids, rec.fall)?;
+    let fp = arm_pc(f, kmap, &rec.ir.wids, rec.fall)?;
+    // 両方向が同じ pc なら方向別にする意味がなく、サイト 1 本のままが得。
+    (tp != fp).then_some((tp, fp))
+}
+
 /// `rt_call` の引数。
 #[derive(Clone, Copy)]
 enum Arg {
@@ -1257,6 +1340,7 @@ impl Gen<'_> {
             deadstore: None,
             chain: false,
             chain_off: 0,
+            tail2: None,
             fuse_skip: Vec::new(),
             fuse_br: Vec::new(),
         }
@@ -1291,93 +1375,44 @@ impl Gen<'_> {
         // chain entry: rbx=ctx・rbp=state・フレーム確保済みで入れる
         // 入口。chain 頭が push したレジスタはそのまま使い回す。
         self.chain_off = u32::try_from(self.e.pos()).unwrap_or(0) * u32::from(self.chain);
-        // ctrl = fall
-        self.e.mov_ri(RAX, self.rec.fall);
-        self.e.mov_mr(RSP, 0, RAX);
+        // 末端 If が両方向とも静的 pc（方向別サイト化の対象）なら、
+        // サイトが pc を即値で担うので ctrl スロットの読み手が残らず、
+        // 初期化ごと省ける（chain entry で毎回通る 2 命令）。
+        self.tail2 = if self.chain && chain2_enabled() {
+            two_site_pcs(self.rec, &self.kmap)
+        } else {
+            None
+        };
+        if self.tail2.is_none() {
+            // ctrl = fall
+            self.e.mov_ri(RAX, self.rec.fall);
+            self.e.mov_mr(RSP, 0, RAX);
+        }
         // キャッシュしたフィールドをレジスタへ読む。
         for ((off, w), r) in self.cache.clone() {
             self.e.load(r, RBP, off as i32, w, false);
         }
+        let armed2 = self.tail2.is_some();
         let ops = self.rec.ir.ops.clone();
         self.gen_ops(&ops);
         // フォールスルー出口。pc = ctrl, next = ctrl, code = 0。
         if self.chain {
-            use crate::ctx::chain_site as s;
             // 機械連結: dirty フィールドを state へ戻し（連結先が
-            // r12-r15 を自前のフィールドで読み直すため）、pc を書いて
-            // 遅延パッチサイトへ入る。サイトは hook が一度解決した
-            // 遷移を (ctrl,epoch) 検査つきの直跳びに張り替え、検査が
-            // 合わなければ hook 経路（従来の完全鍵 lookup）へ落ちる。
-            for (i, ((off, w), r)) in self.cache.clone().iter().enumerate() {
-                if self.dirty[i] {
-                    self.e.store(RBP, *off as i32, *r, *w);
-                }
+            // r12-r15 を自前のフィールドで読み直すため）、遅延パッチ
+            // サイトへ入る。サイトは hook が一度解決した遷移を
+            // (ctrl,epoch) 検査つきの直跳びに張り替え、検査が合わ
+            // なければ hook 経路（従来の完全鍵 lookup）へ落ちる。
+            // 末端 If を二サイト化したブロックでは出口が腕内に
+            // 済んでおり、ここへ来るのは合流点 ctrl を読む形だけ。
+            if armed2 {
+                assert!(
+                    self.tail2.is_none(),
+                    "末端 If の二サイト化が消費されなかった (entry={:#x})",
+                    self.rec.entry
+                );
+            } else {
+                self.emit_tail(CtrlSrc::Slot);
             }
-            self.e.mov_rm(RAX, RSP, 0);
-            self.e.mov_mr(RBX, coff!(pc), RAX);
-            let site = self.e.pos();
-            self.e.cmp8_m32(RBX, coff!(invalidate));
-            let miss1 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
-            let r_exp = self.e.cmp_rip(RAX);
-            let hook1 = self.e.jcc(0x5); // jne: 未パッチ/多形态の別先
-            self.e.mov_rm32d(RDX, RBX, coff!(chain_epoch));
-            let r_epo = self.e.cmp_rip(RDX);
-            let hook2 = self.e.jcc(0x5); // jne: エポックが古い（invalidate 等）
-            self.e.mov_rm32d(RDX, RBX, coff!(chain_frame));
-            let r_req = self.e.cmp_rip(RDX);
-            let hook3 = self.e.jcc(0x2); // jb: フレームが足りない
-            self.e.mov_rm32d(RDX, RBX, coff!(chain_insns));
-            self.e.alu_rm32d(0x3B, RDX, RBX, coff!(chain_budget));
-            let miss2 = self.e.jcc(0x3); // jae: 量子を使い切った
-            let p_insns = self.e.add_mi32(RBX, coff!(chain_insns), 0);
-            self.e.add_mi32(RBX, coff!(chain_ran), 1);
-            let r_tgt = self.e.jmp_rip();
-            debug_assert_eq!(p_insns - site, s::INSNS);
-            let exp = self.e.pos();
-            debug_assert_eq!(exp - site, s::EXP);
-            self.e.u64(0); // EXP
-            debug_assert_eq!(self.e.pos() - site, s::EPO);
-            self.e.u64(0); // EPO
-            debug_assert_eq!(self.e.pos() - site, s::REQ);
-            self.e.u64(0); // REQ
-            debug_assert_eq!(self.e.pos() - site, s::TGT);
-            self.e.u64(0); // TGT
-            debug_assert_eq!(self.e.pos() - site, s::CNT);
-            self.e.u64(0); // CNT
-            debug_assert_eq!(self.e.pos() - site, s::LEN);
-            // サイト内の rip-relative 参照をデータフィールドへ向ける。
-            self.e.patch_to(r_exp, exp);
-            self.e.patch_to(r_epo, exp + 8);
-            self.e.patch_to(r_req, exp + 16);
-            self.e.patch_to(r_tgt, exp + 24);
-            // hook 経路: 未解決・検査不一致は従来どおり hook を呼ぶ。
-            // hook は site と src_entry を手がかりに遅延パッチを試みる。
-            let hook = self.e.pos();
-            self.e.mov_rm(RAX, RBX, coff!(chain_hook));
-            self.e.test_rr(RAX, RAX);
-            let miss3 = self.e.jcc(0x4); // jz: hook なし
-            self.e.mov_rr(RDI, RBX);
-            self.e.mov_rm(RSI, RSP, 0);
-            let r_site = self.e.lea_rip(RDX);
-            self.e.mov_ri(RCX, self.rec.entry);
-            self.e.call_rax();
-            self.e.test_rr(RAX, RAX);
-            let miss4 = self.e.jcc(0x4); // jz: 連結不可
-            self.e.jmp_rax();
-            self.e.patch_to(r_site, site);
-            // miss 退路: pc は書き済み、next = ctrl, code = 0。
-            let miss = self.e.pos();
-            self.e.patch_to(miss1, miss);
-            self.e.patch_to(miss2, miss);
-            self.e.patch_to(miss3, miss);
-            self.e.patch_to(miss4, miss);
-            self.e.patch_to(hook1, hook);
-            self.e.patch_to(hook2, hook);
-            self.e.patch_to(hook3, hook);
-            self.e.mov_rm(RAX, RSP, 0);
-            self.e.mov_mr(RBX, coff!(next), RAX);
-            self.e.mov_ri(RAX, 0);
-            self.e.mov_mr(RBX, coff!(code), RAX);
         } else {
             self.e.mov_rm(RAX, RSP, 0);
             self.e.mov_mr(RBX, coff!(pc), RAX);
@@ -1441,6 +1476,118 @@ impl Gen<'_> {
         }
     }
 
+    /// 遅延パッチサイト本体（検査 + RMW + TGT 間接 jmp + データ 5 語）。
+    /// 入力: RAX = 遷移先 pc（EXP 検査が比較する）。
+    /// 戻り値は (サイト先頭, miss へ飛ぶ jcc, hook へ飛ぶ jcc)。
+    /// レイアウトは `ctx::chain_site` の固定オフセットに合わせる
+    /// （`chain_lookup` がオフセット直書きで張り替える）。
+    fn emit_site(&mut self) -> (usize, [usize; 2], [usize; 3]) {
+        use crate::ctx::chain_site as s;
+        let site = self.e.pos();
+        self.e.cmp8_m32(RBX, coff!(invalidate));
+        let miss1 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
+        let r_exp = self.e.cmp_rip(RAX);
+        let hook1 = self.e.jcc(0x5); // jne: 未パッチ/多形态の別先
+        self.e.mov_rm32d(RDX, RBX, coff!(chain_epoch));
+        let r_epo = self.e.cmp_rip(RDX);
+        let hook2 = self.e.jcc(0x5); // jne: エポックが古い（invalidate 等）
+        self.e.mov_rm32d(RDX, RBX, coff!(chain_frame));
+        let r_req = self.e.cmp_rip(RDX);
+        let hook3 = self.e.jcc(0x2); // jb: フレームが足りない
+        self.e.mov_rm32d(RDX, RBX, coff!(chain_insns));
+        self.e.alu_rm32d(0x3B, RDX, RBX, coff!(chain_budget));
+        let miss2 = self.e.jcc(0x3); // jae: 量子を使い切った
+        let p_insns = self.e.add_mi32(RBX, coff!(chain_insns), 0);
+        if ran_stats_enabled() {
+            self.e.add_mi32(RBX, coff!(chain_ran), 1);
+        } else {
+            // サイト配置（後続の EXP 以降のオフセット）を変えないため
+            // `add [rbx+chain_ran],1` と同じ 11 バイトの NOP を敷く。
+            // 66 66 66 0f 1f 84 00 00000000 = nop dword [rax+rax]。
+            self.e
+                .c
+                .extend_from_slice(&[0x66, 0x66, 0x66, 0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0]);
+        }
+        let r_tgt = self.e.jmp_rip();
+        debug_assert_eq!(p_insns - site, s::INSNS);
+        let exp = self.e.pos();
+        debug_assert_eq!(exp - site, s::EXP);
+        self.e.u64(0); // EXP
+        debug_assert_eq!(self.e.pos() - site, s::EPO);
+        self.e.u64(0); // EPO
+        debug_assert_eq!(self.e.pos() - site, s::REQ);
+        self.e.u64(0); // REQ
+        debug_assert_eq!(self.e.pos() - site, s::TGT);
+        self.e.u64(0); // TGT
+        debug_assert_eq!(self.e.pos() - site, s::CNT);
+        self.e.u64(0); // CNT
+        debug_assert_eq!(self.e.pos() - site, s::LEN);
+        // サイト内の rip-relative 参照をデータフィールドへ向ける。
+        self.e.patch_to(r_exp, exp);
+        self.e.patch_to(r_epo, exp + 8);
+        self.e.patch_to(r_req, exp + 16);
+        self.e.patch_to(r_tgt, exp + 24);
+        (site, [miss1, miss2], [hook1, hook2, hook3])
+    }
+
+    /// 機械連結の出口一式: dirty write-back → RAX=pc → サイト →
+    /// hook 呼出 → miss 退路（pc/next/code を書いてリターンへ）。
+    /// `src` は遷移先 pc の材料: `Slot` は [rsp+0] の合流 ctrl、
+    /// `Imm` は静的既知の値（方向別サイト）。
+    /// 呼び出し後もコードは続く（miss が直後に落ちる）ので、腕の中で
+    /// 使う場合は呼び出し側がエピローグへの jmp を足す。
+    fn emit_tail(&mut self, src: CtrlSrc) {
+        // dirty フィールドを state へ戻す。
+        for (i, ((off, w), r)) in self.cache.clone().iter().enumerate() {
+            if self.dirty[i] {
+                self.e.store(RBP, *off as i32, *r, *w);
+            }
+        }
+        match src {
+            CtrlSrc::Slot => self.e.mov_rm(RAX, RSP, 0),
+            CtrlSrc::Imm(p) => self.e.mov_ri(RAX, p),
+        }
+        let (site, misses, hooks) = self.emit_site();
+        // hook 経路: 未解決・検査不一致は従来どおり hook を呼ぶ。
+        // hook は site と src_entry を手がかりに遅延パッチを試みる。
+        let hook = self.e.pos();
+        self.e.mov_rm(RAX, RBX, coff!(chain_hook));
+        self.e.test_rr(RAX, RAX);
+        let miss3 = self.e.jcc(0x4); // jz: hook なし
+        self.e.mov_rr(RDI, RBX);
+        match src {
+            CtrlSrc::Slot => self.e.mov_rm(RSI, RSP, 0),
+            CtrlSrc::Imm(p) => self.e.mov_ri(RSI, p),
+        }
+        let r_site = self.e.lea_rip(RDX);
+        self.e.mov_ri(RCX, self.rec.entry);
+        self.e.call_rax();
+        self.e.test_rr(RAX, RAX);
+        let miss4 = self.e.jcc(0x4); // jz: 連結不可
+        self.e.jmp_rax();
+        self.e.patch_to(r_site, site);
+        // miss 退路: pc = ctrl, next = ctrl, code = 0。pc ストアは
+        // hit が読まないので退路側だけに置く（hook は自ら ctx.pc を
+        // 書くので hook 経路は二重に書くだけで結果は同じ）。
+        let miss = self.e.pos();
+        for p in misses {
+            self.e.patch_to(p, miss);
+        }
+        self.e.patch_to(miss3, miss);
+        self.e.patch_to(miss4, miss);
+        for p in hooks {
+            self.e.patch_to(p, hook);
+        }
+        match src {
+            CtrlSrc::Slot => self.e.mov_rm(RAX, RSP, 0),
+            CtrlSrc::Imm(p) => self.e.mov_ri(RAX, p),
+        }
+        self.e.mov_mr(RBX, coff!(pc), RAX);
+        self.e.mov_mr(RBX, coff!(next), RAX);
+        self.e.mov_ri(RAX, 0);
+        self.e.mov_mr(RBX, coff!(code), RAX);
+    }
+
     /// 例外出口のコード。`write_exc` と同じ内容を焼き込む。
     fn exit_stub(&mut self, e: polyisa_sem::GuestException, pc: u64, next: u64) {
         let kind = match e.kind {
@@ -1488,6 +1635,10 @@ impl Gen<'_> {
     }
 
     /// 実行時関数を呼ぶ。`rdi` = ctx のあと `args` の順。
+    /// — 規約: guest の写像・TLB・DIRECT_W を変えうる mem 系
+    /// helper(rt_load/rt_store/rt_probe/rt_cmpx/rt_ldres/rt_stcond)は
+    /// 必ず `rt_call_mem` で呼ぶこと。rt_call で呼ぶとページキャッシュの
+    /// stale delta が残る(M5 レビュー指摘)。
     fn rt_call(&mut self, f: *const (), args: &[Arg]) {
         const REGS: [u8; 5] = [RSI, RDX, RCX, R8, R9];
         self.e.mov_rr(RDI, RBX);
@@ -2098,6 +2249,39 @@ impl Gen<'_> {
                 self.e.st8(RSP, slot(d), RAX);
             }
             Inst::If { c, ref t, ref f } => {
+                // 末端 If の方向別サイト化: 両方向の pc が静的既知なら
+                // 腕ごとにパッチサイトを立てる。サイトの形は共通
+                // （chain_site のオフセットは不変）で、方向はどの
+                // サイトが実行されたかで決まる。第2方向も遅延パッチで
+                // 直跳び hit になり、ctrl スロットの往復も消える。
+                if self.depth == 1
+                    && self.tail2.is_some()
+                    && self.pos as usize + 1 == self.rec.ir.ops.len()
+                {
+                    let (tpc, fpc) = self.tail2.take().expect("checked");
+                    let els =
+                        if let Some(fb) = self.fuse_br.get(self.pos as usize).copied().flatten() {
+                            self.gen_flag_set(fb);
+                            self.e.jcc(fb.cc ^ 1)
+                        } else {
+                            self.gtest_cond(c);
+                            self.e.jcc(0x4) // jz -> else
+                        };
+                    let dirty0 = self.dirty;
+                    self.gen_ops(strip_jump(t));
+                    self.vflush();
+                    self.emit_tail(CtrlSrc::Imm(tpc));
+                    let p = self.e.jmp();
+                    self.epi.push(p);
+                    // f 経路の write-back は If 以前・f 自身の汚れ
+                    // だけでよい（t の汚れは t 側のサイト前に書いた）。
+                    self.dirty = dirty0;
+                    self.e.patch(els);
+                    self.gen_ops(strip_jump(f));
+                    self.vflush();
+                    self.emit_tail(CtrlSrc::Imm(fpc));
+                    return;
+                }
                 if self.depth == 1
                     && let Some(fb) = self.fuse_br.get(self.pos as usize).copied().flatten()
                 {
@@ -4095,18 +4279,23 @@ fn fuse_cone(
     // 全立ちでプローブし、錐が非旗ビットを読む形（=旗だけの関数で
     // ないもの）を除く。
     const JUNK: u32 = !0x8D5;
+    // 非旗ビットへの依存検出は多点プローブにする。2 点(0/全立ち)だけだと
+    // 両端で一致する対称述語を抜く理論上の抜け穴がある(M4 レビュー指摘)。
+    const JUNK_ALT: u32 = JUNK & 0x5555;
     let mut tt = 0u128;
     for (i, &b) in combos.iter().enumerate() {
         let base = eval(vals.as_mut_slice(), &|_| u128::from(b));
-        let probed = eval(vals.as_mut_slice(), &|u| {
-            u128::from(if mark[u as usize] == epoch + 1 {
-                b | JUNK
-            } else {
-                b
-            })
-        });
-        if probed != base {
-            return None;
+        for junk in [JUNK, JUNK_ALT] {
+            let probed = eval(vals.as_mut_slice(), &|u| {
+                u128::from(if mark[u as usize] == epoch + 1 {
+                    b | junk
+                } else {
+                    b
+                })
+            });
+            if probed != base {
+                return None;
+            }
         }
         tt |= base << i;
     }

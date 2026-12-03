@@ -21216,6 +21216,13 @@ fn run_image_x86_64_impl(
                         "stats: chain mono={mono} poly={poly} mono_ratio={:.3}",
                         mono as f64 / (mono + poly) as f64
                     );
+                    eprintln!(
+                        "stats: hook unres={} alt={} stale={} cold={}",
+                        polyisa_jit::CHAIN_UNRES.load(core::sync::atomic::Ordering::Relaxed),
+                        polyisa_jit::CHAIN_ALT.load(core::sync::atomic::Ordering::Relaxed),
+                        polyisa_jit::CHAIN_STALE.load(core::sync::atomic::Ordering::Relaxed),
+                        polyisa_jit::CHAIN_COLD.load(core::sync::atomic::Ordering::Relaxed),
+                    );
                 }
                 o
             }
