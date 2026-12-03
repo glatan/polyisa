@@ -21347,7 +21347,10 @@ fn run_image_x86_64_impl(
             eprintln!("stats: mem reads={r} writes={w} tlb_hits={th} tlb_misses={tm}");
             eprintln!("stats: lazy_fill pages={lp} bytes={lb}");
             let (fl, flb, fa, ff) = polyisa_mem::frame_counts();
-            eprintln!("stats: frames live={fl} live_bytes={flb} allocs={fa} frees={ff}");
+            eprintln!(
+                "stats: frames live={fl} live_bytes={flb} allocs={fa} frees={ff} live_peak_bytes={}",
+                polyisa_mem::frame_live_bytes_peak()
+            );
             if x86_prof() {
                 eprintln!(
                     "stats: x86_interp_ticks step={} decode={} afterstep={}",

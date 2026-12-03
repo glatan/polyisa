@@ -32,11 +32,26 @@ static FRAME_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 /// 累積の確保・解放回数（churn の診断）。
 static FRAME_ALLOCS: AtomicU64 = AtomicU64::new(0);
 static FRAME_FREES: AtomicU64 = AtomicU64::new(0);
+/// 生存バイト数の高水位（host RSS との比較で overhead を分離する）。
+static FRAME_LIVE_BYTES_PEAK: AtomicU64 = AtomicU64::new(0);
 
 /// 実体フレームの確保を帳簿に記す。
 fn frame_alloc(bytes: u64) {
     FRAME_LIVE.fetch_add(1, Ordering::Relaxed);
-    FRAME_LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+    let cur = FRAME_LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    // frame 確保はページ単位で稀なので CAS 更新のコストは無視できる。
+    let mut peak = FRAME_LIVE_BYTES_PEAK.load(Ordering::Relaxed);
+    while cur > peak {
+        match FRAME_LIVE_BYTES_PEAK.compare_exchange_weak(
+            peak,
+            cur,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(p) => peak = p,
+        }
+    }
     FRAME_ALLOCS.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -57,6 +72,12 @@ pub fn frame_counts() -> (u64, u64, u64, u64) {
         FRAME_ALLOCS.load(Ordering::Relaxed),
         FRAME_FREES.load(Ordering::Relaxed),
     )
+}
+
+/// 生存バイト数の高水位を返す（診断用）。
+#[must_use]
+pub fn frame_live_bytes_peak() -> u64 {
+    FRAME_LIVE_BYTES_PEAK.load(Ordering::Relaxed)
 }
 
 /// read/write に費やした時間の総数（ナノ秒。POLYISA_JIT_PROF 指定時
