@@ -34,6 +34,23 @@ static FRAME_ALLOCS: AtomicU64 = AtomicU64::new(0);
 static FRAME_FREES: AtomicU64 = AtomicU64::new(0);
 /// 生存バイト数の高水位（host RSS との比較で overhead を分離する）。
 static FRAME_LIVE_BYTES_PEAK: AtomicU64 = AtomicU64::new(0);
+/// ページ表エントリの総数（全 Mem インスタンスの合算）。
+/// 実体化有無に関わらずエントリ自体の overhead を測る。
+static PAGE_ENTRIES: AtomicU64 = AtomicU64::new(0);
+/// 生存する Mem インスタンスの総数（プロセス退出時の解放漏れ検出用）。
+static MEM_INSTANCES: AtomicU64 = AtomicU64::new(0);
+
+/// 生存 Mem インスタンス数を返す（診断用）。
+#[must_use]
+pub fn mem_instance_count() -> u64 {
+    MEM_INSTANCES.load(Ordering::Relaxed)
+}
+
+/// ページ表エントリ数のグローバル合計を返す（診断用）。
+#[must_use]
+pub fn page_entry_count() -> u64 {
+    PAGE_ENTRIES.load(Ordering::Relaxed)
+}
 
 /// 実体フレームの確保を帳簿に記す。
 fn frame_alloc(bytes: u64) {
@@ -606,6 +623,13 @@ fn tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
 }
 
+impl Drop for AddressSpace {
+    fn drop(&mut self) {
+        PAGE_ENTRIES.fetch_sub(self.pages.len() as u64, Ordering::Relaxed);
+        MEM_INSTANCES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 fn tlb_index(no: PageNo) -> usize {
     (no.0 as usize) & (TLB_ENTRIES - 1)
 }
@@ -613,6 +637,7 @@ fn tlb_index(no: PageNo) -> usize {
 impl AddressSpace {
     #[must_use]
     pub fn new() -> Self {
+        MEM_INSTANCES.fetch_add(1, Ordering::Relaxed);
         Self {
             pages: BTreeMap::new(),
             frame_limit: None,
@@ -660,14 +685,20 @@ impl AddressSpace {
             {
                 touches_code = true;
             }
-            self.pages.insert(
-                no,
-                Entry {
-                    frame: zero.clone(),
-                    perms,
-                    cow: false,
-                },
-            );
+            if self
+                .pages
+                .insert(
+                    no,
+                    Entry {
+                        frame: zero.clone(),
+                        perms,
+                        cow: false,
+                    },
+                )
+                .is_none()
+            {
+                PAGE_ENTRIES.fetch_add(1, Ordering::Relaxed);
+            }
         }
         // データ専用の mmap は世代に触れない。malloc 主体の負荷で
         // ブロック鍵が毎回変わると JIT が再コンパイルに沈む。
@@ -723,14 +754,20 @@ impl AddressSpace {
             // 共有印は lazy ページにだけ立てる。ゼロの末尾ページは
             // ファイル内容を持たないので書き戻し対象にしない。
             frame.shared_file = shared && avail > 0;
-            self.pages.insert(
-                no,
-                Entry {
-                    frame,
-                    perms,
-                    cow: false,
-                },
-            );
+            if self
+                .pages
+                .insert(
+                    no,
+                    Entry {
+                        frame,
+                        perms,
+                        cow: false,
+                    },
+                )
+                .is_none()
+            {
+                PAGE_ENTRIES.fetch_add(1, Ordering::Relaxed);
+            }
         }
         self.invalidate_tlb_exec(touches_code);
         Ok(())
@@ -776,7 +813,12 @@ impl AddressSpace {
     pub fn unmap(&mut self, base: VirtAddr, count: u64) {
         let mut had_code = false;
         for i in 0..count {
-            if let Some(e) = self.pages.remove(&PageNo(base.0 / PAGE_SIZE + i))
+            if let Some(e) = self
+                .pages
+                .remove(&PageNo(base.0 / PAGE_SIZE + i))
+                .inspect(|_| {
+                    PAGE_ENTRIES.fetch_sub(1, Ordering::Relaxed);
+                })
                 && (e.perms.contains(Perms::X) || e.frame.has_code)
             {
                 had_code = true;
@@ -799,7 +841,9 @@ impl AddressSpace {
         let mut had_code = false;
         for i in 0..count {
             let no = PageNo(old_base.0 / PAGE_SIZE + i);
-            if let Some(e) = self.pages.remove(&no) {
+            if let Some(e) = self.pages.remove(&no).inspect(|_| {
+                PAGE_ENTRIES.fetch_sub(1, Ordering::Relaxed);
+            }) {
                 if e.perms.contains(Perms::X) || e.frame.has_code {
                     had_code = true;
                 }
@@ -807,7 +851,13 @@ impl AddressSpace {
             }
         }
         for (i, e) in moved {
-            self.pages.insert(PageNo(new_base.0 / PAGE_SIZE + i), e);
+            if self
+                .pages
+                .insert(PageNo(new_base.0 / PAGE_SIZE + i), e)
+                .is_none()
+            {
+                PAGE_ENTRIES.fetch_add(1, Ordering::Relaxed);
+            }
         }
         // 移動元と移動先の両方で TLB を無効化する。move は稀なので
         // 粗く全無効化する。
@@ -1063,6 +1113,7 @@ impl AddressSpace {
     /// COW 意味論は保たれる。
     #[must_use]
     pub fn fork(&self) -> Self {
+        MEM_INSTANCES.fetch_add(1, Ordering::Relaxed);
         let mut child = Self {
             pages: BTreeMap::new(),
             frame_limit: self.frame_limit,
@@ -1076,14 +1127,20 @@ impl AddressSpace {
         };
         for (no, e) in &self.pages {
             let cow = e.perms.contains(Perms::W);
-            child.pages.insert(
-                *no,
-                Entry {
-                    frame: e.frame.clone(),
-                    perms: e.perms,
-                    cow,
-                },
-            );
+            if child
+                .pages
+                .insert(
+                    *no,
+                    Entry {
+                        frame: e.frame.clone(),
+                        perms: e.perms,
+                        cow,
+                    },
+                )
+                .is_none()
+            {
+                PAGE_ENTRIES.fetch_add(1, Ordering::Relaxed);
+            }
         }
         // 書き込み時の複製は `PageFrame::make_mut`（`Arc::make_mut`）が行う。
         // `cow` 印は将来の低速経路の分岐のために残す。

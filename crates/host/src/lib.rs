@@ -33,6 +33,44 @@ pub fn flock(file: &std::fs::File, op: i32) -> std::io::Result<()> {
     }
 }
 
+/// glibc mallinfo2 の struct レイアウト（x86-64 size_t × 10）。
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct Mallinfo2 {
+    arena: usize,
+    ordblks: usize,
+    smblks: usize,
+    hblks: usize,
+    hblkhd: usize,
+    usmblks: usize,
+    fsmblks: usize,
+    uordblks: usize,
+    fordblks: usize,
+    keepcost: usize,
+}
+
+/// (使用中バイト, arena 滞留バイト, mmap 塊バイト) を返す。
+/// RSS の分解用: uordblks が malloc 経由の使用中、fordblks が
+/// 解放済みだが OS に返っていない滞留、hblkhd が mmap 由来の塊。
+/// linux/glibc でのみ意味を持つ。他環境では (0,0,0)。
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn malloc_stats() -> (u64, u64, u64) {
+    unsafe extern "C" {
+        fn mallinfo2() -> Mallinfo2;
+    }
+    // safety: mallinfo2 は状態を読むだけで副作用を持たない。
+    let mi = unsafe { mallinfo2() };
+    (mi.uordblks as u64, mi.fordblks as u64, mi.hblkhd as u64)
+}
+
+/// linux 以外ではゼロを返す。
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn malloc_stats() -> (u64, u64, u64) {
+    (0, 0, 0)
+}
+
 /// 開いているファイルの実パスを /proc/self/fd 経由で引く。
 /// fd 由来のパス解決（statx の AT_EMPTY_PATH や dirfd 相対）に使う。
 /// 削除済みファイルやパスを持たない fd（socket 等）では None。

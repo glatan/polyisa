@@ -24,7 +24,7 @@ pub mod ctx;
 // の関数を呼ぶので、x86-64 の Unix 系ホストだけが機械語を持てる。
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod rt;
-pub use rt::rt_counts_dump;
+pub use rt::{rt_counts_dump, rt_store_widths};
 #[cfg(all(unix, target_arch = "x86_64"))]
 mod x64;
 
@@ -369,10 +369,13 @@ impl Jit {
             cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
+            // 既定は 16。IR 解釈はコンパイル済み実行より桁違いに高く、
+            // os-linux コンパイルの計測で 64→16 は wall が 25-30% 縮んだ
+            // (.testdata/perf の m0-exp2 系列。4 や 1 との差はノイズ級)。
             threshold: std::env::var("POLYISA_JIT_THRESHOLD")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(64),
+                .unwrap_or(16),
             ran: 0,
             interp: 0,
             chains: 0,
@@ -508,6 +511,57 @@ impl Jit {
     /// 0 にならないよう正規化する（site の未パッチ表現が 0 なので）。
     fn chain_epoch<T: Translate>(&self, t: &T, b: &InterpBackend) -> u64 {
         (self.epoch ^ t.key(b, 0) ^ b.mem.generation() ^ b.mem.space_id()).max(1)
+    }
+
+    /// JIT 構造のメモリ見積もり（診断。単位はバイトと件数）。
+    /// Vec の capacity ベースで、FastMap/HashMap の overhead は
+    /// エントリ当たり 40B の近似。機械語は mmap なので含まない。
+    #[must_use]
+    pub fn mem_report(&self) -> String {
+        let ir_bytes_of = |r: &polyisa_ir::Recorded| {
+            r.ir.ops.capacity() * core::mem::size_of::<polyisa_ir::Inst>() + r.ir.wids.capacity()
+        };
+        let mut nblocks = 0usize;
+        let mut blocks_ir = 0usize;
+        let mut blocks_ir_n = 0usize;
+        for cell in self.blocks.values() {
+            nblocks += 1;
+            if let Some(r) = &cell.1 {
+                blocks_ir += ir_bytes_of(r);
+                blocks_ir_n += 1;
+            }
+        }
+        let mut nsec = 0usize;
+        let mut sec_ir = 0usize;
+        let mut sec_ir_n = 0usize;
+        for v in self.secondary.values() {
+            for sec in v.iter() {
+                nsec += 1;
+                if let Some(r) = &sec.rec {
+                    sec_ir += ir_bytes_of(r);
+                    sec_ir_n += 1;
+                }
+            }
+        }
+        let mut nirc = 0usize;
+        let mut irc_ir = 0usize;
+        for r in self.ircache.values() {
+            nirc += 1;
+            irc_ir += ir_bytes_of(r);
+        }
+        format!(
+            "blocks={} blocks_ir_mb={} blocks_ir_n={} sec={} sec_ir_mb={} sec_ir_n={} ircache={} irc_ir_mb={} hot={} cold={}",
+            nblocks,
+            blocks_ir / 1048576,
+            blocks_ir_n,
+            nsec,
+            sec_ir / 1048576,
+            sec_ir_n,
+            nirc,
+            irc_ir / 1048576,
+            self.hot.len(),
+            self.cold.len()
+        )
     }
 
     /// `env.backend` の上で `pc` のブロックを 1 つ実行し、さらに

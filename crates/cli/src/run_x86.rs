@@ -21203,6 +21203,7 @@ fn run_image_x86_64_impl(
                 jit_sec_entries = jit.sec_entries();
                 jit_sec_evicted += jit.sec_evicted();
                 jit_sec_dropped += jit.sec_dropped();
+                eprintln!("stats: jitmem {}", jit.mem_report());
                 eprintln!(
                     "stats: chains={} avg_len={:.2}",
                     jit.chains(),
@@ -21339,6 +21340,11 @@ fn run_image_x86_64_impl(
             for (name, n) in polyisa_jit::rt_counts_dump().iter().take(16) {
                 eprintln!("stats: rt {name}={n}");
             }
+            let sw = polyisa_jit::rt_store_widths();
+            eprintln!(
+                "stats: rt_store_w w8={} w16={} w32={} w64={} w128={} other={}",
+                sw[0], sw[1], sw[2], sw[3], sw[4], sw[5]
+            );
         }
         {
             let (r, w) = polyisa_mem::access_counts();
@@ -21362,6 +21368,13 @@ fn run_image_x86_64_impl(
             if let Some(hwm) = peak_rss_bytes() {
                 eprintln!("stats: peak_rss_bytes={hwm}");
             }
+            let (mu, mf, mh) = polyisa_host::malloc_stats();
+            eprintln!("stats: malloc used={mu} arena_free={mf} mmap_chunks={mh}");
+            eprintln!(
+                "stats: mem_layout page_entries={} mem_instances={}",
+                polyisa_mem::page_entry_count(),
+                polyisa_mem::mem_instance_count()
+            );
             eprintln!("stats: syscall_time={:?}", sys.syscall_time);
         }
         if let Some(agg) = &sys.agg {

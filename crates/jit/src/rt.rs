@@ -269,6 +269,45 @@ fn rt_count_enabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_RT_COUNT").is_some())
 }
 
+/// rt_store の幅別分布(W128 フォールバック仮説の検証用)。
+/// index: 0=W8 1=W16 2=W32 3=W64 4=W128 5=other。
+static RT_STORE_W: [core::sync::atomic::AtomicU64; 6] = [
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+];
+
+fn rt_store_w_count(w: u64) {
+    if !rt_count_enabled() {
+        return;
+    }
+    let i = match w {
+        8 => 0,
+        16 => 1,
+        32 => 2,
+        64 => 3,
+        128 => 4,
+        _ => 5,
+    };
+    RT_STORE_W[i].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// 幅別カウンタのスナップショットを返す（診断出力用）。
+#[must_use]
+pub fn rt_store_widths() -> [u64; 6] {
+    [
+        RT_STORE_W[0].load(core::sync::atomic::Ordering::Relaxed),
+        RT_STORE_W[1].load(core::sync::atomic::Ordering::Relaxed),
+        RT_STORE_W[2].load(core::sync::atomic::Ordering::Relaxed),
+        RT_STORE_W[3].load(core::sync::atomic::Ordering::Relaxed),
+        RT_STORE_W[4].load(core::sync::atomic::Ordering::Relaxed),
+        RT_STORE_W[5].load(core::sync::atomic::Ordering::Relaxed),
+    ]
+}
+
 fn rt_count(name: &'static str) {
     if !rt_count_enabled() {
         return;
@@ -318,6 +357,7 @@ rt!(
 rt!(
     rt_store(ctx, b, addr: u64, w: u64, acc: u64, v: *const u128) -> u64,
     {
+        rt_store_w_count(w);
         code_write(ctx, addr);
         match exec::store_w(b, wid(w), addr, unsafe { *v }, unpack_access(acc)) {
             Ok(()) => 0,
