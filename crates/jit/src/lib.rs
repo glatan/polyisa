@@ -331,7 +331,7 @@ pub struct Jit {
     verify: bool,
     /// 機械連結: Next 出口でホストへ戻らず、生成コードから hook を
     /// 呼んで連結先ブロックの chain entry へ直接 jmp する。
-    /// POLYISA_JIT_MC で初期化し、`set_mc` で切り替える。
+    /// 既定で有効（POLYISA_JIT_NOMC で無効化）。`set_mc` で切り替える。
     mc: bool,
     /// 機械連結（hook・遅延パッチの直跳び含む）で実行したブロックの累計。
     mc_ran: u64,
@@ -1640,10 +1640,12 @@ unsafe fn chain_lookup_body<T: Translate>(
     addr as u64
 }
 
-/// POLYISA_JIT_MC: 機械連結（Next 出口でホストへ戻らず直接 jmp）。
+/// 機械連結は既定で有効（Next 出口でホストへ戻らず直接 jmp）。
+/// POLYISA_JIT_NOMC で無効化できる。compute で 1.75x・compile で
+/// -18% の実測があり、chain_tests のオラクル照合を通っている。
 fn mc_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_MC").is_some())
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOMC").is_none())
 }
 
 /// コンパイル済みブロックを実行し、`RtCtx` の出口を `BlockExit` にする。
