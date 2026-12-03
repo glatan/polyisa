@@ -1,0 +1,765 @@
+#!/usr/bin/env python3
+# polyisa ベンチマーク基盤の統一入口。
+# 設計: .local/bench-redesign.md・定義正本: tools/perf/bench.defs
+#
+# 規律はこのコードに埋め込む: 出力検証・warm rep・交差・環境閉じ込め・
+# 腕識別子の記録を全モード共通の計測プリミティブで行う。
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEFS_PATH = os.path.join(ROOT, "tools/perf/bench.defs")
+BENCHDIR = os.path.join(ROOT, ".local/bench")
+SNAPDIR = os.path.join(ROOT, ".local/snaps")
+PERFOUT = os.path.join(ROOT, ".testdata/perf")
+RESULTS_TSV = os.path.join(PERFOUT, "results.tsv")
+EXPERIMENTS_TSV = os.path.join(PERFOUT, "experiments.tsv")
+SELFHOST_TARGET = os.path.join(ROOT, ".testdata/selfhost-target")
+DEFAULT_CLI = os.path.join(ROOT, "target/release/polyisa-cli")
+
+
+def eprint(*a):
+    print(*a, file=sys.stderr)
+
+
+# ---------- bench.defs の読み込み ----------
+
+def load_defs():
+    """key=value 形式の定義を読む。[bench 名] でベンチ節。"""
+    glob, benches = {}, {}
+    cur = None
+    for raw in open(DEFS_PATH):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"\[bench (\w+)\]", line)
+        if m:
+            cur = m.group(1)
+            benches[cur] = {"name": cur}
+            continue
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if cur is None:
+            glob[k] = v
+        else:
+            benches[cur][k] = v
+    return glob, benches
+
+
+def sha256(path, short=True):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    d = h.hexdigest()
+    return d[:12] if short else d
+
+
+def git_info():
+    try:
+        h = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                           capture_output=True, text=True).stdout.strip()
+        dirty = len(subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
+                                   capture_output=True, text=True).stdout.strip().splitlines())
+        return h, dirty
+    except Exception:
+        return "?", -1
+
+
+# ---------- 環境の閉じ込め ----------
+
+def contained_env(arm_env):
+    """POLYISA_ 接頭辞を全 unset し、腕の明示変数だけを載せた環境を返す。
+    呼出しシェルの POLYISA_* は素通ししない(規律)。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POLYISA_")}
+    env.update(arm_env)
+    return env
+
+
+def polyisa_config_str(env):
+    """TSV 自己完結用: 環境中の POLYISA_* を sorted で並べる。"""
+    pairs = sorted(f"{k}={v}" for k, v in env.items() if k.startswith("POLYISA_"))
+    return ",".join(pairs) if pairs else "-"
+
+
+# ---------- 腕(arm) ----------
+
+class Arm:
+    """腕 = (cli パス, env 集合)。cli=None は host 実行。"""
+
+    def __init__(self, name, cli, env):
+        self.name = name
+        self.cli = cli  # None なら host
+        self.env = dict(env)
+
+    @staticmethod
+    def parse(spec, base_env):
+        """--arm 名[:KEY=VAL,KEY=VAL][:cli=パス] を解釈。"""
+        parts = spec.split(":")
+        name = parts[0]
+        if not name:
+            raise ValueError(f"腕名が空: {spec!r}")
+        env = dict(base_env)
+        cli = DEFAULT_CLI
+        for p in parts[1:]:
+            if p.startswith("cli="):
+                cli = p[4:]
+                if not os.path.isabs(cli):
+                    cli = os.path.join(ROOT, cli)
+            elif "=" in p:
+                for kv in p.split(","):
+                    k, v = kv.split("=", 1)
+                    env[k.strip()] = v.strip()
+            else:
+                raise ValueError(f"腕指定が不正: {p!r} in {spec!r}")
+        return Arm(name, cli, env)
+
+    def cli_sha(self):
+        if self.cli is None:
+            return "host"
+        try:
+            return sha256(self.cli)
+        except OSError:
+            return "missing"
+
+    def check(self):
+        if self.cli is None:
+            return
+        if not os.path.isfile(self.cli):
+            raise FileNotFoundError(f"cli がありません: {self.cli}")
+        # interp 事故の塞栓: JIT フラグは明示で非空。
+        if not self.env.get("POLYISA_JIT"):
+            raise ValueError(
+                f"腕 {self.name}: POLYISA_JIT が未設定/空 — "
+                "静かに interp になる事故の防止(明示してください)")
+
+
+def base_jit_env(glob):
+    """emu 腕の既定 config。必須変数はここで必ず入る。"""
+    return {
+        "POLYISA_JIT": "1",
+        "POLYISA_X86_STEPS": glob.get("steps", "400000000000"),
+    }
+
+
+# ---------- 計測プリミティブ(全モード共通) ----------
+
+def measure_rep(cmd, env, marker, cwd):
+    """1 rep: rc+マーカー検証つきで wall を測る。
+    返り値 (ok, wall, output)。失敗 rep は ok=False。"""
+    t0 = time.monotonic()
+    try:
+        p = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True,
+                           text=True, timeout=3600)
+        wall = time.monotonic() - t0
+    except subprocess.TimeoutExpired:
+        return False, -1.0, "TIMEOUT"
+    out = (p.stdout or "") + (p.stderr or "")
+    if p.returncode != 0:
+        return False, wall, out
+    if marker and not re.search(marker, out, re.M):
+        return False, wall, out
+    return True, wall, out
+
+
+def bench_cmd(arm, benchdef, benchdir_abs, cpu):
+    """腕とベンチ定義から実行コマンド行を組み立てる。"""
+    key = "args.host" if arm.cli is None else "args.jit"
+    args = benchdef[key].replace("{benchdir}", benchdir_abs).split()
+    binary = os.path.join(benchdir_abs, benchdef["binary"])
+    if arm.cli is None:
+        return [binary] + args
+    return [arm.cli, "run", "--cpu", cpu, binary] + args
+
+
+def measure_arm_bench(arm, benchdef, glob, reps, warmup=True):
+    """単腕の連続計測。内部は全て measure_one(単一プリミティブ)を通す。
+    quick/calibrate のような交差不要の場面でのみ使う。"""
+    times, fails, last = [], 0, ""
+    total = reps + (1 if warmup else 0)
+    for i in range(total):
+        ok, wall = measure_one(arm, benchdef, glob, "seq", i)
+        if not ok:
+            fails += 1
+            eprint(f"警告: {arm.name}/{benchdef['name']} rep{i}: 検証失敗 — 記録しません")
+            continue
+        if warmup and i == 0:
+            continue
+        times.append(wall)
+    return {"times": times, "fails": fails, "last_out": last}
+
+
+# ---------- TSV ----------
+
+TSV_HEADER = ("date\ttag\tgit\tdirty\tbench\tarm\tcli_sha\tbin_sha\tconfig"
+              "\titers\treps\tmin\tmedian\tspread\textra\n")
+
+
+def tsv_write(path, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(TSV_HEADER)
+    with open(path, "a") as f:
+        f.write("\t".join(str(x) for x in row) + "\n")
+
+
+def stats(times):
+    ts = sorted(times)
+    n = len(ts)
+    med = ts[n // 2] if n % 2 else (ts[n // 2 - 1] + ts[n // 2]) / 2
+    return ts[0], med, ts[-1] - ts[0]
+
+
+def record_row(path, tag, git, dirty, bench, arm, iters, res, extra="", binname=None):
+    if not res["times"]:
+        eprint(f"error: {arm.name}/{bench}: 有効な rep がありません")
+        return None
+    mn, med, spread = stats(res["times"])
+    binsha = "-"
+    if binname:
+        bp = os.path.join(BENCHDIR, binname)
+        if os.path.isfile(bp):
+            binsha = sha256(bp)
+    row = [time.strftime("%Y-%m-%dT%H:%M:%S%z"), tag, git, dirty, bench,
+           arm.name, arm.cli_sha(), binsha, polyisa_config_str(contained_env(arm.env)),
+           iters, len(res["times"]), f"{mn:.3f}", f"{med:.3f}", f"{spread:.3f}",
+           extra or "reps=" + "/".join(f"{t:.3f}" for t in res["times"])]
+    tsv_write(path, row)
+    return {"min": mn, "median": med, "spread": spread, "times": res["times"]}
+
+
+# ---------- build / snapshot / seed ----------
+
+def cmd_build(_args):
+    """bench バイナリを統一フラグでビルドし MANIFEST を記録。"""
+    os.makedirs(BENCHDIR, exist_ok=True)
+    srcdir = os.path.join(ROOT, "tools/perf/src")
+    flags = "-O2 -static -march=x86-64-v2"
+    static = ["cpubench", "memcpbench", "scbench", "mmapbench",
+              "forkbench", "truebench", "spawnbench"]
+    dyn = ["spawnbench-dyn", "truebench-dyn"]
+    gcc = shutil.which("gcc")
+    if not gcc:
+        eprint("error: gcc がありません")
+        return 2
+    built = []
+    for n in static:
+        out = os.path.join(BENCHDIR, n)
+        subprocess.run([gcc] + flags.split() + ["-o", out,
+                                                os.path.join(srcdir, n + ".c")],
+                       check=True)
+        built.append((n, "static"))
+    # static glibc の posix_spawn 経路が emu を落とす既知の回避策で
+    # spawnbench 系は dynamic も作る(BENCHES.md 参照)。
+    for n in dyn:
+        src = os.path.join(srcdir, n.replace("-dyn", "") + ".c")
+        out = os.path.join(BENCHDIR, n)
+        subprocess.run([gcc, "-O2", "-march=x86-64-v2", "-o", out, src],
+                       check=True)
+        built.append((n, "dynamic"))
+    gccv = subprocess.run([gcc, "--version"], capture_output=True,
+                          text=True).stdout.splitlines()[0]
+    lines = [f"# MANIFEST — bench build による生成。{time.strftime('%Y-%m-%dT%H:%M:%S%z')}",
+             f"gcc: {gccv}", f"flags: {flags} (dyn は -O2 -march=x86-64-v2)"]
+    for n, kind in built:
+        lines.append(f"{sha256(os.path.join(BENCHDIR, n), short=False)}  {n}  {kind}")
+    with open(os.path.join(BENCHDIR, "MANIFEST"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"built {len(built)} binaries -> {BENCHDIR} (+MANIFEST)")
+    return 0
+
+
+def cmd_snapshot(args):
+    """cli バイナリを provenance つきで .local/snaps に保存。"""
+    os.makedirs(SNAPDIR, exist_ok=True)
+    src = args.cli or DEFAULT_CLI
+    if not os.path.isfile(src):
+        eprint(f"error: cli がありません: {src}")
+        return 2
+    dst = os.path.join(SNAPDIR, args.name)
+    if os.path.exists(dst) and not args.force:
+        eprint(f"error: {args.name} は既に存在(--force で上書き)")
+        return 2
+    shutil.copy2(src, dst)
+    git, dirty = git_info()
+    meta = {"name": args.name, "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "git": git, "dirty": dirty, "sha256": sha256(dst, short=False),
+            "src": src}
+    with open(dst + ".json", "w") as f:
+        json.dump(meta, f, indent=2, ensure_ascii=False)
+    print(f"snapshot: {dst} (git={git} sha={meta['sha256'][:12]})")
+    return 0
+
+
+def cmd_seed(_args):
+    """compile bench 用の依存ビルドを seed し SEED ファイルを記録。
+    host cargo で seed する(emu cargo と成果物は同一で高速)。"""
+    tc = os.environ.get("RUSTUP_TOOLCHAIN_DIR",
+                        os.path.expanduser("~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"))
+    cargo = os.path.join(tc, "bin/cargo")
+    if not os.path.isfile(cargo):
+        eprint(f"error: cargo がありません: {cargo}")
+        return 2
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = SELFHOST_TARGET
+    env["CARGO_BUILD_JOBS"] = os.environ.get("CARGO_BUILD_JOBS", "4")
+    print(f"seeding {SELFHOST_TARGET} ...")
+    p = subprocess.run([cargo, "build", "-p", "polyisa-os-linux", "--offline"],
+                       cwd=ROOT, env=env)
+    if p.returncode != 0:
+        eprint("error: seed のビルドに失敗")
+        return 1
+    git, dirty = git_info()
+    locksha = sha256(os.path.join(ROOT, "Cargo.lock")) if os.path.exists(os.path.join(ROOT, "Cargo.lock")) else "-"
+    with open(os.path.join(SELFHOST_TARGET, "SEED"), "w") as f:
+        f.write(f"git={git}\ndirty={dirty}\ndate={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\nlocksha={locksha}\n")
+    print(f"seeded: git={git} locksha={locksha}")
+    return 0
+
+
+def check_seed_fresh():
+    """SEED の存在と Cargo.lock 差分を検査。警告だけ出す。"""
+    seedf = os.path.join(SELFHOST_TARGET, "SEED")
+    if not os.path.exists(seedf):
+        eprint("警告: SEED ファイルがありません — `bench seed` で記録してください")
+        return
+    meta = dict(l.split("=", 1) for l in open(seedf).read().splitlines() if "=" in l)
+    lockp = os.path.join(ROOT, "Cargo.lock")
+    if os.path.exists(lockp):
+        cur = sha256(lockp)
+        if meta.get("locksha") != cur:
+            eprint(f"警告: Cargo.lock が seed 時点({meta.get('git','?')})から変化 — "
+                   "再 seed と系列の分断を検討してください")
+
+
+# ---------- compile ワークロード ----------
+
+def compile_cmd_host():
+    tc = os.environ.get("RUSTUP_TOOLCHAIN_DIR",
+                        os.path.expanduser("~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"))
+    return os.path.join(tc, "bin/cargo")
+
+
+def measure_compile_rep(arm, glob, tag, repno):
+    """compile bench 1 rep。touch リビルドを計時し Finished を検証。"""
+    tmpdir = os.path.join(ROOT, glob.get("tmpdir", ".testdata/tmp"))
+    os.makedirs(tmpdir, exist_ok=True)
+    lib = os.path.join(ROOT, "crates/os-linux/src/lib.rs")
+    cargo = compile_cmd_host()
+    env = contained_env(arm.env)
+    env["CARGO_BUILD_JOBS"] = "1"
+    subprocess.run(["touch", lib], check=True)
+    if arm.cli is None:
+        t0 = time.monotonic()
+        p = subprocess.run([cargo, "build", "-p", "polyisa-os-linux", "--offline"],
+                           cwd=ROOT, env=env, capture_output=True, text=True)
+        wall = time.monotonic() - t0
+        out = p.stdout + p.stderr
+        ok = p.returncode == 0 and "Finished" in out
+        return ok, wall, out
+    # emu: run-emulated.sh 経由。腕 cli は POLYISA_CLI で渡す。
+    logprefix = os.path.join(PERFOUT, f"cmp-{tag}-{arm.name}-{repno}")
+    env["POLYISA_CLI"] = arm.cli
+    env["EMU_TARGET_DIR"] = SELFHOST_TARGET
+    env["EMU_EXTRA_ENV"] = f"CARGO_BUILD_JOBS=1 TMPDIR={tmpdir}"
+    t0 = time.monotonic()
+    p = subprocess.run(["tools/selftest/run-emulated.sh", logprefix, "--",
+                        cargo, "build", "-p", "polyisa-os-linux", "--offline"],
+                       cwd=ROOT, env=env, capture_output=True, text=True)
+    wall = time.monotonic() - t0
+    out = ""
+    try:
+        out = open(logprefix + ".log", errors="replace").read()
+    except OSError:
+        pass
+    ok = p.returncode == 0 and "Finished" in out
+    return ok, wall, out
+
+
+def measure_arm_compile(arm, glob, reps, tag):
+    """compile 版の measure_arm_bench。warm なし(rep 自体が長い・
+    ページキャッシュは warm rep 1発目で温まるが交差で対称になる)。"""
+    times, fails, last = [], 0, ""
+    for i in range(reps):
+        ok, wall, out = measure_compile_rep(arm, glob, tag, i)
+        last = out
+        if not ok:
+            fails += 1
+            eprint(f"警告: {arm.name}/compile rep{i}: 検証失敗 — 記録しません")
+            continue
+        times.append(wall)
+    return {"times": times, "fails": fails, "last_out": last}
+
+
+# ---------- 交差ドライバ ----------
+
+def measure_one(arm, bd, glob, tag, repno):
+    """単一 rep の計測プリミティブ呼出し。bd=None なら compile。
+    返り値 (ok, wall)。"""
+    if bd is None:
+        return measure_compile_rep(arm, glob, tag, repno)[:2]
+    cpu = glob["cpu"]
+    tmpdir = os.path.join(ROOT, glob.get("tmpdir", ".testdata/tmp"))
+    os.makedirs(tmpdir, exist_ok=True)
+    env = contained_env(arm.env)
+    cmd = bench_cmd(arm, bd, BENCHDIR, cpu)
+    if arm.cli is not None:
+        env["TMPDIR"] = tmpdir
+        cmd = cmd[:2] + ["--env", f"TMPDIR={tmpdir}"] + cmd[2:]
+    return measure_rep(cmd, env, bd.get("marker"), tmpdir)[:2]
+
+
+def run_interleaved(arms, items, glob, reps, tag):
+    """腕×項目を交差で計測。items は benchdef または None(compile)。
+    warm は項目ごと・交差ループ前に各腕1本ずつ(順序効果の排除)。
+    返り値 {(item_name, arm.name): {"times":[], "fails":int}}"""
+    results = {}
+    for bd in items:
+        name = bd["name"] if bd else "compile"
+        for arm in arms:  # warm rep(記録しない)
+            measure_one(arm, bd, glob, tag, -1)
+        for rep in range(reps):
+            for arm in arms:
+                ok, wall = measure_one(arm, bd, glob, tag, rep)
+                key = (name, arm.name)
+                results.setdefault(key, {"times": [], "fails": 0})
+                if ok:
+                    results[key]["times"].append(wall)
+                else:
+                    results[key]["fails"] += 1
+                    eprint(f"警告: {arm.name}/{name} rep{rep}: 検証失敗 — 記録しません")
+    return results
+
+
+# ---------- サブコマンド: compare / micro / compile / quick / record ----------
+
+def print_comparison(results, benches_order):
+    """腕ごとの min/median/spread と inconclusive 判定を印字。"""
+    print(f"\n{'bench':<12} {'arm':<16} {'min':>8} {'median':>8} {'spread':>8} {'fails':>5}")
+    for bname in benches_order:
+        arms_here = sorted(k[1] for k in results if k[0] == bname)
+        mins = {}
+        for aname in arms_here:
+            res = results[(bname, aname)]
+            if res["times"]:
+                mn, med, sp = stats(res["times"])
+                mins[aname] = (mn, med, sp)
+                print(f"{bname:<12} {aname:<16} {mn:>8.3f} {med:>8.3f} {sp:>8.3f} {res['fails']:>5}")
+            else:
+                print(f"{bname:<12} {aname:<16} {'FAIL':>8} {'':>8} {'':>8} {res['fails']:>5}")
+        # 判定材料: 先頭2腕の差と spread の比較(腕が2のとき)。
+        if len(mins) == 2:
+            names = list(mins)
+            a, b = mins[names[0]], mins[names[1]]
+            diff = abs(a[0] - b[0]) / max(a[0], b[0]) * 100
+            noise = max(a[2], b[2]) / max(a[0], b[0]) * 100
+            verdict = "inconclusive(差 < spread)" if diff < noise else f"{diff:.1f}% 差"
+            print(f"  -> {names[0]} vs {names[1]}: {verdict} (diff={diff:.1f}% noise={noise:.1f}%)")
+
+
+def cmd_compare(args):
+    glob, benches = load_defs()
+    reps = args.reps or int(glob.get("reps", "3"))
+    base = base_jit_env(glob)
+    arms = [Arm.parse(s, base) for s in args.arm]
+    if len(arms) < 2:
+        eprint("error: compare は腕が2つ以上必要(--arm x --arm y)")
+        return 2
+    for a in arms:
+        a.check()
+    sel = [b for n, b in benches.items() if not args.bench or n in args.bench]
+    items = list(sel)
+    if args.compile:
+        check_seed_fresh()
+        items.append(None)
+    if not items:
+        eprint("error: 対象ベンチがありません")
+        return 2
+    git, dirty = git_info()
+    tag = args.tag or "cmp"
+    order = [b["name"] if b else "compile" for b in items]
+    results = run_interleaved(arms, items, glob, reps, tag)
+    for (bname, aname), res in sorted(results.items()):
+        arm = next(a for a in arms if a.name == aname)
+        bd = benches.get(bname)
+        iters = bd["args.jit"] if bd else "-"
+        record_row(EXPERIMENTS_TSV, tag, git, dirty, bname, arm, iters, res,
+                   binname=bd["binary"] if bd else None)
+    print_comparison(results, order)
+    if args.with_profile:
+        print("\n--with-profile: 計装 rep を各腕1本ずつ実行(判定には使わない)")
+        profile_arms(arms, list(sel) or None, glob, tag, include_compile=args.compile)
+    return 0
+
+
+def cmd_micro(args):
+    glob, benches = load_defs()
+    reps = args.reps or int(glob.get("reps", "3"))
+    host = Arm("host", None, {})
+    jit = Arm("jit", DEFAULT_CLI, base_jit_env(glob))
+    jit.check()
+    arms = [host, jit]
+    sel = [b for n, b in benches.items() if not args.bench or n in args.bench]
+    git, dirty = git_info()
+    tag = args.tag or "micro"
+    results = run_interleaved(arms, list(sel), glob, reps, tag)
+    for (bname, aname), res in sorted(results.items()):
+        arm = host if aname == "host" else jit
+        iters = benches[bname]["args.host" if aname == "host" else "args.jit"]
+        record_row(EXPERIMENTS_TSV, tag, git, dirty, bname, arm, iters, res,
+                   binname=benches[bname]["binary"])
+    print_comparison(results, [b["name"] for b in sel])
+    return 0
+
+
+def cmd_compile(args):
+    glob, benches = load_defs()
+    reps = args.reps or int(glob.get("reps", "3"))
+    check_seed_fresh()
+    host = Arm("host", None, {})
+    jit = Arm("jit", DEFAULT_CLI, base_jit_env(glob))
+    jit.check()
+    git, dirty = git_info()
+    tag = args.tag or "compile"
+    results = run_interleaved([host, jit], [None], glob, reps, tag)
+    for (bname, aname), res in sorted(results.items()):
+        arm = host if aname == "host" else jit
+        record_row(EXPERIMENTS_TSV, tag, git, dirty, "compile", arm, "-", res)
+    print_comparison(results, ["compile"])
+    return 0
+
+
+def latest_record_rows():
+    """results.tsv の最新行群を bench→arm→row で返す。"""
+    rows = {}
+    if not os.path.exists(RESULTS_TSV):
+        return rows
+    for line in open(RESULTS_TSV):
+        if line.startswith("date\t"):
+            continue
+        p = line.rstrip("\n").split("\t")
+        if len(p) >= 13:
+            rows.setdefault(p[4], {})[p[5]] = p
+    return rows
+
+
+def cmd_quick(args):
+    """単発スクリーン。直近 record の jit min x quick_ratio を予算に判定。"""
+    glob, benches = load_defs()
+    ratio = float(glob.get("quick_ratio", "1.3"))
+    recorded = latest_record_rows()
+    jit = Arm("jit", DEFAULT_CLI, base_jit_env(glob))
+    jit.check()
+    ng = 0
+    print(f"{'bench':<12} {'wall':>8} {'budget':>8}  verdict")
+    for n, bd in benches.items():
+        res = measure_arm_bench(jit, bd, glob, reps=1, warmup=True)
+        if not res["times"]:
+            print(f"{n:<12} {'FAIL':>8} {'':>8}  検証失敗(実行/マーカー)")
+            ng += 1
+            continue
+        wall = res["times"][0]
+        budget_s = "-"
+        verdict = "記録のみ(基準なし)"
+        if n in recorded and "jit" in recorded[n]:
+            base_min = float(recorded[n]["jit"][11])
+            budget = base_min * ratio
+            budget_s = f"{budget:.3f}"
+            verdict = "PASS" if wall <= budget else f"FAIL(+{(wall/base_min-1)*100:.0f}%)"
+            if wall > budget:
+                ng += 1
+        print(f"{n:<12} {wall:>8.3f} {budget_s:>8}  {verdict}")
+    return 1 if ng else 0
+
+
+def cmd_record(args):
+    """正典キャンペーン: micro(host/jit)+compile(jit)→results.tsv。"""
+    glob, benches = load_defs()
+    reps = int(glob.get("reps", "3"))
+    check_seed_fresh()
+    host = Arm("host", None, {})
+    jit = Arm("jit", DEFAULT_CLI, base_jit_env(glob))
+    jit.check()
+    arms = [host, jit]
+    if args.with_interp:
+        ie = base_jit_env(glob)
+        ie["POLYISA_JIT"] = "0"
+        arms.append(Arm("interp", DEFAULT_CLI, ie))
+    git, dirty = git_info()
+    tag = args.tag
+    seedid = "-"
+    try:
+        seedid = dict(l.split("=", 1) for l in open(os.path.join(SELFHOST_TARGET, "SEED")).read().splitlines() if "=" in l).get("git", "-")
+    except OSError:
+        pass
+    # micro
+    results = run_interleaved(arms, list(benches.values()), glob, reps, tag)
+    for (bname, aname), res in sorted(results.items()):
+        arm = next(a for a in arms if a.name == aname)
+        key = "args.host" if aname == "host" else "args.jit"
+        record_row(RESULTS_TSV, tag, git, dirty, bname, arm, benches[bname][key], res,
+                   binname=benches[bname]["binary"])
+    # compile
+    results = run_interleaved(arms, [None], glob, reps, tag)
+    for (bname, aname), res in sorted(results.items()):
+        arm = next(a for a in arms if a.name == aname)
+        record_row(RESULTS_TSV, tag, git, dirty, "compile", arm, "-", res,
+                   extra=f"seed={seedid} reps=" + "/".join(f"{t:.3f}" for t in res["times"]))
+    print(f"recorded tag={tag} -> {RESULTS_TSV}")
+    return 0
+
+
+# ---------- profile(分析モード — 判定に使わない) ----------
+
+def profile_arms(arms, bench_list, glob, tag, include_compile=False):
+    """計装(POLYISA_STATS/JIT_PROF)つきで各腕1本ずつ実行しログを残す。
+    カウンタはほぼ決定的なので交差しない。"""
+    os.makedirs(PERFOUT, exist_ok=True)
+    for arm in arms:
+        penv = dict(arm.env)
+        penv["POLYISA_STATS"] = "1"
+        penv["POLYISA_JIT_PROF"] = "1"
+        earm = Arm(arm.name, arm.cli, penv)
+        items = bench_list if bench_list is not None else []
+        for bd in items:
+            if bd is None:
+                continue
+            ok, wall = measure_one(earm, bd, glob, f"prof-{tag}", 0)
+            print(f"profile {arm.name}/{bd['name']}: wall={wall:.3f} ok={ok}")
+        if include_compile:
+            ok, wall, out = measure_compile_rep(earm, glob, f"prof-{tag}", 0)
+            print(f"profile {arm.name}/compile: wall={wall:.3f} ok={ok}")
+    print(f"分解ログは {PERFOUT}/prof-{tag}-*.log と stats 行を参照"
+          "(analyze-log.py で表化できる)")
+
+
+def cmd_profile(args):
+    glob, benches = load_defs()
+    if args.guest:
+        # 任意ゲストコマンドを計装つきで実行(run-emulated 経由)。
+        # 慣例の `--` 区切りが残っていれば取り除く。
+        if args.guest and args.guest[0] == "--":
+            args.guest = args.guest[1:]
+        if not args.guest:
+            eprint("error: --guest にコマンドがありません")
+            return 2
+        tmpdir = os.path.join(ROOT, glob.get("tmpdir", ".testdata/tmp"))
+        os.makedirs(tmpdir, exist_ok=True)
+        env = contained_env(base_jit_env(glob))
+        env["POLYISA_STATS"] = "1"
+        env["POLYISA_JIT_PROF"] = "1"
+        env["POLYISA_CLI"] = args.cli or DEFAULT_CLI
+        env["EMU_TARGET_DIR"] = SELFHOST_TARGET
+        env["EMU_EXTRA_ENV"] = f"TMPDIR={tmpdir}"
+        logprefix = os.path.join(PERFOUT, f"guest-{args.tag}")
+        print(f"run: {' '.join(args.guest)}")
+        p = subprocess.run(["tools/selftest/run-emulated.sh", logprefix, "--"] + args.guest,
+                           cwd=ROOT, env=env)
+        print(f"exit={p.returncode} log={logprefix}.log")
+        return p.returncode
+    base = base_jit_env(glob)
+    if args.arm:
+        arms = [Arm.parse(s, base) for s in args.arm]
+    else:
+        arms = [Arm("jit", DEFAULT_CLI, base)]
+    for a in arms:
+        a.check()
+    sel = [b for n, b in benches.items() if not args.bench or n in args.bench]
+    profile_arms(arms, list(sel), glob, args.tag, include_compile=args.compile)
+    return 0
+
+
+def cmd_calibrate(_args):
+    """現行 iters で jit 1 rep を計り、target に対する提案を出す。
+    自動書換はしない(bench.defs を人が更新する)。"""
+    glob, benches = load_defs()
+    jit = Arm("jit", DEFAULT_CLI, base_jit_env(glob))
+    jit.check()
+    print(f"{'bench':<12} {'measured':>9} {'target':>7}  suggestion")
+    for n, bd in benches.items():
+        res = measure_arm_bench(jit, bd, glob, reps=1, warmup=True)
+        if not res["times"]:
+            print(f"{n:<12} {'FAIL':>9}")
+            continue
+        wall = res["times"][0]
+        target = float(bd.get("target", "1.5"))
+        ratio = target / wall if wall else 0
+        if 0.7 < ratio < 1.4:
+            sug = "現行で適正"
+        else:
+            sug = (f"実測比 x{ratio:.2f} — iters をおおよそこの比で"
+                   f"調整(args.jit を検討)")
+        print(f"{n:<12} {wall:>9.3f} {target:>7.1f}  {sug}")
+    return 0
+
+
+# ---------- main ----------
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="bench", description="polyisa ベンチマーク基盤の統一入口"
+        "(設計: .local/bench-redesign.md)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("build", help="bench バイナリの統一ビルド+MANIFEST")
+    sp = sub.add_parser("snapshot", help="cli バイナリの provenance つき保存")
+    sp.add_argument("name")
+    sp.add_argument("--cli", help="対象 cli(既定: target/release/polyisa-cli)")
+    sp.add_argument("--force", action="store_true")
+    sub.add_parser("seed", help="compile bench 用依存の seed+SEED 記録")
+    sub.add_parser("quick", help="壊滅的退化の単発スクリーン(~1分)")
+
+    sp = sub.add_parser("micro", help="micro 5種 x host/jit 交差計測")
+    sp.add_argument("--bench", nargs="+", help="対象ベンチを限定")
+    sp.add_argument("--reps", type=int)
+    sp.add_argument("--tag")
+
+    sp = sub.add_parser("compile", help="compile bench host/jit 交差計測")
+    sp.add_argument("--reps", type=int)
+    sp.add_argument("--tag")
+
+    sp = sub.add_parser("compare", help="N腕 A/B 判定(交差・min-of-N)")
+    sp.add_argument("--arm", action="append", required=True,
+                    help="名[:KEY=VAL,...][:cli=パス]。複数指定で N 腕")
+    sp.add_argument("--bench", nargs="+", help="対象ベンチを限定")
+    sp.add_argument("--compile", action="store_true", help="compile も測る")
+    sp.add_argument("--reps", type=int)
+    sp.add_argument("--tag")
+    sp.add_argument("--with-profile", action="store_true",
+                    help="判定後に計装 rep を各腕1本(分析用)")
+
+    sp = sub.add_parser("record", help="正典キャンペーン(results.tsv)")
+    sp.add_argument("tag")
+    sp.add_argument("--with-interp", action="store_true")
+
+    sp = sub.add_parser("profile", help="PROF 分解(判定用ではない)")
+    sp.add_argument("--arm", action="append")
+    sp.add_argument("--bench", nargs="+")
+    sp.add_argument("--compile", action="store_true")
+    sp.add_argument("--cli", help="--guest 用 cli")
+    sp.add_argument("--tag", default="prof")
+    sp.add_argument("--guest", nargs=argparse.REMAINDER,
+                    help="最後に置く: 以降の引数をゲストコマンドとして計装つきで実行")
+
+    sub.add_parser("calibrate", help="iters 再較正の提案")
+    args = ap.parse_args()
+
+    fn = {"build": cmd_build, "snapshot": cmd_snapshot, "seed": cmd_seed,
+          "quick": cmd_quick, "micro": cmd_micro, "compile": cmd_compile,
+          "compare": cmd_compare, "record": cmd_record, "profile": cmd_profile,
+          "calibrate": cmd_calibrate}[args.cmd]
+    sys.exit(fn(args))
+
+
+if __name__ == "__main__":
+    main()

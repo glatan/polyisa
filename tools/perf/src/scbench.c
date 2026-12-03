@@ -19,20 +19,24 @@ int main(int argc, char **argv) {
     char buf[4096];
     volatile long sink = 0;
     memset(buf, 1, sizeof buf);
-    // 読み出し対象を確保
-    int wfd = open("/tmp/scbench-data", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    // 読み出し対象を確保。パスは TMPDIR 分離のため環境変数を見る
+    // (計測規律: 共有 /tmp を触らない)。
+    char data[4096];
+    const char *td = getenv("TMPDIR");
+    snprintf(data, sizeof data, "%s/scbench-data", td && *td ? td : "/tmp");
+    int wfd = open(data, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     for (int i = 0; i < 64; i++) if (write(wfd, buf, sizeof buf) < 0) break;
     close(wfd);
     for (long it = 0; it < iters; it++) {
-        sink += xstatx("/tmp/scbench-data");
+        sink += xstatx(data);
         sink += xstatx("/etc/passwd");
         sink += xstatx("/nonexistent-path-xyz");
         sink += xstatx("relative-noexist-xyz");
-        int fd = open("/tmp/scbench-data", O_RDONLY);
+        int fd = open(data, O_RDONLY);
         if (fd >= 0) { sink += fd; close(fd); }
         fd = open("/etc/passwd", O_RDONLY);
         if (fd >= 0) { sink += fd; close(fd); }
-        fd = open("/tmp/scbench-data", O_RDONLY);
+        fd = open(data, O_RDONLY);
         if (fd >= 0) { sink += read(fd, buf, sizeof buf); close(fd); }
         fd = open("/dev/null", O_WRONLY);
         if (fd >= 0) { sink += write(fd, buf, 128); sink += write(fd, buf, 128); close(fd); }

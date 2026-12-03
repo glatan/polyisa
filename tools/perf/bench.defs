@@ -1,0 +1,55 @@
+# bench.defs — polyisa 計測定義の機械可読な正本。
+# 形式: key=value。[bench 名] でベンチ定義。rationale は BENCHES.md。
+# tools/perf/bench(python)がこれを読む。手で編集してよいが、
+# 実測で較正がずれたら `bench calibrate` の提案に従って更新する。
+
+# ---- 全体設定 ----
+cpu = x86:,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+movbe
+steps = 400000000000
+reps = 3
+# quick 判定の許容倍率(直近 record の min に対する比率)
+quick_ratio = 1.3
+# emu 内で使う一時領域(共有 /tmp を触らない)
+tmpdir = .testdata/tmp
+
+# ---- ベンチ定義 ----
+# args.host / args.jit: backend ごとの引数(倍率差で計測時間を揃える)。
+# marker: 出力検証の正規表現(re.search・期待値込み)。
+# target: emu jit での rep 目標秒数(較正の目安)。
+
+[bench cpubench]
+binary = cpubench
+args.host = 4000000
+args.jit = 1000000
+marker = ^cpubench primes=\d+$
+target = 1.5
+
+[bench memcpbench]
+binary = memcpbench
+args.host = 64 16
+args.jit = 64 16
+marker = ^memcpbench done mb=\d+ rounds=\d+
+target = 1.5
+
+[bench scbench]
+binary = scbench
+args.host = 40000
+args.jit = 40000
+marker = ^scbench done iters=\d+
+target = 1.5
+
+[bench mmapbench]
+binary = mmapbench
+args.host = 300
+args.jit = 1500
+marker = ^mmapbench done iters=\d+$
+target = 1.5
+
+[bench forkexec]
+binary = forkbench
+# forkbench は第2引数に exec 対象(truebench)のパスを取る。
+# {benchdir} は .local/bench の絶対パスに展開される。
+args.host = 1500 {benchdir}/truebench
+args.jit = 400 {benchdir}/truebench
+marker = ^forkbench done iters=\d+ ok=\d+$
+target = 1.5
