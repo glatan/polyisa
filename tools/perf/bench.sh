@@ -19,6 +19,7 @@ CPU='x86:,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+movbe'
 N=3  # min-of-N
 
 [ -x "$CLI" ] || { echo "error: release cli がありません" >&2; exit 2; }
+echo "config: jit=${POLYISA_JIT-} mc=${POLYISA_JIT_MC-}${POLYISA_JIT_NOMC-} th=${POLYISA_JIT_THRESHOLD-} maxblock=${POLYISA_JIT_MAX_INSNS-} prof=${POLYISA_JIT_PROF-}" | tee "$OUT/$TAG-config.txt"
 GIT=$(git rev-parse --short HEAD 2>/dev/null)
 DIRTY=$(git status --porcelain 2>/dev/null | grep -v '^??' | wc -l)
 NOW=$(date -Is)
@@ -26,11 +27,11 @@ NOW=$(date -Is)
 # TSV ヘッダ
 [ -f "$TSV" ] || echo -e "date\ttag\tgit\tdirty\tbench\tbackend\twall_s\titers\textra" > "$TSV"
 
-# 時間計測: host は min-of-N(短く noise 敏感)、emu は 1 回(長く安定)。
+# 時間計測: min-of-N。emu も実行間ばらつきが 7-15% ある実績なので
+# micro では min-of-N を使う(compile 級の長いものは交差 A/B で扱う)。
 measure() {
   local label=$1 backend=$2; shift 2
   local reps=$N
-  [ "$backend" != host ] && reps=1
   local best=999999
   for i in $(seq $reps); do
     local start end
