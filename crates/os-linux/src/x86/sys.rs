@@ -1493,6 +1493,17 @@ impl Linux {
         // REAL は SIGALRM(14)、VIRTUAL は SIGVTALRM(26)、PROF は
         // SIGPROF(27)。interval があれば再装填する。
         const TIMER_SIGS: [u64; 3] = [14, 26, 27];
+        // タイマーが一つも武装していないときは時計を読まない。
+        // mono_ns は vDSO の clock_gettime で、タイマーを使わない
+        // 負荷（コンパイル等）で step/chain ごとに乗るのを避ける。
+        let armed = self.itimer.iter().any(|t| t.is_some())
+            || self.posix_timers.iter().any(|t| t.is_some());
+        if !armed {
+            let deliver = self.effective_pending() & !self.sig_mask;
+            if deliver == 0 {
+                return;
+            }
+        }
         let now = self.mono_ns();
         for (which, signo) in TIMER_SIGS.iter().enumerate() {
             let Some((deadline, interval)) = self.itimer[which] else {

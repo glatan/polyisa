@@ -1886,13 +1886,13 @@ impl Gen<'_> {
                 next,
             } => {
                 // load と同じ条件で shadow TLB を直接引く。W128 は
-                // 2 連装が要るのでヘルパーに任せる。
+                // 8 バイト 2 連装で書く（SSE の memset/memcpy 経路が
+                // rt_store フォールバックの 99.5% を占める実測あり）。
                 use polyisa_mem::{AccessKind, Align, Endian};
                 let fast = mem_fast_enabled()
                     && acc.endian == Endian::Le
                     && acc.align != Align::Natural
-                    && acc.kind == AccessKind::DataWrite
-                    && w != Wid::W128;
+                    && acc.kind == AccessKind::DataWrite;
                 if fast {
                     self.store_fast(addr, v, w, acc);
                 } else {
@@ -2143,13 +2143,22 @@ impl Gen<'_> {
         // host 番地を作り、値を rdx に読んで書く。
         self.e.and_ri(RAX, 4095);
         self.e.alu_rm(0x03, RAX, RCX, 8); // add rax, [rcx+8] (host base)
-        self.e.vload(RDX, v, w);
-        match w {
-            Wid::W8 => self.e.mov_mr8(RAX, 0, RDX),
-            Wid::W16 => self.e.mov_mr16(RAX, 0, RDX),
-            Wid::W32 => self.e.mov_mr32(RAX, 0, RDX),
-            Wid::W64 => self.e.mov_mr(RAX, 0, RDX),
-            _ => unreachable!("store fast path は W128 を扱わない"),
+        if w == Wid::W128 {
+            // 16 バイトは 8 バイトずつ 2 連装で書く。値は
+            // write-through のスロットにあるので半分ずつ読める。
+            self.e.load(RDX, RSP, slot(v), Wid::W64, false);
+            self.e.mov_mr(RAX, 0, RDX);
+            self.e.load(RDX, RSP, slot(v) + 8, Wid::W64, false);
+            self.e.mov_mr(RAX, 8, RDX);
+        } else {
+            self.e.vload(RDX, v, w);
+            match w {
+                Wid::W8 => self.e.mov_mr8(RAX, 0, RDX),
+                Wid::W16 => self.e.mov_mr16(RAX, 0, RDX),
+                Wid::W32 => self.e.mov_mr32(RAX, 0, RDX),
+                Wid::W64 => self.e.mov_mr(RAX, 0, RDX),
+                _ => unreachable!("store fast path は W128 まで"),
+            }
         }
         // load と同じく fault_check 合流の前に rax を 0 にする。
         self.e.xor_rr(RAX, RAX);

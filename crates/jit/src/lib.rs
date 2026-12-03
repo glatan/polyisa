@@ -737,6 +737,7 @@ impl Jit {
             *n
         };
         if n < self.threshold
+            && !noircache_enabled()
             && let Some(r) = self.ircache.get(&key)
         {
             let warm = warm_opt();
@@ -790,6 +791,10 @@ impl Jit {
                     .then(|| e.rec.clone())
                     .flatten();
                 self.cur_insns = insns;
+                // 機械語で走るようになった鍵の IR は二度と引かれない
+                // （blocks の参照が先に来る）。ircache に残すとプロセス
+                // 数だけ複製されたまま溜まるのでここで外す。
+                self.ircache.remove(&key);
                 self.blocks.insert(key, (c, keep, insns));
                 let (c, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 if let Some(ch) = chain.as_mut() {
@@ -816,7 +821,9 @@ impl Jit {
                     .rec
                     .clone()
                     .expect("code なしのエントリは rec を持つ");
-                self.ircache.insert(key, std::rc::Rc::clone(&r));
+                if !noircache_enabled() {
+                    self.ircache.insert(key, std::rc::Rc::clone(&r));
+                }
                 return Some(self.exec_ir(b, &r));
             }
             return match record_block(prof, t, b, pc) {
@@ -825,7 +832,9 @@ impl Jit {
                     if let Some(ck) = ck {
                         prof_tick(prof, &PROF_SEC, || self.sec_insert(b, t, ck, pc, &r, None));
                     }
-                    self.ircache.insert(key, std::rc::Rc::clone(&r));
+                    if !noircache_enabled() {
+                        self.ircache.insert(key, std::rc::Rc::clone(&r));
+                    }
                     Some(self.exec_ir(b, &r))
                 }
                 None => {
@@ -891,6 +900,10 @@ impl Jit {
                     None
                 };
                 self.cur_insns = r.insns;
+                // 暖機期間に積んだ IR は翻訳後は到達不能。保持し続けると
+                // コンパイル中心の負荷で全ブロック分の IR が残り、
+                // メモリ天井の主犯になる（マルチクレートで 17GB を実測）。
+                self.ircache.remove(&key);
                 self.blocks.insert(key, (c, keep, r.insns));
                 let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
                 let keep = keep.clone();
@@ -1186,6 +1199,13 @@ fn opt_rec(rc: &std::rc::Rc<polyisa_ir::Recorded>) -> std::rc::Rc<polyisa_ir::Re
 }
 
 /// POLYISA_JIT_IRONLY: 全ブロックを IR 解釈だけで実行する診断。
+/// 診断: ircache を無効化して記録を毎回やり直す（メモリ削減効果の
+/// 測定用。POLYISA_JIT_NOIRCACHE）。
+fn noircache_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_JIT_NOIRCACHE").is_some())
+}
+
 fn ironly_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_IRONLY").is_some())
