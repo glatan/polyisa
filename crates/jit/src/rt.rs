@@ -18,7 +18,7 @@ use polyisa_engine::interp::InterpBackend;
 use polyisa_ir::exec::{self, ExitClass};
 use polyisa_ir::{BinOp, Cvt, FpCmp, TriOp, UnOp, Wid};
 use polyisa_mem::{Access, AccessKind, Align, Endian, VirtAddr};
-use polyisa_sem::{Backend as _, Cmp};
+use polyisa_sem::Backend as _;
 
 use crate::ctx::{RtCtx, write_exc};
 
@@ -214,36 +214,6 @@ pub fn cvt_code(op: Cvt) -> u64 {
         Cvt::FromS64 => 6,
         Cvt::FromU64 => 7,
         Cvt::Ff => 8,
-    }
-}
-
-fn cmp_op(op: u64) -> Cmp {
-    match op {
-        0 => Cmp::Eq,
-        1 => Cmp::Ne,
-        2 => Cmp::LtU,
-        3 => Cmp::LtS,
-        4 => Cmp::GtU,
-        5 => Cmp::GtS,
-        6 => Cmp::LeU,
-        7 => Cmp::LeS,
-        8 => Cmp::GeU,
-        _ => Cmp::GeS,
-    }
-}
-
-pub fn cmp_code(op: Cmp) -> u64 {
-    match op {
-        Cmp::Eq => 0,
-        Cmp::Ne => 1,
-        Cmp::LtU => 2,
-        Cmp::LtS => 3,
-        Cmp::GtU => 4,
-        Cmp::GtS => 5,
-        Cmp::LeU => 6,
-        Cmp::LeS => 7,
-        Cmp::GeU => 8,
-        Cmp::GeS => 9,
     }
 }
 
@@ -493,15 +463,6 @@ rt!(
             *out.add(2) = u128::from(ov);
         }
         0
-    }
-);
-
-rt!(
-    rt_cmp(_ctx, bb, op: u64, w: u64, a: *const u128, b2: *const u128) -> u64,
-    {
-        u64::from(exec::cmp_w(bb, cmp_op(op), wid(w), unsafe { *a }, unsafe {
-            *b2
-        }))
     }
 );
 

@@ -2368,6 +2368,91 @@ mod width_torture_tests {
         assert_eq!(got.get(StateRef::<W64>::from_offset(8)), 0xffff_ffff);
     }
 
+    /// 除算インライン化のエッジケース: IR は全域定義(0 除算は商=全ビット1・
+    /// 剰余=被除数、MIN/-1 は wrapping)なので host の div/idiv の trap を
+    /// 起こさず IR の答えと一致しなければならない。
+    #[test]
+    fn div_edge_cases_match_ir() {
+        // (dividend, divisor) の組を W64/W32・4 演算で網羅する。
+        let cases: &[u64] = &[
+            0,
+            1,
+            7,
+            100,
+            u64::from(u32::MAX),
+            1u64 << 63,
+            u64::MAX,
+            // i64::MIN 相当
+            1u64 << 63,
+        ];
+        for &a in cases {
+            for &b in cases {
+                let mut got = run_both(
+                    move |bb| {
+                        let x = bb.get(StateRef::<W64>::from_offset(0));
+                        let y = bb.get(StateRef::<W64>::from_offset(8));
+                        let q = bb.udiv::<W64>(x, y);
+                        bb.set(StateRef::<W64>::from_offset(16), q);
+                        let r = bb.urem::<W64>(x, y);
+                        bb.set(StateRef::<W64>::from_offset(24), r);
+                        let sq = bb.sdiv::<W64>(x, y);
+                        bb.set(StateRef::<W64>::from_offset(32), sq);
+                        let sr = bb.srem::<W64>(x, y);
+                        bb.set(StateRef::<W64>::from_offset(40), sr);
+                        Ok(())
+                    },
+                    &[(0, a), (8, b)],
+                );
+                let _ = got.get(StateRef::<W64>::from_offset(16));
+            }
+        }
+        // -1 除算・MIN/-1 の定点(符号ありで特に重要)。
+        for (a, b) in [
+            (100u64, u64::MAX),     // 100 / -1
+            (1u64 << 63, u64::MAX), // MIN / -1
+            (u64::MAX, u64::MAX),   // -1 / -1
+            (0, u64::MAX),          // 0 / -1
+        ] {
+            run_both(
+                move |bb| {
+                    let x = bb.get(StateRef::<W64>::from_offset(0));
+                    let y = bb.get(StateRef::<W64>::from_offset(8));
+                    let sq = bb.sdiv::<W64>(x, y);
+                    bb.set(StateRef::<W64>::from_offset(16), sq);
+                    let sr = bb.srem::<W64>(x, y);
+                    bb.set(StateRef::<W64>::from_offset(24), sr);
+                    Ok(())
+                },
+                &[(0, a), (8, b)],
+            );
+        }
+        // W32 の経路も独立に打つ(32 ビット除算の正準化)。
+        for (a, b) in [
+            (100u64, 7u64),
+            (100, 0),
+            (0xffff_ffff, 1),
+            (0x8000_0000, 0xffff_ffff), // i32::MIN / -1
+            (7, 0),
+        ] {
+            run_both(
+                move |bb| {
+                    let x = bb.get(StateRef::<W32>::from_offset(0));
+                    let y = bb.get(StateRef::<W32>::from_offset(8));
+                    let q = bb.udiv::<W32>(x, y);
+                    bb.set(StateRef::<W32>::from_offset(16), q);
+                    let r = bb.urem::<W32>(x, y);
+                    bb.set(StateRef::<W32>::from_offset(20), r);
+                    let sq = bb.sdiv::<W32>(x, y);
+                    bb.set(StateRef::<W32>::from_offset(24), sq);
+                    let sr = bb.srem::<W32>(x, y);
+                    bb.set(StateRef::<W32>::from_offset(28), sr);
+                    Ok(())
+                },
+                &[(0, a), (8, b)],
+            );
+        }
+    }
+
     /// sext → そのまま W64 で観測。0xffffffffffffffff になるのが正しい。
     #[test]
     fn sext_to_w64_sign_extends() {

@@ -543,6 +543,31 @@ impl Em {
         self.u8(0xF7);
         self.rm_mem(5, base, off);
     }
+    /// `div r/m`（F7 /6、符号なし rdx:rax / src → 商 rax・剰余 rdx）。
+    fn div1_rm(&mut self, wide: bool, base: u8, off: i32) {
+        self.rex(wide, 6, base);
+        self.u8(0xF7);
+        self.rm_mem(6, base, off);
+    }
+    /// `idiv r/m`（F7 /7、符号あり）。
+    fn idiv1_rm(&mut self, wide: bool, base: u8, off: i32) {
+        self.rex(wide, 7, base);
+        self.u8(0xF7);
+        self.rm_mem(7, base, off);
+    }
+    /// `neg r/m`（F7 /3）。wide=false なら 32 ビットで上位は 0 に正準化。
+    fn neg_r(&mut self, wide: bool, r: u8) {
+        self.rex(wide, 3, r);
+        self.u8(0xF7);
+        self.u8(0xC0 | 3 << 3 | (r & 7));
+    }
+    /// `cqo`/`cdq`（rdx:rax への符号拡張。wide=false なら cdq）。
+    fn cqo(&mut self, wide: bool) {
+        if wide {
+            self.u8(0x48);
+        }
+        self.u8(0x99);
+    }
     /// `imul r64, [base+off]`。
     fn imul_rm(&mut self, r: u8, base: u8, off: i32) {
         self.rex(true, r, base);
@@ -2321,16 +2346,63 @@ impl Gen<'_> {
     /// 結果は setcc+movzx で全ビット正準化（0/1）してから cstore。
     fn gen_cmp(&mut self, d: Id, op: Cmp, a: Id, b: Id, w: Wid) {
         if w == Wid::W128 {
-            self.rt_call(
-                rt::rt_cmp as *const (),
-                &[
-                    Arg::Imm(rt::cmp_code(op)),
-                    Arg::Imm(u64::from(w.bits())),
-                    Arg::Ptr(a),
-                    Arg::Ptr(b),
-                ],
-            );
-            self.e.vstore(d, RAX, Wid::W1);
+            // x86 ゲストの 64 ビット除算はガード検査が W128 比較に
+            // なるので頻出する。hi の比較で決着し、等しければ lo で
+            // 決める。符号ありは hi を符号比較し、lo は hi が共通の
+            // 定数だけずれるので符号なし比較でよい。Eq/Ne は xor で
+            // 畳んで分岐なし。
+            if matches!(op, Cmp::Eq | Cmp::Ne) {
+                self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+                self.e.alu_rm(0x33, RAX, RSP, slot(b)); // xor rax, [b.lo]
+                self.e.load(RDX, RSP, slot(a) + 8, Wid::W64, false);
+                self.e.alu_rm(0x33, RDX, RSP, slot(b) + 8);
+                self.e.alu_rr_w(true, 0x0B, RAX, RDX); // or rax, rdx
+                let cc = Self::cmp_cc(op);
+                self.e.setcc_al(cc);
+                self.vclobber(RAX);
+                self.vclobber(RDX);
+                self.e.st8(RSP, slot(d), RAX);
+                return;
+            }
+            // hi の決着条件: 方向別に「これなら真」「これなら偽」。
+            let (cc_true, cc_false) = match op {
+                Cmp::LtU | Cmp::LeU => (0x2u8, 0x7u8), // jb / ja
+                Cmp::GtU | Cmp::GeU => (0x7, 0x2),
+                Cmp::LtS | Cmp::LeS => (0xC, 0xF), // jl / jg
+                _ => (0xF, 0xC),
+            };
+            // hi 比較。cmp rax, [b.hi]。
+            self.e.load(RAX, RSP, slot(a) + 8, Wid::W64, false);
+            self.e.alu_rm(0x3B, RAX, RSP, slot(b) + 8);
+            let to_true = self.e.jcc(cc_true);
+            let to_false = self.e.jcc(cc_false);
+            // hi が等しい: lo は符号なし比較。signed の op は
+            // unsigned の対応に読み替える。
+            let fine = match op {
+                Cmp::LtS => Cmp::LtU,
+                Cmp::LeS => Cmp::LeU,
+                Cmp::GtS => Cmp::GtU,
+                Cmp::GeS => Cmp::GeU,
+                _ => op,
+            };
+            self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+            self.e.alu_rm(0x3B, RAX, RSP, slot(b));
+            let cc = Self::cmp_cc(fine);
+            self.e.setcc_al(cc);
+            let done = self.e.jmp();
+            // 決着パス: 真なら 1、偽なら 0。
+            let tpos = self.e.pos();
+            self.e.patch(to_true);
+            let _ = tpos;
+            self.e.mov_ri(RAX, 1);
+            let done2 = self.e.jmp();
+            self.e.patch(to_false);
+            self.e.xor_rr(RAX, RAX);
+            self.e.patch(done);
+            self.e.patch(done2);
+            self.vclobber(RAX);
+            self.vclobber(RDX);
+            self.e.st8(RSP, slot(d), RAX);
             return;
         }
         if !matches!(w, Wid::W32 | Wid::W64) {
@@ -2683,6 +2755,206 @@ impl Gen<'_> {
             BinOp::Mul if w != Wid::W128 => {
                 self.e.vload(RAX, a, w);
                 self.e.imul_rm(RAX, RSP, slot(b));
+                self.e.vstore(d, RAX, w);
+            }
+            // 除算・剰余。IR は全域定義（0 除算: 商は全ビット 1・剰余は
+            // 被除数、MIN/-1 は wrapping）なので host の div/idiv は
+            // #DE を起こさないようガードして使う。ヘルパー落ちだと
+            // vflush つきの ABI 呼出が乗り、hash や magic number を
+            // 伴わない生の除算を直撃する。W8/W16 は partial write を
+            // 避けてヘルパーのまま。
+            // W128 の除算。x86 ゲストの 64 ビット除算は rdx:rax/除数の
+            // 構造上 W128 で IR に載るが、実際は hi が正準形(符号なしは 0、
+            // 符号ありは lo の符号拡張)であることが殆ど。その場合は
+            // 64 ビットのネイティブ除算に縮退できる（cpubench では
+            // rt_alu の実質全部がこの経路）。非正準はヘルパーへ。
+            BinOp::Udiv | BinOp::Urem if w == Wid::W128 => {
+                // 正準形の検査: a.hi == 0 && b.hi == 0。
+                self.e.load(RDX, RSP, slot(b) + 8, Wid::W64, false);
+                self.e.test_rr(RDX, RDX);
+                let slow1 = self.e.jcc(0x5); // jnz -> slow
+                self.e.load(RDX, RSP, slot(a) + 8, Wid::W64, false);
+                self.e.test_rr(RDX, RDX);
+                let slow2 = self.e.jcc(0x5); // jnz -> slow
+                // narrow: lo 同士の 64 ビット符号なし除算。
+                self.e.load(RCX, RSP, slot(b), Wid::W64, false);
+                self.e.test_rr(RCX, RCX);
+                let zero = self.e.jcc(0x4); // jz -> 0 除算
+                self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+                self.e.xor_rr(RDX, RDX);
+                self.e.div1_rm(true, RSP, slot(b));
+                if op == BinOp::Urem {
+                    self.e.mov_rr(RAX, RDX);
+                }
+                // 結果の hi は 0（商も剰余も 64 ビットに収まる）。
+                self.e.xor_rr(RDX, RDX);
+                let done1 = self.e.jmp();
+                self.e.patch(zero);
+                if op == BinOp::Udiv {
+                    // 商は 128 ビット全て 1。
+                    self.e.alu_ri(0x0B, RAX, -1);
+                    self.e.mov_rr(RDX, RAX);
+                } else {
+                    // 剰余は被除数そのもの（hi は検査済みで 0）。
+                    self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+                    self.e.xor_rr(RDX, RDX);
+                }
+                self.e.patch(done1);
+                let donefast = self.e.jmp();
+                // slow: ヘルパーへ。
+                self.e.patch(slow1);
+                self.e.patch(slow2);
+                self.rt_call(
+                    rt::rt_alu as *const (),
+                    &[
+                        Arg::Imm(rt::bin_code(op)),
+                        Arg::Imm(u64::from(w.bits())),
+                        Arg::Ptr(a),
+                        Arg::Ptr(b),
+                        Arg::Ptr(d),
+                    ],
+                );
+                let doneslow = self.e.jmp();
+                // 合流: RAX/RDX に lo/hi が乗っている経路だけ書く。
+                self.e.patch(donefast);
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RDX, Wid::W64);
+                self.vclobber(RAX);
+                self.vclobber(RCX);
+                self.vclobber(RDX);
+                self.e.patch(doneslow);
+            }
+            BinOp::Udiv | BinOp::Urem if matches!(w, Wid::W32 | Wid::W64) => {
+                let wide = w == Wid::W64;
+                self.e.vload(RCX, b, w);
+                self.e.test_rr(RCX, RCX);
+                let zero = self.e.jcc(0x4); // jz -> 0 除算
+                self.e.vload(RAX, a, w);
+                self.e.xor_rr(RDX, RDX);
+                self.e.div1_rm(wide, RSP, slot(b));
+                if op == BinOp::Urem {
+                    self.e.mov_rr(RAX, RDX);
+                }
+                let done = self.e.jmp();
+                self.e.patch(zero);
+                match op {
+                    BinOp::Udiv => self.e.alu_ri(0x0B, RAX, -1), // or rax,-1
+                    _ => self.e.vload(RAX, a, w),                // 剰余は被除数
+                }
+                self.e.patch(done);
+                self.vclobber(RAX);
+                self.vclobber(RDX);
+                self.e.vstore(d, RAX, w);
+            }
+            BinOp::Sdiv | BinOp::Srem if w == Wid::W128 => {
+                // 正準形: hi は lo の bit63 の符号拡張。xor で潰して
+                // ZF を見る（cmp のレジスタ形がないため）。
+                // 除数の検査。
+                self.e.load(RDX, RSP, slot(b) + 8, Wid::W64, false);
+                self.e.load(RCX, RSP, slot(b), Wid::W64, false);
+                self.e.mov_rr(RAX, RCX);
+                self.e.sar_ri(RAX, 63);
+                self.e.xor_rr(RDX, RAX);
+                let slow1 = self.e.jcc(0x5); // jnz -> slow
+                // 被除数の検査。RAX に lo を残す（dividend として使う）。
+                self.e.load(RDX, RSP, slot(a) + 8, Wid::W64, false);
+                self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+                self.e.mov_rr(RCX, RAX);
+                self.e.sar_ri(RCX, 63);
+                self.e.xor_rr(RDX, RCX);
+                let slow2 = self.e.jcc(0x5); // jnz -> slow
+                // narrow。RAX = dividend lo。除数の 0 と -1 を検査。
+                self.e.load(RCX, RSP, slot(b), Wid::W64, false);
+                self.e.test_rr(RCX, RCX);
+                let zero = self.e.jcc(0x4); // jz -> 0 除算
+                self.e.cmp_ri(RCX, -1);
+                let dodiv = self.e.jcc(0x5); // jnz -> 通常除算
+                // 除数 -1: 商は 0-a（wrapping neg）、剰余は 0。
+                if op == BinOp::Sdiv {
+                    self.e.neg_r(true, RAX);
+                } else {
+                    self.e.xor_rr(RAX, RAX);
+                }
+                let writehi1 = self.e.jmp();
+                self.e.patch(dodiv);
+                // cqo は hi を正しく符号拡張する（正準形なので一致）。
+                self.e.cqo(true);
+                self.e.idiv1_rm(true, RSP, slot(b));
+                if op == BinOp::Srem {
+                    self.e.mov_rr(RAX, RDX);
+                }
+                self.e.patch(writehi1);
+                // 結果は i64 に収まる — hi は符号拡張。
+                self.e.mov_rr(RDX, RAX);
+                self.e.sar_ri(RDX, 63);
+                let done1 = self.e.jmp();
+                self.e.patch(zero);
+                if op == BinOp::Sdiv {
+                    self.e.alu_ri(0x0B, RAX, -1);
+                    self.e.mov_rr(RDX, RAX);
+                } else {
+                    // 剰余は被除数そのもの（hi も残す）。
+                    self.e.load(RAX, RSP, slot(a), Wid::W64, false);
+                    self.e.load(RDX, RSP, slot(a) + 8, Wid::W64, false);
+                }
+                self.e.patch(done1);
+                let donefast = self.e.jmp();
+                self.e.patch(slow1);
+                self.e.patch(slow2);
+                self.rt_call(
+                    rt::rt_alu as *const (),
+                    &[
+                        Arg::Imm(rt::bin_code(op)),
+                        Arg::Imm(u64::from(w.bits())),
+                        Arg::Ptr(a),
+                        Arg::Ptr(b),
+                        Arg::Ptr(d),
+                    ],
+                );
+                let doneslow = self.e.jmp();
+                self.e.patch(donefast);
+                self.e.store(RSP, slot(d), RAX, Wid::W64);
+                self.e.store(RSP, slot(d) + 8, RDX, Wid::W64);
+                self.vclobber(RAX);
+                self.vclobber(RCX);
+                self.vclobber(RDX);
+                self.e.patch(doneslow);
+            }
+            BinOp::Sdiv | BinOp::Srem if matches!(w, Wid::W32 | Wid::W64) => {
+                let wide = w == Wid::W64;
+                // 除数は符号拡張で読み -1 との比較を 64 ビットで揃える。
+                self.e.vsload(RCX, b, w);
+                self.e.test_rr(RCX, RCX);
+                let zero = self.e.jcc(0x4); // jz -> 0 除算
+                self.e.cmp_ri(RCX, -1);
+                let minus1 = self.e.jcc(0x5); // jnz -> 通常の除算
+                // 除数 -1: 商は 0-a（wrapping neg — MIN/-1 も MIN に
+                // 潰れて正しい）、剰余は 0。
+                match op {
+                    BinOp::Sdiv => {
+                        self.e.vload(RAX, a, w);
+                        self.e.neg_r(wide, RAX);
+                    }
+                    _ => self.e.xor_rr(RAX, RAX),
+                }
+                let done1 = self.e.jmp();
+                self.e.patch(minus1);
+                self.e.vload(RAX, a, w);
+                self.e.cqo(wide);
+                self.e.idiv1_rm(wide, RSP, slot(b));
+                if op == BinOp::Srem {
+                    self.e.mov_rr(RAX, RDX);
+                }
+                let done2 = self.e.jmp();
+                self.e.patch(zero);
+                match op {
+                    BinOp::Sdiv => self.e.alu_ri(0x0B, RAX, -1),
+                    _ => self.e.vload(RAX, a, w),
+                }
+                self.e.patch(done1);
+                self.e.patch(done2);
+                self.vclobber(RAX);
+                self.vclobber(RDX);
                 self.e.vstore(d, RAX, w);
             }
             BinOp::Shl | BinOp::ShrL | BinOp::ShrA
