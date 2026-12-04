@@ -4415,7 +4415,6 @@ fn build_map_0f38(m: &mut Model) {
                     "alu",
                 );
                 it.wsel = Some(w);
-                it.no_mask = true;
                 if vl {
                     it.when = Pred::Flag("avx512vl".to_string());
                 }
