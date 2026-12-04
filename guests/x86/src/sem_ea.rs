@@ -17750,42 +17750,44 @@ pub fn eint<B: Backend>(
     d: &MapDec,
     ea: &Rm<B::V<W64>>,
 ) -> Result<(), B::Exit> {
+    if d.vex_w {
+        eintw::<B, W64>(b, kind, d, ea)
+    } else {
+        eintw::<B, W32>(b, kind, d, ea)
+    }
+}
+
+/// EVEX 整数演算の幅明示版。byte/word 系(AVX512BW)は W ビットに
+/// 要素幅が出ないのでオペコード由来の幅を直接指定する。
+pub fn eintw<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    kind: Iop,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
     let reg_form = matches!(ea, Rm::Reg(_));
     let n = ev_parts(d, reg_form);
-    let w64 = d.vex_w;
+    let w64 = W::BITS == 64;
     let k = ev_k(b, d);
     let dst = decode::reg_x5(d);
     let src1 = d.vex_v;
     let zero = b.konst::<W128>(W128::from_u128(0));
+    let per_part = (128 / W::BITS) as usize;
     for p in 0..4 {
         let v = if p < n {
             let x = b.get(sem::zreg_ref(src1, p));
             let y = ev_src(b, d, ea, p, w64)?;
-            let r = if w64 {
-                let mut r = zero;
-                for e in 0..2 {
-                    let xl = lane128(b, x, e * 64, 64);
-                    let yl = lane128(b, y, e * 64, 64);
-                    let x64 = b.trunc::<W128, W64>(xl);
-                    let y64 = b.trunc::<W128, W64>(yl);
-                    let g = iop_op::<B, W64>(b, kind, x64, y64);
-                    let g128 = b.zext::<W64, W128>(g);
-                    r = put_lane128(b, r, g128, e * 64, 64);
-                }
-                r
-            } else {
-                let mut r = zero;
-                for e in 0..4 {
-                    let xl = lane128(b, x, e * 32, 32);
-                    let yl = lane128(b, y, e * 32, 32);
-                    let x32 = b.trunc::<W128, W32>(xl);
-                    let y32 = b.trunc::<W128, W32>(yl);
-                    let g = iop_op::<B, W32>(b, kind, x32, y32);
-                    let g128 = b.zext::<W32, W128>(g);
-                    r = put_lane128(b, r, g128, e * 32, 32);
-                }
-                r
-            };
+            let mut r = zero;
+            for e in 0..per_part {
+                let at = (e as u32) * W::BITS;
+                let xl = lane128(b, x, at, W::BITS);
+                let yl = lane128(b, y, at, W::BITS);
+                let xw = b.trunc::<W128, W>(xl);
+                let yw = b.trunc::<W128, W>(yl);
+                let g = iop_op::<B, W>(b, kind, xw, yw);
+                let g128 = b.zext::<W, W128>(g);
+                r = put_lane128(b, r, g128, at, W::BITS);
+            }
             ev_merge(b, d, k, dst, r, p, w64)
         } else {
             zero

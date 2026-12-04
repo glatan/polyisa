@@ -2204,6 +2204,54 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(op, it));
     }
+    // EVEX byte/word 整数演算(AVX512BW・0F マップ)。VEX 形と同名で
+    // dispatch を共有し、d.evex で分岐する。W=0 固定で要素幅は
+    // オペコードが持つ。マスク粒度は要素幅。
+    for (op, mn) in [
+        (0xD5u8, "vpmullw"),
+        (0xD8, "vpsubusb"),
+        (0xD9, "vpsubusw"),
+        (0xDA, "vpminub"),
+        (0xDC, "vpaddusb"),
+        (0xDD, "vpaddusw"),
+        (0xDE, "vpmaxub"),
+        (0xE0, "vpavgb"),
+        (0xE3, "vpavgw"),
+        (0xE4, "vpmulhuw"),
+        (0xE5, "vpmulhw"),
+        (0xE8, "vpsubsb"),
+        (0xE9, "vpsubsw"),
+        (0xEA, "vpminsw"),
+        (0xEC, "vpaddsb"),
+        (0xED, "vpaddsw"),
+        (0xEE, "vpmaxsw"),
+        (0xF8, "vpsubb"),
+        (0xF9, "vpsubw"),
+        (0xFC, "vpaddb"),
+        (0xFD, "vpaddw"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv_evex"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(false);
+            it.bcast = false;
+            it.edisp = if mn.ends_with('b') { 1 } else { 2 };
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+                it.name = format!("{mn}_xv_hv_wv_evexvl");
+            } else {
+                it.name = format!("{mn}_xv_hv_wv_evex");
+            }
+            m0f.push(MapItem::Insn(op, it));
+        }
+    }
     // EVEX 論理演算（0F マップの DB/DF/EB/EF。0F38 ではない）。
     for (op, mn, w, edisp) in [
         (0xDBu8, "vpandd", false, 4u8),

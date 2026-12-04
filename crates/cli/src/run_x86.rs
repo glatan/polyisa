@@ -4764,6 +4764,69 @@ fn dispatch_map_inner<B: Backend>(
         }
         Insn::VpaddbXvHvWv => sem_ea::vpint::<B, W8>(b, sem_ea::Iop::Add, d, &ea),
         Insn::VpaddwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::Add, d, &ea),
+        Insn::VpmullwXvHvWvEvex | Insn::VpmullwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::MulLo, d, &ea)
+        }
+        Insn::VpsubusbXvHvWvEvex | Insn::VpsubusbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::SubSatU, d, &ea)
+        }
+        Insn::VpsubuswXvHvWvEvex | Insn::VpsubuswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::SubSatU, d, &ea)
+        }
+        Insn::VpminubXvHvWvEvex | Insn::VpminubXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::MinU, d, &ea)
+        }
+        Insn::VpaddusbXvHvWvEvex | Insn::VpaddusbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::AddSatU, d, &ea)
+        }
+        Insn::VpadduswXvHvWvEvex | Insn::VpadduswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::AddSatU, d, &ea)
+        }
+        Insn::VpmaxubXvHvWvEvex | Insn::VpmaxubXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::MaxU, d, &ea)
+        }
+        Insn::VpavgbXvHvWvEvex | Insn::VpavgbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::Avg, d, &ea)
+        }
+        Insn::VpavgwXvHvWvEvex | Insn::VpavgwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::Avg, d, &ea)
+        }
+        Insn::VpmulhuwXvHvWvEvex | Insn::VpmulhuwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::MulHiU, d, &ea)
+        }
+        Insn::VpmulhwXvHvWvEvex | Insn::VpmulhwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::MulHiS, d, &ea)
+        }
+        Insn::VpsubsbXvHvWvEvex | Insn::VpsubsbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::SubSatS, d, &ea)
+        }
+        Insn::VpsubswXvHvWvEvex | Insn::VpsubswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::SubSatS, d, &ea)
+        }
+        Insn::VpminswXvHvWvEvex | Insn::VpminswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::MinS, d, &ea)
+        }
+        Insn::VpaddsbXvHvWvEvex | Insn::VpaddsbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::AddSatS, d, &ea)
+        }
+        Insn::VpaddswXvHvWvEvex | Insn::VpaddswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::AddSatS, d, &ea)
+        }
+        Insn::VpmaxswXvHvWvEvex | Insn::VpmaxswXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::MaxS, d, &ea)
+        }
+        Insn::VpsubbXvHvWvEvex | Insn::VpsubbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::Sub, d, &ea)
+        }
+        Insn::VpsubwXvHvWvEvex | Insn::VpsubwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::Sub, d, &ea)
+        }
+        Insn::VpaddbXvHvWvEvex | Insn::VpaddbXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W8>(b, sem_ea::Iop::Add, d, &ea)
+        }
+        Insn::VpaddwXvHvWvEvex | Insn::VpaddwXvHvWvEvexvl => {
+            sem_ea::eintw::<B, W16>(b, sem_ea::Iop::Add, d, &ea)
+        }
         Insn::VpadddXvHvWv => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::Add, d, &ea)
