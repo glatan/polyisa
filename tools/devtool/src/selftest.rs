@@ -1029,6 +1029,14 @@ fn run_one(bin: &str, cwd: &str, outdir: &Path, env: &ShardEnv) -> i32 {
         .env("POLYISA_JIT", "1")
         .stdout(std::process::Stdio::from(log))
         .stderr(std::process::Stdio::from(log_err));
+    // メモリ系ノブは opt-in でパススルーする。chain/fuzz の再現実験は
+    // cache 不変条件に依存するため無条件には載せない(matrix 経由では
+    // 呼び出し側の env に乗っていればそのまま伝わる)。
+    for k in ["POLYISA_JIT_BLOCKCAP", "POLYISA_JIT_SECCAP"] {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
