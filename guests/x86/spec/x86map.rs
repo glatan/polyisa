@@ -2132,6 +2132,29 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(0x44, it));
     }
+    // ktest/kortest(0F 0x99/0x98) — 2項だが vvvv は使わず
+    // reg/rm のみ。L=0。幅は pp/W: w=(NP,W0) b=(66,W0)
+    // d=(66,W1) q=(NP,W1)。reg が src1(反転される側)。
+    for (op, mn) in [(0x99u8, "ktest"), (0x98, "kortest")] {
+        for (sel, w, width) in [
+            (PfxSel::Plain, false, "w"),
+            (PfxSel::P66, false, "b"),
+            (PfxSel::Plain, true, "q"),
+            (PfxSel::P66, true, "d"),
+        ] {
+            let mut it = vmx(
+                &format!("{mn}{width}_kq_kq"),
+                &[RegX, RmX],
+                sel,
+                L0,
+                false,
+                "{op} {x}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            m0f.push(MapItem::Insn(op, it));
+        }
+    }
     // kunpck — bw=(66,W0) wd=(NP,W0) dq=(NP,W1)。
     for (sel, w, mn) in [
         (PfxSel::P66, false, "kunpckbw"),
@@ -2726,13 +2749,8 @@ pub fn build_maps(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(false);
-            it.edisp = if mn.ends_with('b') {
-                1
-            } else if mn.ends_with('w') {
-                2
-            } else {
-                4
-            };
+            // edisp は付けない — full-mem タプルなので disp8 は
+            // ベクタ幅(16<<ll)でスケールするのが正しい。
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -4895,7 +4913,7 @@ fn build_map_0f38(m: &mut Model) {
         }
     }
     // EVEX VPERMI2/VPERMT2(0F38.75/7D) — 2ソーステーブル permute。
-    for (op, w, mn, ed) in [
+    for (op, w, mn, _ed) in [
         (0x75u8, true, "vpermi2w", 2u8),
         (0x75, false, "vpermi2b", 1),
         (0x7D, true, "vpermt2w", 3),
@@ -4921,7 +4939,7 @@ fn build_map_0f38(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(w);
-            it.edisp = ed;
+            // edisp は付けない — full-mem タプルはベクタ幅スケール。
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }

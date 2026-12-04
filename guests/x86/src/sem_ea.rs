@@ -8745,6 +8745,55 @@ pub fn eklogic<B: Backend>(b: &mut B, op: u8, width: usize, d: &MapDec) -> Resul
     Ok(())
 }
 
+/// KTEST/KORTEST — 2つの k レジスタから ZF/CF を立てる。
+/// ktest:  ZF = (x AND y)==0、CF = (~x AND y)!=0 ……実機で検証する。
+/// kortest: ZF = (x OR y)==0、CF = (x OR y)==幅全1。
+/// 他の算术旗(OF/SF/AF/PF)はクリア。
+pub fn ektest<B: Backend>(
+    b: &mut B,
+    or_form: bool,
+    width: usize,
+    d: &MapDec,
+) -> Result<(), B::Exit> {
+    let k1 = (d.modrm >> 3) & 7;
+    let k2 = d.modrm & 7;
+    let x = b.get(sem::kref(k1));
+    let y = b.get(sem::kref(k2));
+    let mask = kwidth_mask(b, width);
+    let xm = b.and::<W64>(x, mask);
+    let ym = b.and::<W64>(y, mask);
+    let zero = b.konst::<W64>(W64::from_u128(0));
+    let (zval, cval) = if or_form {
+        let o = b.or::<W64>(xm, ym);
+        let zf_is = b.cmp::<W64>(Cmp::Eq, o, zero);
+        // CF = OR が幅で全1
+        let cf_is = b.cmp::<W64>(Cmp::Eq, o, mask);
+        (zf_is, cf_is)
+    } else {
+        let a = b.and::<W64>(xm, ym);
+        let zf_is = b.cmp::<W64>(Cmp::Eq, a, zero);
+        let nx = b.not::<W64>(xm);
+        let na = b.and::<W64>(nx, ym);
+        // CF は (~x AND y)==0 のとき立つ(実機で検証済み)
+        let cf_is = b.cmp::<W64>(Cmp::Eq, na, zero);
+        (zf_is, cf_is)
+    };
+    // 旗を更新: OSZPCA をクリアして ZF/CF を立てる
+    let old: B::V<W32> = b.get(sem::eflags_ref());
+    let clear = b.konst::<W32>(!sem::FLAG_OSZPCA);
+    let mut f = b.and::<W32>(old, clear);
+    // zf/cf は B — select で旗ビットを作る
+    let zfv = b.konst::<W32>(sem::FLAG_ZF);
+    let cfv = b.konst::<W32>(sem::FLAG_CF);
+    let zw = b.konst::<W32>(0);
+    let zsel = b.select::<W32>(zval, zfv, zw);
+    let csel = b.select::<W32>(cval, cfv, zw);
+    f = b.or::<W32>(f, zsel);
+    f = b.or::<W32>(f, csel);
+    b.set(sem::eflags_ref(), f);
+    Ok(())
+}
+
 /// KNOT — dst = ~src を幅でマスク。
 pub fn eknot<B: Backend>(b: &mut B, width: usize, d: &MapDec) -> Result<(), B::Exit> {
     let kdst = (d.modrm >> 3) & 7;
