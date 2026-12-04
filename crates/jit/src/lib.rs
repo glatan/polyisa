@@ -126,6 +126,21 @@ fn sec_cap() -> usize {
     })
 }
 
+/// fast cache(blocks)の件数上限。世代の進まない長寿命プロセスでは
+/// invalidate が走らず機械語が溜まり続けるのを防ぐ暫定措置。超えたら
+/// invalidate と同じく全て落とす(連鎖はエポックで無害化されるので
+/// 正しさには影響しないが、再翻訳のコストは増える)。
+/// 0(既定)なら上限なし。
+fn block_cap() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("POLYISA_JIT_BLOCKCAP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
 /// キャッシュ済み翻訳の再利用で `record` を飛ばすとき、その副作用
 /// （ブロックのバイト列を含むページをコードと印す）を再現する。
 /// 印は世代進行の条件なので、再利用で印が欠けるとブロックへの
@@ -894,14 +909,23 @@ impl Jit {
                 // （blocks の参照が先に来る）。ircache に残すとプロセス
                 // 数だけ複製されたまま溜まるのでここで外す。
                 self.ircache.remove(&key);
+                let c2 = std::rc::Rc::clone(&c);
+                let keep2 = keep.clone();
                 self.blocks.insert(key, (c, keep, insns));
-                let (c, keep, _) = self.blocks.get(&key).expect("直前に挿入");
+                let cap = block_cap();
+                if cap != 0 && self.blocks.len() >= cap {
+                    // 上限を超えたので fast cache ごと全て落とす。連鎖は
+                    // エポックで無害化される。挿入したばかりの機械語は
+                    // Rc の clone を手元に持つのでこの実行には使える。
+                    self.invalidate();
+                }
+                let (c, keep) = (c2, keep2);
                 if let Some(ch) = chain.as_mut() {
                     ch.insns = u64::from(insns.max(1));
                     ch.epoch = self.chain_epoch(t, b);
                 }
                 let (x, inv) = prof_tick(prof, &PROF_GUEST, || {
-                    run_verified(b, c, keep.as_deref(), self.verify, chain)
+                    run_verified(b, &c, keep.as_deref(), self.verify, chain)
                 });
                 self.ran += 1;
                 if inv {
@@ -1019,10 +1043,15 @@ impl Jit {
                 // コンパイル中心の負荷で全ブロック分の IR が残り、
                 // メモリ天井の主犯になる（マルチクレートで 17GB を実測）。
                 self.ircache.remove(&key);
+                let c2 = std::rc::Rc::clone(&c);
+                let keep2 = keep.clone();
                 self.blocks.insert(key, (c, keep, r.insns));
-                let (_, keep, _) = self.blocks.get(&key).expect("直前に挿入");
-                let keep = keep.clone();
-                let c = &self.blocks.get(&key).expect("直前に挿入").0;
+                let cap = block_cap();
+                if cap != 0 && self.blocks.len() >= cap {
+                    self.invalidate();
+                }
+                let keep = keep2;
+                let c = &c2;
                 if let Some(ch) = chain.as_mut() {
                     ch.insns = u64::from(r.insns.max(1));
                     ch.epoch = self.chain_epoch(t, b);
