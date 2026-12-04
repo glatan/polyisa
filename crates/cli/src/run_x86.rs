@@ -1922,6 +1922,24 @@ fn flag_no_map() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_NO_MAP").is_some())
 }
 
+/// 診断用: pc から最大16バイトを読んで上位詰めし、読めた数を
+/// 下位4ビットに畳んで返す。decode 失敗報告で使う。
+fn dump_insn_bytes(mem: &polyisa_mem::AddressSpace, pc: u64, off: u64) -> u128 {
+    let mut full: u128 = 0;
+    let mut got = 0usize;
+    for i in 0..16u64 {
+        let mut b = [0u8; 1];
+        if mem
+            .read(VirtAddr(pc + off + i), &mut b, acc_fetch())
+            .is_err()
+        {
+            break;
+        }
+        full = (full << 8) | b[0] as u128;
+        got += 1;
+    }
+    (full << 4) | got as u128
+}
 /// `pc` の命令をデコードする。接頭辞・長さ・モデルゲートの失敗は
 /// `Outcome::Unimplemented`（`step_x86` と同じ報告）で返す。
 /// `B: Backend` に依存しないので実行・記録の両方から呼べる。
@@ -2244,7 +2262,7 @@ fn decode_x86(
     let Some(base) = fetch_len(head[0], second, third, fourth, has66, rex_w, is64) else {
         return Err(Outcome::Unimplemented {
             pc,
-            word: head[0] as u128,
+            word: dump_insn_bytes(mem, pc, off),
         });
     };
     // 接頭辞付きの追随者は reg-direct 系・C7/83・string・0F・PUSH/POP・CALL/JMP のみ。
@@ -2380,7 +2398,12 @@ fn decode_x86(
     }
     let len_bits = (base * 8) as u32;
     let Some(insn) = decode_model_ex(word, len_bits, true, feats) else {
-        return Err(Outcome::Unimplemented { pc, word });
+        // 診断用に pc から 16 バイトを読んで上位詰めで報告する。
+        // 長さ判定が短い命令(EVEX 等)でもエンコーディング全体が分かる。
+        return Err(Outcome::Unimplemented {
+            pc,
+            word: dump_insn_bytes(mem, pc, off),
+        });
     };
     if std::env::var_os("POLYISA_HIST").is_some()
         && let Some(h) = hist.back_mut()

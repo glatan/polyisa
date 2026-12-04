@@ -8146,6 +8146,10 @@ pub fn epmov2m<B: Backend, W: polyisa_sem::Width>(
             acc = b.or::<W64>(acc, placed);
         }
     }
+    // EVEX の比較は writemask でフィルタされる。マスク外のビットは
+    // ゼロになる(merge ではなく zeroing)。
+    let k = ev_k(b, d);
+    acc = b.and::<W64>(acc, k);
     b.set(sem::kref(kdst), acc);
     Ok(())
 }
@@ -8188,6 +8192,10 @@ pub fn evtestm<B: Backend, W: polyisa_sem::Width>(
             acc = b.or::<W64>(acc, placed);
         }
     }
+    // EVEX の比較は writemask でフィルタされる。マスク外のビットは
+    // ゼロになる(merge ではなく zeroing)。
+    let k = ev_k(b, d);
+    acc = b.and::<W64>(acc, k);
     b.set(sem::kref(kdst), acc);
     Ok(())
 }
@@ -8259,6 +8267,10 @@ fn evcmp_pred<B: Backend, W: polyisa_sem::Width>(
             acc = b.or::<W64>(acc, placed);
         }
     }
+    // EVEX の比較は writemask でフィルタされる。マスク外のビットは
+    // ゼロになる(merge ではなく zeroing)。
+    let k = ev_k(b, d);
+    acc = b.and::<W64>(acc, k);
     b.set(sem::kref(kdst), acc);
     Ok(())
 }

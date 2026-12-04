@@ -2635,7 +2635,6 @@ pub fn build_maps(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(false);
-            it.no_mask = true;
             it.edisp = if mn.ends_with('b') {
                 1
             } else if mn.ends_with('w') {
