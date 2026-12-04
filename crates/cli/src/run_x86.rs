@@ -4400,6 +4400,10 @@ fn dispatch_map_inner<B: Backend>(
         Insn::Vmovdqu8WvXv | Insn::Vmovdqu8WvXvVl => sem_ea::emovdqu_bw(b, d, &ea, true, 8),
         // EVEX パック演算は efloat/eint/elogic/eabs の腕に統合
         // （同名の VEX 変種と Insn を共有するため `d.evex` で分岐する）。
+        Insn::VmovssXvHvWvEvex => sem_ea::emovs(b, d, &ea, 32, false),
+        Insn::VmovsdXvHvWvEvex => sem_ea::emovs(b, d, &ea, 64, false),
+        Insn::VmovssWvHvXvEvex => sem_ea::emovs(b, d, &ea, 32, true),
+        Insn::VmovsdWvHvXvEvex => sem_ea::emovs(b, d, &ea, 64, true),
         Insn::MovssXvWv => sem_ea::movs_ld(b, d, &ea, 32),
         Insn::MovsdXvWv => sem_ea::movs_ld(b, d, &ea, 64),
         Insn::MovssWvXv => sem_ea::movs_st(b, d, &ea, 32),

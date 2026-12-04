@@ -2585,6 +2585,33 @@ pub fn build_maps(m: &mut Model) {
             vmx(&format!("{mn}_wv_hv_xv"), &[RmX, Vv, RegX], sel, Any, false, "{op} {w}, {h}, {x}", "store"),
         ));
     }
+    // VMOVSS/VMOVSD の EVEX 形(0F.10/11)。レジスタ形は 3 オペランド
+    // マージ、メモリ形は elem0 のみで上位ゼロ。どちらも writemask は
+    // elem0 にのみ効く。スカラなので ll=0b111。
+    for (sel, w, mn) in [(PfxSel::PF3, false, "vmovss"), (PfxSel::PF2, true, "vmovsd")] {
+        let mut ld = ex(
+            &format!("{mn}_xv_hv_wv_evex"),
+            &[RegX, Vv, RmX],
+            sel,
+            0b111,
+            false,
+            "{op} {x}, {h}, {w}",
+            "load",
+        );
+        ld.wsel = Some(w);
+        m0f.push(MapItem::Insn(0x10, ld));
+        let mut st = ex(
+            &format!("{mn}_wv_hv_xv_evex"),
+            &[RmX, Vv, RegX],
+            sel,
+            0b111,
+            false,
+            "{op} {w}, {h}, {x}",
+            "store",
+        );
+        st.wsel = Some(w);
+        m0f.push(MapItem::Insn(0x11, st));
+    }
     // パック・スカラ浮動小数点演算（58-5F と 51 の SQRT）。
     // パック形は 128/256、スカラ形は L0。VSQRT のパック形は
     // 2 オペランドなので vvvv=1111b を要求する。

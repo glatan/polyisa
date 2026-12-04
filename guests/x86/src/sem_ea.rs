@@ -4749,6 +4749,121 @@ pub fn movs_st<B: Backend>(
     }
 }
 
+/// VMOVSS/VMOVSD の EVEX 形。レジスタ形は 3 オペランドで elem0 のみ
+/// マスク適用、上位レーンは vvvv 由来。メモリ形は上位レーンゼロで
+/// elem0 にのみマスク。`store` は 0F.11 形。
+pub fn emovs<B: Backend>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+    bits: u32,
+    store: bool,
+) -> Result<(), B::Exit> {
+    let k = ev_k(b, d);
+    let k0 = ev_kbit(b, k, 0);
+    let z64 = b.konst::<W64>(W64::from_u128(0));
+    let on = b.cmp::<W64>(Cmp::Ne, k0, z64);
+    let regform = d.modrm >= 0xC0;
+    if !store {
+        let dst = decode::reg_x5(d);
+        let old = b.get(sem::zreg_ref(dst, 0));
+        let merged = if regform {
+            // dst = vvvv のコピー、elem0 は rm の elem0
+            let s1 = b.get(sem::zreg_ref(d.vex_v, 0));
+            let s2 = b.get(sem::zreg_ref(decode::rm_reg_x5(d), 0));
+            let lo = lane128(b, s2, 0, bits);
+            put_lane128(b, s1, lo, 0, bits)
+        } else {
+            // メモリ: elem0 にロード、上位レーンはゼロ
+            let a = match ea {
+                Rm::Mem { a, .. } => *a,
+                Rm::Reg(_) => unreachable!(),
+            };
+            if bits == 64 {
+                let x = b.load::<W64>(a, sem::DATA_READ)?;
+                b.zext::<W64, W128>(x)
+            } else {
+                let x = b.load::<W32>(a, sem::DATA_READ)?;
+                b.zext::<W32, W128>(x)
+            }
+        };
+        // elem0 のみマスク: on なら merged、off なら z ? 0 : 旧値。
+        // 上位レーンは merged そのまま(レジスタ形は vvvv 由来、
+        // メモリ形はゼロでマスクの対象外)。
+        // elem0 の範囲だけを扱う: k0 が立てば merged、なければ
+        // z なら 0・merge なら旧値。上位レーンは merged そのまま。
+        let e0m = lane_one_mask(b, bits);
+        let bitmask = ev_kmask128w(b, k, 0, bits);
+        let on_mask = b.and::<W128>(bitmask, e0m);
+        let zv = b.konst::<W128>(W128::from_u128(0));
+        let keep0 = if d.evex_z { zv } else { old };
+        let not_on = b.not::<W128>(on_mask);
+        let keep_sel = b.and::<W128>(not_on, e0m);
+        let merged_on = b.and::<W128>(merged, on_mask);
+        let keep_part = b.and::<W128>(keep0, keep_sel);
+        let elem0 = b.or::<W128>(merged_on, keep_part);
+        let upper = {
+            let nm = b.not::<W128>(e0m);
+            b.and::<W128>(merged, nm)
+        };
+        let out = b.or::<W128>(elem0, upper);
+        let z128 = b.konst::<W128>(W128::from_u128(0));
+        for p in 0..4 {
+            b.set(sem::zreg_ref(dst, p), if p == 0 { out } else { z128 });
+        }
+        return Ok(());
+    }
+    // ストア形: elem0 をマスク付きで書く
+    let src = b.get(sem::zreg_ref(decode::reg_x5(d), 0));
+    let elem = lane128(b, src, 0, bits);
+    if regform {
+        // rm レジスタの elem0 にマージ — 稀だが定義はある
+        let r = decode::rm_reg_x5(d);
+        let old = b.get(sem::zreg_ref(r, 0));
+        let e0m = lane_one_mask(b, bits);
+        let bitmask = ev_kmask128w(b, k, 0, bits);
+        let on_mask = b.and::<W128>(bitmask, e0m);
+        let zv = b.konst::<W128>(W128::from_u128(0));
+        let keep = if d.evex_z { zv } else { old };
+        let placed = put_lane128(b, old, elem, 0, bits);
+        let on_part = b.and::<W128>(placed, on_mask);
+        let not_on = b.not::<W128>(on_mask);
+        let keep_sel = b.and::<W128>(not_on, e0m);
+        let keep_part = b.and::<W128>(keep, keep_sel);
+        let elem0 = b.or::<W128>(on_part, keep_part);
+        let upper = {
+            let nm = b.not::<W128>(e0m);
+            b.and::<W128>(old, nm)
+        };
+        let out = b.or::<W128>(elem0, upper);
+        b.set(sem::zreg_ref(r, 0), out);
+        return Ok(());
+    }
+    if let Rm::Mem { a, .. } = ea {
+        let a = *a;
+        b.if_then(on, |b| {
+            if bits == 64 {
+                let v = b.trunc::<W128, W64>(elem);
+                b.store::<W64>(a, v, sem::DATA_WRITE)
+            } else {
+                let v = b.trunc::<W128, W32>(elem);
+                b.store::<W32>(a, v, sem::DATA_WRITE)
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// elem0 だけが立つ 128 ビットマスク(bits 幅)。
+fn lane_one_mask<B: Backend>(b: &mut B, bits: u32) -> B::V<W128> {
+    let m: u128 = if bits >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << bits) - 1
+    };
+    b.konst::<W128>(W128::from_u128(m))
+}
+
 /// MOVQ xmm, xmm/m64（F3 0F 7E）。下位 64 をコピーし上位はゼロ。
 pub fn movq_x_w<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
     let v = rx(b, ea, 64)?;
