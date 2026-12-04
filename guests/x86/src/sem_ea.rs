@@ -9093,6 +9093,61 @@ pub fn eextractx<B: Backend>(
     Ok(())
 }
 
+/// VINSERTI32X4/64X4/32X8/64X2 の EVEX 形。vvvv のベクタの imm で
+/// 選んだ位置へ rm の 128/256 ビット片を挿入する。マスクは要素
+/// 単位のマージ(w64 で粒度)。dst=src1 でも part 単位で独立に
+/// 読み書きするので逐次で壊れない。
+pub fn einsertx<B: Backend>(
+    b: &mut B,
+    chunk_parts: usize,
+    w64: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    let slots = n / chunk_parts;
+    let base = if slots > 1 {
+        (d.imm as usize) % slots * chunk_parts
+    } else {
+        0
+    };
+    let mut piece: [B::V<W128>; 2] = [zero, zero];
+    match ea {
+        Rm::Reg(_) => {
+            let r = decode::rm_reg_x5(d);
+            for (i, slot) in piece.iter_mut().enumerate().take(chunk_parts) {
+                *slot = b.get(sem::zreg_ref(r, i));
+            }
+        }
+        Rm::Mem { a, .. } => {
+            for (i, slot) in piece.iter_mut().enumerate().take(chunk_parts) {
+                let off = b.konst::<W64>(W64::from_u128((i * 16) as u128));
+                let a2 = b.add::<W64>(*a, off);
+                *slot = b.load::<W128>(a2, sem::DATA_READ)?;
+            }
+        }
+    }
+    for p in 0..4 {
+        let v = if p < n {
+            let raw = if p >= base && p < base + chunk_parts {
+                piece[p - base]
+            } else {
+                b.get(sem::zreg_ref(src1, p))
+            };
+            ev_merge(b, d, k, dst, raw, p, w64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 /// VCVTDQ2PD の EVEX 形。出力 part p の 2 個の double は入力 part p/2 の
 /// dword レーン (p%2)*2 と (p%2)*2+1 から変換される。メモリ形では要素
 /// ごとに dword を読む。broadcast は未対応。

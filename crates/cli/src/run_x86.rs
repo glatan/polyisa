@@ -5418,6 +5418,14 @@ fn dispatch_map_inner<B: Backend>(
         | Insn::Vextracti32x4WvXvIbVl
         | Insn::Vextracti64x2WvXvIb
         | Insn::Vextracti64x2WvXvIbVl => sem_ea::eextractx(b, 1, d, &ea),
+        Insn::Vinserti32x8XvHvWvIb
+        | Insn::Vinserti32x8XvHvWvIbVl
+        | Insn::Vinserti64x4XvHvWvIb
+        | Insn::Vinserti64x4XvHvWvIbVl => sem_ea::einsertx(b, 2, d.vex_w, d, &ea),
+        Insn::Vinserti32x4XvHvWvIb
+        | Insn::Vinserti32x4XvHvWvIbVl
+        | Insn::Vinserti64x2XvHvWvIb
+        | Insn::Vinserti64x2XvHvWvIbVl => sem_ea::einsertx(b, 1, d.vex_w, d, &ea),
         Insn::Vextractf128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::Vextracti128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::VbroadcastssXvWv => sem_ea::vbcastss(b, d, &ea),

@@ -2332,7 +2332,7 @@ pub fn build_maps(m: &mut Model) {
             );
             it.wsel = Some(false);
             it.bcast = false;
-            it.edisp = if mn.ends_with('b') { 1 } else { 2 };
+            // edisp は付けない — full-mem タプルはベクタ幅スケール。
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
                 it.name = format!("{mn}_xv_hv_wv_evexvl");
@@ -4437,7 +4437,7 @@ fn build_map_0f38(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(true);
-            it.edisp = 8;
+            // edisp は付けない — full-mem タプルはベクタ幅スケール。
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -4817,7 +4817,7 @@ fn build_map_0f38(m: &mut Model) {
         }
     }
     // EVEX VPBLENDM(0F38.66=b/w, 64=d/q) — マスクによる要素選択。
-    for (op, w, mn, ed) in [
+    for (op, w, mn, _ed) in [
         (0x66u8, false, "vpblendmb", 1u8),
         (0x66, true, "vpblendmw", 2),
         (0x64, false, "vpblendmd", 4),
@@ -4835,7 +4835,6 @@ fn build_map_0f38(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(w);
-            it.edisp = ed;
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -4870,7 +4869,7 @@ fn build_map_0f38(m: &mut Model) {
         }
     }
     // EVEX VPERMW/VPERMB(0F38.8D)。全幅 permute。
-    for (op, w, mn, ed) in [(0x8Du8, true, "vpermw", 2u8), (0x8D, false, "vpermb", 1)] {
+    for (op, w, mn, _ed) in [(0x8Du8, true, "vpermw", 2u8), (0x8D, false, "vpermb", 1)] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
             let sfx = if vl { "_evexvl" } else { "_evex" };
             let mut it = ex(
@@ -4883,7 +4882,6 @@ fn build_map_0f38(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(w);
-            it.edisp = ed;
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -4959,7 +4957,6 @@ fn build_map_0f38(m: &mut Model) {
             "alu",
         );
         it.wsel = Some(false);
-        it.edisp = 1;
         if vl {
             it.when = Pred::Flag("avx512vl".to_string());
         }
@@ -4987,8 +4984,12 @@ fn build_map_0f38(m: &mut Model) {
                 "alu",
             );
             it.wsel = Some(w);
-            it.edisp = if w { 2 } else { 4 };
             it.bcast = !w;
+            // edisp は broadcast 対応(d 形)のみ — w 形は full-mem で
+            // ベクタ幅スケールが正しい。
+            if !w {
+                it.edisp = 4;
+            }
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -6364,6 +6365,32 @@ fn build_map_0f3a(m: &mut Model) {
             );
             it.wsel = Some(w);
             it.no_mask = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            items.push(MapItem::Insn(op, it));
+        }
+    }
+    // VINSERTI32X4/64X2(66.0F3A.38、xmm 片)と
+    // VINSERTI32X8/64X4(66.0F3A.3A、ymm 片)。dst=reg・src1=vvvv・
+    // src2=rm。imm で挿入位置を選ぶ。
+    for (op, w, mn) in [
+        (0x38u8, false, "vinserti32x4"),
+        (0x38, true, "vinserti64x2"),
+        (0x3A, false, "vinserti32x8"),
+        (0x3A, true, "vinserti64x4"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv_ib{}", if vl { "_vl" } else { "" }),
+                &[RegX, Vv, RmX, ib],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}, {i}",
+                "alu",
+            );
+            it.wsel = Some(w);
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
