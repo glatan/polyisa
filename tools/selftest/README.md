@@ -1,16 +1,16 @@
 # selftest — エミュレーション内セルフテスト
 
-x86-64 ホスト上で、polyisa 自身の `cargo test` やテストバイナリを polyisa のエミュレーション内で実行・検証するためのスクリプト群である（他アーキテクチャのホストは JIT がなく実用にならないため、実行時にエラーとする）。
+x86-64 ホスト上で、polyisa 自身の `cargo test` やテストバイナリを polyisa のエミュレーション内で実行・検証するための基盤である（他アーキテクチャのホストは JIT がなく実用にならないため、実行時にエラーとする）。実行・集計のロジックは `tools/devtool` の `selftest:*` サブコマンドに実装されている。
 
 ## スクリプト一覧
 
 | ファイル | 役割 |
 |---|---|
-| `run-emulated.sh` | 指定コマンドをリリース版 `polyisa-cli`（JIT 有効）配下で実行し、標準出力・ログを保存する |
-| `summarize.sh` | `devtool selftest:shard` の出力ディレクトリと基準ファイルをまとめて集計し、エラーや差分を報告する |
 | `prebuild-rv-tests.sh` | RISC-V 向けテストアーティファクトを事前ビルドする補助スクリプト |
 
-ネイティブ基準結果とエミュレーション実行結果の比較（件数・成否の対称性の検証）は `devtool selftest:compare` が担う（かつての `compare.py` から移行した）。`summarize.sh` と `test:emulated:report` の内部でもこれが呼ばれる。
+コマンド実行は `devtool selftest:run`、shard 出力の集計は `devtool selftest:summarize` が担う（かつての `run-emulated.sh` / `summarize.sh` から移行した）。
+
+ネイティブ基準結果とエミュレーション実行結果の比較（件数・成否の対称性の検証）は `devtool selftest:compare` が担う（かつての `compare.py` から移行した）。`selftest:summarize` と `test:emulated:report` の内部でもこれが呼ばれる。
 
 テストバイナリの列挙・並列分割実行は `devtool selftest:shard` が担う（かつての `shard-run.sh` から移行した）。列挙は cargo の compiler-artifact json を正とし、メモリ量に応じた並列数上限・`.rc` 済みバイナリの再開スキップ・バイナリごとの TMPDIR 隔離を備える。
 

@@ -397,19 +397,27 @@ fn simple_mode(base_path: &str, emu_paths: &[String]) -> i32 {
             return 2;
         }
     };
-    let (base_t, base_s) = parse_cargo_test(&base_text);
-    report("baseline", &base_t, &base_s);
-    let mut emu_tests = TestSet::default();
-    let mut emu_summaries = Vec::new();
+    let mut emu_texts = Vec::new();
     for path in emu_paths {
-        let text = match read_text(path) {
-            Ok(t) => t,
+        match read_text(path) {
+            Ok(t) => emu_texts.push(t),
             Err(e) => {
                 eprintln!("compare: {e}");
                 return 2;
             }
-        };
-        let (t, s) = parse_cargo_test(&text);
+        }
+    }
+    compare_simple_text(&base_text, &emu_texts)
+}
+
+/// 単純比較の芯。テキストを直接受け取る(summarize からの再利用用)。
+fn compare_simple_text(base_text: &str, emu_texts: &[String]) -> i32 {
+    let (base_t, base_s) = parse_cargo_test(base_text);
+    report("baseline", &base_t, &base_s);
+    let mut emu_tests = TestSet::default();
+    let mut emu_summaries = Vec::new();
+    for text in emu_texts {
+        let (t, s) = parse_cargo_test(text);
         for key in &t.order {
             emu_tests.assign(key.clone(), t.get(key).unwrap());
         }
@@ -457,6 +465,284 @@ pub(crate) fn cmd_compare(args: &[String]) -> i32 {
         return 2;
     }
     simple_mode(&args[0], &args[1..])
+}
+
+// --- selftest:run / selftest:summarize ---
+
+const RUN_USAGE: &str = "使い方: devtool selftest:run <log-prefix> -- <command...>
+
+指定コマンドをリリース版 polyisa-cli(JIT 既定有効)配下で実行し、
+標準出力を <log-prefix>.log に、実行情報を <log-prefix>.meta に保存する。
+x86-64 ホスト専用。
+
+環境変数: POLYISA_CLI / EMU_TARGET_DIR / EMU_HOME / EMU_CARGO_HOME /
+EMU_STEPS / EMU_EXTRA_ENV(スペース区切り KEY=VAL)";
+
+/// `devtool selftest:run` の入口。`tools/selftest/run-emulated.sh` の移植。
+pub(crate) fn cmd_run(args: &[String]) -> i32 {
+    if std::env::consts::ARCH != "x86_64" {
+        eprintln!(
+            "エラー: エミュレーション内セルフテストは x86-64 ホスト専用(他アーキテクチャは JIT 未対応)"
+        );
+        return 2;
+    }
+    // <prefix> -- cmd... の分解。`--` は省略可(sh 版と同じ)。
+    let mut pos = args;
+    if pos.first().map(String::as_str) == Some("--") {
+        pos = &pos[1..];
+    }
+    let Some(prefix) = pos.first() else {
+        eprintln!("{RUN_USAGE}");
+        return 2;
+    };
+    let mut rest = &pos[1..];
+    if rest.first().map(String::as_str) == Some("--") {
+        rest = &rest[1..];
+    }
+    if rest.is_empty() {
+        eprintln!("{RUN_USAGE}");
+        return 2;
+    }
+
+    let root = crate::workspace_root();
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let tc = std::env::var("RUSTUP_TOOLCHAIN_DIR")
+        .unwrap_or_else(|_| format!("{home}/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"));
+    let cli = std::env::var("POLYISA_CLI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join("target/release/polyisa-cli"));
+    let target_dir = std::env::var("EMU_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join(".testdata/emu-target"));
+    let emu_home = std::env::var("EMU_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join(".testdata/emu-home"));
+    let cargo_home = std::env::var("EMU_CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join(".testdata/emu-cargo-home"));
+    let steps = std::env::var("EMU_STEPS").unwrap_or_else(|_| "400000000000".to_string());
+
+    if !cli.exists() {
+        eprintln!(
+            "エラー: {} が見つからない(cargo build --release -p polyisa-cli でビルドが必要)",
+            cli.display()
+        );
+        return 2;
+    }
+    for d in [&target_dir, &emu_home, &cargo_home] {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("selftest:run: {} を作れない: {e}", d.display());
+            return 2;
+        }
+    }
+
+    // meta/log の出力先は sh 版と同じくリポジトリルート基準に解決する
+    // (devtool をサブディレクトリから起動しても出力位置が変わらない)。
+    let prefix = {
+        let p = PathBuf::from(prefix);
+        if p.is_absolute() {
+            p
+        } else {
+            crate::workspace_root().join(p)
+        }
+    };
+    // meta ファイルは stdout にも流す(sh 版の tee と同じ)。
+    // sh 版の文字列連結と同じにする(with_extension だと prefix 自体の
+    // ドットを拡張子と誤認して潰す)。
+    let meta_path = PathBuf::from(format!("{}.meta", prefix.display()));
+    let log_path = PathBuf::from(format!("{}.log", prefix.display()));
+    let mut meta = match std::fs::File::create(&meta_path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("selftest:run: {} を作れない: {e}", meta_path.display());
+            return 2;
+        }
+    };
+    let log = match std::fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("selftest:run: {} を作れない: {e}", log_path.display());
+            return 2;
+        }
+    };
+    let log_err = match log.try_clone() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("selftest:run: log の複製に失敗: {e}");
+            return 2;
+        }
+    };
+
+    use std::io::Write as _;
+    let mut meta_line = |line: String| {
+        println!("{line}");
+        let _ = writeln!(meta, "{line}");
+    };
+    meta_line(format!("[run-emulated] cmd: {}", rest.join(" ")));
+    meta_line(format!("[run-emulated] start: {}", now_iso()));
+
+    let mut cmd = std::process::Command::new(&cli);
+    cmd.arg("run")
+        .arg("--cpu")
+        .arg("x86:,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+movbe")
+        .arg("--env")
+        .arg(format!("HOME={}", emu_home.display()))
+        .arg("--env")
+        .arg(format!("CARGO_HOME={}", cargo_home.display()))
+        .arg("--env")
+        .arg(format!("PATH={tc}/bin:/usr/bin:/bin"))
+        .arg("--env")
+        .arg("CARGO_NET_OFFLINE=true")
+        .arg("--env")
+        .arg(format!("CARGO_TARGET_DIR={}", target_dir.display()));
+    // EMU_EXTRA_ENV はスペース区切り KEY=VAL(sh 版の SC2206 と同じ分割)。
+    if let Ok(extra) = std::env::var("EMU_EXTRA_ENV") {
+        for kv in extra.split_whitespace() {
+            cmd.arg("--env").arg(kv);
+        }
+    }
+    // JIT は cli がホスト側 env の POLYISA_JIT を見る。未設定なら有効化する。
+    if std::env::var("POLYISA_JIT").map_or(true, |v| v != "0") {
+        cmd.env("POLYISA_JIT", "1");
+    }
+    cmd.env("POLYISA_X86_STEPS", &steps)
+        .args(rest)
+        .current_dir(&root)
+        .stdout(std::process::Stdio::from(log))
+        .stderr(std::process::Stdio::from(log_err));
+
+    let rc = match cmd.status() {
+        Ok(st) => st.code().unwrap_or(128),
+        Err(e) => {
+            eprintln!("selftest:run: 起動失敗: {e}");
+            meta_line("[run-emulated] exit=127 end: ".to_string() + &now_iso());
+            return 127;
+        }
+    };
+    meta_line(format!("[run-emulated] exit={rc} end: {}", now_iso()));
+    rc
+}
+
+/// 簡易の ISO タイムスタンプ。sh 版の `date -Is` に合わせて date を
+/// spawn し、失敗したときだけ epoch から UTC で自前組み立てに落ちる。
+fn now_iso() -> String {
+    // sh 版の `date -Is`(ローカルタイム)に合わせるため date を使う。
+    // 失敗時は UTC で自前組み立てに落ちる。
+    if let Ok(out) = std::process::Command::new("date").arg("-Is").output()
+        && out.status.success()
+        && let Ok(t) = String::from_utf8(out.stdout)
+    {
+        let t = t.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = secs / 86400;
+    let tod = secs % 86400;
+    let (h, m, sec) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    // グレゴリオ暦の日付を epoch 日から求める(1970-01-01 = 0)。
+    let mut y = 1970i64;
+    let mut rest = days as i64;
+    loop {
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let len = if leap { 366 } else { 365 };
+        if rest < len {
+            break;
+        }
+        rest -= len;
+        y += 1;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mdays = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let mut mo = 0usize;
+    for (i, &ml) in mdays.iter().enumerate() {
+        if rest < ml {
+            mo = i + 1;
+            break;
+        }
+        rest -= ml;
+    }
+    let d = rest + 1;
+    // ローカルオフセットは扱わず UTC とする(比較・経過時間の用途に十分)。
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{sec:02}+00:00")
+}
+
+const SUMMARIZE_USAGE: &str = "使い方: devtool selftest:summarize <shard-outdir> [native-log]
+
+shard 出力ディレクトリの .rc/.log を集計し、ネイティブ基準との対称性を
+報告する。native-log の既定は .local/selftest/native-baseline-full.txt";
+
+/// `devtool selftest:summarize` の入口。`tools/selftest/summarize.sh` の移植。
+pub(crate) fn cmd_summarize(args: &[String]) -> i32 {
+    let Some(outdir) = args.first() else {
+        eprintln!("{SUMMARIZE_USAGE}");
+        return 2;
+    };
+    let native = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| ".local/selftest/native-baseline-full.txt".to_string());
+    let out = PathBuf::from(outdir);
+    let rd = match std::fs::read_dir(&out) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("summarize: {e}: {}", out.display());
+            return 2;
+        }
+    };
+    let mut rcs: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| n.ends_with(".rc"))
+        .collect();
+    rcs.sort();
+
+    let mut merged = String::new();
+    let mut errbin = 0u32;
+    for rcname in rcs {
+        let name = rcname.strip_suffix(".rc").unwrap_or(&rcname);
+        let rcpath = out.join(&rcname);
+        let logpath = out.join(format!("{name}.log"));
+        let rctext = std::fs::read_to_string(&rcpath).unwrap_or_default();
+        let lograw = std::fs::read(&logpath).unwrap_or_default();
+        let logtext = String::from_utf8_lossy(&lograw);
+        if !rctext.starts_with("rc=0") && !logtext.contains("test result") {
+            errbin += 1;
+            println!("[err] {name} ({})", rctext.trim());
+            continue;
+        }
+        // NUL を落として連結する。
+        merged.push_str(&logtext.replace('\0', ""));
+        merged.push('\n');
+    }
+
+    let base_text = match read_text(&native) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("summarize: {e}");
+            return 2;
+        }
+    };
+    let rc = compare_simple_text(&base_text, &[merged]);
+    println!("binaries with error/no output: {errbin}");
+    rc
 }
 
 #[cfg(test)]

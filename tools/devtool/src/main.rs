@@ -31,7 +31,9 @@ const USAGE: &str = "\
   isagen:dump <isa>     指定 ISA の isagen 生成コードを target/isagen/<isa>/ へ出力する
   test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）
   selftest:compare    ネイティブ基準結果とエミュレーション実行結果を比較する
-  selftest:shard      テストバイナリをエミュレーション内で並列分割実行する";
+  selftest:shard      テストバイナリをエミュレーション内で並列分割実行する
+  selftest:run        指定コマンドをエミュレーション内で実行しログを保存する
+  selftest:summarize  shard 出力を集計しネイティブ基準との対称性を報告する";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -51,6 +53,8 @@ fn main() {
         "isagen:dump" => cmd_isagen_dump(args.next()),
         "selftest:compare" => selftest::cmd_compare(&args.collect::<Vec<_>>()),
         "selftest:shard" => selftest::cmd_shard(&args.collect::<Vec<_>>()),
+        "selftest:run" => selftest::cmd_run(&args.collect::<Vec<_>>()),
+        "selftest:summarize" => selftest::cmd_summarize(&args.collect::<Vec<_>>()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             0

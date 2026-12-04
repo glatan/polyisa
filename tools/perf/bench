@@ -367,13 +367,14 @@ def measure_compile_rep(arm, glob, tag, repno):
         out = p.stdout + p.stderr
         ok = p.returncode == 0 and "Finished" in out
         return ok, wall, out
-    # emu: run-emulated.sh 経由。腕 cli は POLYISA_CLI で渡す。
+    # emu: devtool selftest:run 経由。腕 cli は POLYISA_CLI で渡す。
     logprefix = os.path.join(PERFOUT, f"cmp-{tag}-{arm.name}-{repno}")
     env["POLYISA_CLI"] = arm.cli
     env["EMU_TARGET_DIR"] = SELFHOST_TARGET
     env["EMU_EXTRA_ENV"] = f"CARGO_BUILD_JOBS=1 TMPDIR={tmpdir}"
     t0 = time.monotonic()
-    p = subprocess.run(["tools/selftest/run-emulated.sh", logprefix, "--",
+    p = subprocess.run(["cargo", "run", "-q", "-p", "polyisa-devtool", "--",
+                        "selftest:run", logprefix, "--",
                         cargo, "build", "-p", "polyisa-os-linux", "--offline"],
                        cwd=ROOT, env=env, capture_output=True, text=True)
     wall = time.monotonic() - t0
@@ -648,7 +649,7 @@ def profile_arms(arms, bench_list, glob, tag, include_compile=False):
 def cmd_profile(args):
     glob, benches = load_defs()
     if args.guest:
-        # 任意ゲストコマンドをプロファイリング付きで実行（run-emulated 経由）。
+        # 任意ゲストコマンドをプロファイリング付きで実行（devtool selftest:run 経由）。
         # 慣例の `--` 区切りが残っていれば取り除く。
         if args.guest and args.guest[0] == "--":
             args.guest = args.guest[1:]
@@ -665,7 +666,8 @@ def cmd_profile(args):
         env["EMU_EXTRA_ENV"] = f"TMPDIR={tmpdir}"
         logprefix = os.path.join(PERFOUT, f"guest-{args.tag}")
         print(f"run: {' '.join(args.guest)}")
-        p = subprocess.run(["tools/selftest/run-emulated.sh", logprefix, "--"] + args.guest,
+        p = subprocess.run(["cargo", "run", "-q", "-p", "polyisa-devtool", "--",
+                            "selftest:run", logprefix, "--"] + args.guest,
                            cwd=ROOT, env=env)
         print(f"exit={p.returncode} log={logprefix}.log")
         return p.returncode

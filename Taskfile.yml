@@ -184,14 +184,14 @@ tasks:
     desc: "fixture の cargo test をエミュレーション内で回帰実行する"
     cmds:
       - cargo build --release -p polyisa-cli
-      - tools/selftest/run-emulated.sh .testdata/emu-ctest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ctest/Cargo.toml"
-      - tools/selftest/run-emulated.sh .testdata/emu-ptest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ptest/Cargo.toml"
+      - cargo run -q -p polyisa-devtool -- selftest:run .testdata/emu-ctest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ctest/Cargo.toml"
+      - cargo run -q -p polyisa-devtool -- selftest:run .testdata/emu-ptest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ptest/Cargo.toml"
 
   test:emulated:build:
     desc: "指定クレートの cargo check をエミュレーション内で実行する"
     cmds:
       - cargo build --release -p polyisa-cli
-      - tools/selftest/run-emulated.sh ".testdata/emu-build-{{.CRATE}}" -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" check -p "{{.CRATE}}"
+      - cargo run -q -p polyisa-devtool -- selftest:run ".testdata/emu-build-{{.CRATE}}" -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" check -p "{{.CRATE}}"
     requires:
       vars: [CRATE]
 
@@ -204,4 +204,4 @@ tasks:
   test:emulated:report:
     desc: "エミュレーション結果とネイティブ基準値のテスト件数差分を報告する"
     cmds:
-      - tools/selftest/summarize.sh .testdata/emu-shards "{{.BASELINE | default ".local/selftest/native-baseline-full.txt"}}"
+      - cargo run -q -p polyisa-devtool -- selftest:summarize .testdata/emu-shards "{{.BASELINE | default ".local/selftest/native-baseline-full.txt"}}"
