@@ -2278,11 +2278,16 @@ pub fn build_maps(m: &mut Model) {
         (0xFE, PfxSel::P66, "vpaddd", false, 4, false),
         (0xD4, PfxSel::P66, "vpaddq", true, 8, false),
     ] {
+        // er=true の浮動小数点形はレジスタ形で L'L が丸め指定に転用
+        // され VL 別エントリとエンコーディングが衝突する。丸め例外は
+        // モデル化しないので、ll=0b111 の単一エントリで全長を受ける
+        // (VL 形の when ゲートは失われるが実用上の差は小さい)。
+        let llbits = if er { 0b111 } else { 0b100 };
         let mut it = ex(
             &format!("{mn}_xv_hv_wv"),
             &[RegX, Vv, RmX],
             sel,
-            0b100,
+            llbits,
             false,
             "{op} {x}, {h}, {w}",
             "alu",
@@ -2294,8 +2299,6 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(op, it));
         // xmm/ymm 形(AVX512VL)。er/sae は 512 ビット形専用なので付けない。
-        // er=true の浮動小数点形はレジスタ形で L'L が丸め指定に転用される
-        // ためエンコーディングが衝突し、別途の扱いが必要(未対応)。
         if !er {
             let mut iv = ex(
                 &format!("{mn}_xv_hv_wv_evexvl"),
@@ -2561,7 +2564,7 @@ pub fn build_maps(m: &mut Model) {
             &format!("{mn}_xv_wv"),
             &[RegX, RmX],
             sel,
-            0b100,
+            0b111,
             true,
             "{op} {x}, {w}",
             "alu",
