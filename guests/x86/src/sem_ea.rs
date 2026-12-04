@@ -3296,13 +3296,16 @@ fn frint_g<B: Backend, F: Width>(b: &mut B, a: B::V<F>, rm: u8) -> B::V<F> {
         0x43e0_0000_0000_0000
     }));
     let kz = b.konst::<F>(F::from_u128(0));
-    let abs = b.fsgnjx::<F>(a, kz);
+    let abs = b.fsgnjx::<F>(a, a);
     let small = b.flt::<F>(abs, lim);
     let i = b.fcvt_s64::<F>(a, rm);
     let r = b.fcvt_from_s64::<F>(i, RM_RNE);
     let via_int = b.select::<F>(small, r, a);
     let ordered = b.feq::<F>(a, a);
-    b.select::<F>(ordered, via_int, a)
+    let nan_passthru = b.select::<F>(ordered, via_int, a);
+    let is_zero = b.feq::<F>(nan_passthru, kz);
+    let signed_zero = b.fsgnj::<F>(kz, a);
+    b.select::<F>(is_zero, signed_zero, nan_passthru)
 }
 
 /// VFRCZ の 128 ビットチャンク — 各レーン `v - trunc(v)`。
@@ -13965,26 +13968,36 @@ fn put_flane64<B: Backend>(b: &mut B, dst: B::V<W128>, v: B::V<F64>, i: u32) -> 
 fn frint_f32<B: Backend>(b: &mut B, a: B::V<F32>, rm: u8) -> B::V<F32> {
     let lim = b.konst::<F32>(0x5f00_0000);
     let kz = b.konst::<F32>(0);
-    // |a| = a から符号ビットを除いた値。fsgnjx は符号ビットを XOR する。
-    let abs = b.fsgnjx::<F32>(a, kz);
+    // |a|。fsgnjx は符号ビットの XOR なので a,a を渡すと符号は 0 に
+    // なる(+0 と XOR すると元の符号が残るので abs にならない)。
+    let abs = b.fsgnjx::<F32>(a, a);
     let small = b.flt::<F32>(abs, lim);
     let i = b.fcvt_s64::<F32>(a, rm);
     let r = b.fcvt_from_s64::<F32>(i, RM_RNE);
     let via_int = b.select::<F32>(small, r, a);
     let ordered = b.feq::<F32>(a, a);
-    b.select::<F32>(ordered, via_int, a)
+    let nan_passthru = b.select::<F32>(ordered, via_int, a);
+    // 整数経由の丸めは ±0 の符号を失う。結果が 0 のとき符号は入力に
+    // 倣う(roundss は「結果が 0 なら入力と同じ符号」)。fsgnj で a の
+    // 符号を 0 に載せる。
+    let is_zero = b.feq::<F32>(nan_passthru, kz);
+    let signed_zero = b.fsgnj::<F32>(kz, a);
+    b.select::<F32>(is_zero, signed_zero, nan_passthru)
 }
 
 fn frint_f64<B: Backend>(b: &mut B, a: B::V<F64>, rm: u8) -> B::V<F64> {
     let lim = b.konst::<F64>(0x43e0_0000_0000_0000);
     let kz = b.konst::<F64>(0);
-    let abs = b.fsgnjx::<F64>(a, kz);
+    let abs = b.fsgnjx::<F64>(a, a);
     let small = b.flt::<F64>(abs, lim);
     let i = b.fcvt_s64::<F64>(a, rm);
     let r = b.fcvt_from_s64::<F64>(i, RM_RNE);
     let via_int = b.select::<F64>(small, r, a);
     let ordered = b.feq::<F64>(a, a);
-    b.select::<F64>(ordered, via_int, a)
+    let nan_passthru = b.select::<F64>(ordered, via_int, a);
+    let is_zero = b.feq::<F64>(nan_passthru, kz);
+    let signed_zero = b.fsgnj::<F64>(kz, a);
+    b.select::<F64>(is_zero, signed_zero, nan_passthru)
 }
 
 /// HADDPD/HADDPS/HSUBPD/HSUBPS の 128 ビットレーン内演算。

@@ -401,7 +401,12 @@ impl Runner {
         }
         for (v, e) in vals.iter().zip(expected.iter()) {
             if !exp_match(v, e) {
-                st.fail(format!("assert_return: value mismatch {v:?} vs {e:?}"));
+                // 失敗特定のため invoke 対象を添える(大きいので切る)。
+                let mut invoke = format!("{:?}", l.get(1));
+                invoke.truncate(180);
+                st.fail(format!(
+                    "assert_return: value mismatch {v:?} vs {e:?} at {invoke}"
+                ));
                 return;
             }
         }
