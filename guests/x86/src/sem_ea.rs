@@ -18422,6 +18422,15 @@ fn ev_splat128<B: Backend>(b: &mut B, v: B::V<W128>, ebits: u32) -> B::V<W128> {
         matches!(ebits, 8 | 16 | 32 | 64),
         "ev_splat128: ebits={ebits}"
     );
+    // 入力は ebits 幅に正規化する — GPR 形は上位バイトに
+    // ゴミが残っていて、マスクしないとレーン複製に混入する
+    // (vpbroadcastb %eax で eax 上位が汚れている実例で検出)。
+    let v = if ebits < 128 {
+        let m = b.konst::<W128>(W128::from_u128((1u128 << ebits) - 1));
+        b.and::<W128>(v, m)
+    } else {
+        v
+    };
     let mut v = v;
     let mut w = ebits;
     while w < 128 {
