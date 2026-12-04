@@ -3108,6 +3108,7 @@ pub fn vfma<B: Backend>(
         b.set(sem::xmm_ref(dst), out);
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(dst), z);
+        sem::clear_zmm_hi(b, (dst).0);
         return Ok(());
     }
     b.set(sem::xmm_ref(dst), lo);
@@ -3124,6 +3125,7 @@ pub fn vfma<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3167,6 +3169,7 @@ pub fn vfma4<B: Backend>(
         b.set(sem::xmm_ref(dst), lo);
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(dst), z);
+        sem::clear_zmm_hi(b, (dst).0);
         return Ok(());
     }
     b.set(sem::xmm_ref(dst), lo);
@@ -3184,6 +3187,7 @@ pub fn vfma4<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3214,6 +3218,7 @@ pub fn vpcmov<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3283,6 +3288,7 @@ pub fn vpermil2<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3349,6 +3355,7 @@ pub fn vfrcz<B: Backend>(
         b.set(sem::xmm_ref(dst), lo);
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(dst), z);
+        sem::clear_zmm_hi(b, (dst).0);
         return Ok(());
     }
     b.set(sem::xmm_ref(dst), lo);
@@ -3363,6 +3370,7 @@ pub fn vfrcz<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3453,6 +3461,7 @@ pub fn vpsh<B: Backend>(
     b.set(sem::xmm_ref(dst), lo);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3524,6 +3533,7 @@ pub fn vpcom<B: Backend>(
     b.set(sem::xmm_ref(dst), acc);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3586,6 +3596,7 @@ pub fn vcvtph2ps<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
     }
     b.set(sem::xmm_ref(dst), lo);
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -3622,6 +3633,7 @@ pub fn vcvtps2ph<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
     if let Rm::Reg(g) = ea {
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(Xmm(g.0)), z);
+        sem::clear_zmm_hi(b, (Xmm(g.0)).0);
     }
     Ok(())
 }
@@ -4922,6 +4934,7 @@ fn wx_hi<B: Backend>(b: &mut B, ea: &Rm<B::V<W64>>, v: B::V<W128>) -> Result<(),
     match ea {
         Rm::Reg(g) => {
             b.set(sem::ymm_hi_ref(Xmm(g.0)), v);
+            sem::clear_zmm_hi(b, (Xmm(g.0)).0);
             Ok(())
         }
         Rm::Mem { a, .. } => {
@@ -4944,6 +4957,7 @@ pub fn vmov_x_w<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -4958,6 +4972,7 @@ pub fn vmov_w_x<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
         // L=0 の xmm→xmm ストアは宛先の上位 128 ビットをゼロにする。
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(rm_x(d)), z);
+        sem::clear_zmm_hi(b, (rm_x(d)).0);
     }
     Ok(())
 }
@@ -4987,6 +5002,7 @@ pub fn vmovs_ld<B: Backend>(
     b.set(sem::xmm_ref(dst), v);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -5007,6 +5023,7 @@ pub fn vmovs_st<B: Backend>(
         b.set(sem::xmm_ref(dst), v);
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(dst), z);
+        sem::clear_zmm_hi(b, (dst).0);
         Ok(())
     } else {
         wx(b, ea, fbits, s2)
@@ -5067,6 +5084,7 @@ pub fn vsfloat<B: Backend>(
     b.set(sem::xmm_ref(dst), out);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -5093,6 +5111,7 @@ pub fn vpfloat<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -5117,6 +5136,7 @@ pub fn vlogic<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -5126,6 +5146,7 @@ pub fn vzero<B: Backend>(b: &mut B, all: bool) -> Result<(), B::Exit> {
     let z = b.konst::<W128>(0);
     for i in 0..16u8 {
         b.set(sem::ymm_hi_ref(Xmm(i)), z);
+        sem::clear_zmm_hi(b, (Xmm(i)).0);
         if all {
             b.set(sem::xmm_ref(Xmm(i)), z);
         }
@@ -5376,6 +5397,7 @@ pub fn vrcp_rs_s<B: Backend>(
     b.set(sem::xmm_ref(dst), r);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6259,6 +6281,7 @@ pub fn vpint<B: Backend, W: polyisa_sem::Width>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6367,6 +6390,7 @@ pub fn vpshift<B: Backend, W: polyisa_sem::Width>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6424,6 +6448,7 @@ pub fn vpshift_i<B: Backend, W: polyisa_sem::Width>(b: &mut B, dir: Psh, d: &Map
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6465,6 +6490,7 @@ pub fn vbyteshift<B: Backend>(b: &mut B, left: bool, d: &MapDec) -> Flow<B> {
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6478,6 +6504,7 @@ pub fn vmovl_ld<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     b.set(sem::xmm_ref(dst), v);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6491,6 +6518,7 @@ pub fn vmovh_ld<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     b.set(sem::xmm_ref(dst), v);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6505,6 +6533,7 @@ pub fn vmovlhps<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     b.set(sem::xmm_ref(dst), v);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6519,6 +6548,7 @@ pub fn vmovhlps<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     b.set(sem::xmm_ref(dst), v);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6554,6 +6584,7 @@ pub fn vdupps<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6577,6 +6608,7 @@ pub fn vmovddup<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6621,6 +6653,7 @@ pub fn vmovd_x_e<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
     let z = b.konst::<W128>(0);
     let r = reg_x(d);
     b.set(sem::ymm_hi_ref(r), z);
+    sem::clear_zmm_hi(b, (r).0);
     // VEX/EVEX 形は 128 ビット書き込みで最大ベクトル幅まで上位を
     // ゼロクリアする。zmm 対応状態では part2/3 も残さない。
     b.set(sem::zreg_ref(r.0, 2), z);
@@ -6634,6 +6667,7 @@ pub fn vmovq_x_w<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
     movq_x_w(b, d, ea)?;
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(reg_x(d)), z);
+    sem::clear_zmm_hi(b, (reg_x(d)).0);
     Ok(())
 }
 
@@ -6644,6 +6678,7 @@ pub fn vmovq_w_x<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
     if d.modrm >= 0xC0 {
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(rm_x(d)), z);
+        sem::clear_zmm_hi(b, (rm_x(d)).0);
     }
     Ok(())
 }
@@ -6669,6 +6704,7 @@ fn vbin2<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6726,6 +6762,7 @@ pub fn vpmadd52<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6828,6 +6865,7 @@ pub fn vpdp<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -6849,6 +6887,7 @@ fn vun2<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7041,6 +7080,7 @@ pub fn vphminposuw<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Res
     phminposuw(b, d, ea)?;
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(reg_x(d)), z);
+    sem::clear_zmm_hi(b, (reg_x(d)).0);
     Ok(())
 }
 
@@ -7072,6 +7112,7 @@ pub fn vshufp<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7223,6 +7264,7 @@ pub fn vcvtp<B: Backend>(
                 b.konst::<W128>(0)
             };
             b.set(sem::ymm_hi_ref(dst), hi);
+            sem::clear_zmm_hi(b, (dst).0);
         }
         CvtK::Ps2Pd | CvtK::Dq2Pd => {
             // 読み幅 = dst/2（L=0 は 64、L=1 は 128）。
@@ -7236,6 +7278,7 @@ pub fn vcvtp<B: Backend>(
                 b.konst::<W128>(0)
             };
             b.set(sem::ymm_hi_ref(dst), hi);
+            sem::clear_zmm_hi(b, (dst).0);
         }
         CvtK::Pd2Ps | CvtK::Pd2Dq | CvtK::TPd2Dq => {
             // 出力は常に xmm。L=1 は上位 128 ソースの変換結果を
@@ -7250,6 +7293,7 @@ pub fn vcvtp<B: Backend>(
             b.set(sem::xmm_ref(dst), out);
             let z = b.konst::<W128>(0);
             b.set(sem::ymm_hi_ref(dst), z);
+            sem::clear_zmm_hi(b, (dst).0);
         }
     }
     Ok(())
@@ -7311,6 +7355,7 @@ pub fn vcvtsf<B: Backend>(
     b.set(sem::xmm_ref(dst), out);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7328,6 +7373,7 @@ pub fn vcvtsi<B: Backend>(
     b.set(sem::xmm_ref(dst), out);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7443,6 +7489,7 @@ pub fn vblendp<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7470,6 +7517,7 @@ pub fn vblendv<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7520,6 +7568,7 @@ pub fn vrounds<B: Backend>(
     b.set(sem::xmm_ref(dst), out);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7542,6 +7591,7 @@ pub fn vinsertps<B: Backend>(
     b.set(sem::xmm_ref(dst), r);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7577,6 +7627,7 @@ pub fn vpinsrx<B: Backend>(
     b.set(sem::xmm_ref(dst), r);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7600,6 +7651,7 @@ pub fn vpmovx<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7623,6 +7675,7 @@ pub fn vmpsadbw<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7637,6 +7690,7 @@ pub fn vmovntdqa<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resul
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7678,6 +7732,7 @@ pub fn vpermilp_i<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7738,6 +7793,7 @@ pub fn vperm2x128<B: Backend>(
     b.set(sem::xmm_ref(dst), lo);
     let hi = pick(b, imm >> 4 & 3, imm >> 7 & 1);
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7795,6 +7851,7 @@ pub fn vpermd<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(
     }
     b.set(sem::xmm_ref(dst), lo);
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7820,6 +7877,7 @@ pub fn vpermq<B: Backend>(
             b.set(sem::xmm_ref(dst), acc);
         } else {
             b.set(sem::ymm_hi_ref(dst), acc);
+            sem::clear_zmm_hi(b, (dst).0);
         }
     }
     Ok(())
@@ -7843,6 +7901,7 @@ pub fn vbcastss<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     b.set(sem::xmm_ref(dst), v);
     let hi = if d.vex_l { v } else { b.konst::<W128>(0) };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7863,6 +7922,7 @@ pub fn vbcastsd<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result
     }
     b.set(sem::xmm_ref(dst), v);
     b.set(sem::ymm_hi_ref(dst), v);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -7872,31 +7932,196 @@ pub fn vbcastx128<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resu
     let s = rx(b, ea, 128)?;
     b.set(sem::xmm_ref(dst), s);
     b.set(sem::ymm_hi_ref(dst), s);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
 /// VPBROADCASTB/W/D/Q。ソースの下位要素を全要素に複製（AVX2）。
-/// VEXTRACTI32X8。zmm ソースの imm*2/imm*2+1 part を ymm 宛の
-/// part 0/1 に写す。メモリ宛にも対応。
-pub fn eextracti32x8<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
+/// VPMOVZX/SX の EVEX 形。入力要素は出力要素より狭く、全出力要素は
+/// 入力の先頭から順に並ぶ。dst==src hazard があるので入力を先読みする。
+#[allow(clippy::needless_range_loop)]
+pub fn epmovx<B: Backend, I: polyisa_sem::Width, O: polyisa_sem::Width>(
+    b: &mut B,
+    signed: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let n = ev_n(d);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    let out_per_part = (128 / O::BITS) as usize;
+    let in_bits_total = n * 128 * I::BITS as usize / O::BITS as usize;
+    let in_parts = in_bits_total.div_ceil(128);
+    // 入力を全部先読みする(dst==src hazard 回避)。
+    let mut cache: [Option<B::V<W128>>; 4] = [None, None, None, None];
+    for sp in 0..in_parts.min(4) {
+        let v = match ea {
+            Rm::Reg(_) => b.get(sem::zreg_ref(decode::rm_reg_x5(d), sp)),
+            Rm::Mem { a, .. } => {
+                let off = b.konst::<W64>(W64::from_u128((sp * 16) as u128));
+                let a = b.add::<W64>(*a, off);
+                b.load::<W128>(a, sem::DATA_READ)?
+            }
+        };
+        cache[sp] = Some(v);
+    }
+    let mut results: [Option<B::V<W128>>; 4] = [None, None, None, None];
+    for p in 0..n {
+        let mut r = zero;
+        for e in 0..out_per_part {
+            let idx = p * out_per_part + e;
+            let bit = idx * I::BITS as usize;
+            let sp = bit / 128;
+            let at = (bit % 128) as u32;
+            let empty = b.konst::<W128>(W128::from_u128(0));
+            let chunk = cache.get(sp).copied().flatten().unwrap_or(empty);
+            let l = lane128(b, chunk, at, I::BITS);
+            let iv = b.trunc::<W128, I>(l);
+            let ov: B::V<O> = if signed {
+                b.sext::<I, O>(iv)
+            } else {
+                b.zext::<I, O>(iv)
+            };
+            let ov128 = b.zext::<O, W128>(ov);
+            r = put_lane128(b, r, ov128, (e as u32) * O::BITS, O::BITS);
+        }
+        results[p] = Some(r);
+    }
+    for (p, r) in results.iter().enumerate() {
+        let out = match r {
+            Some(r) => ev_merge(b, d, k, dst, *r, p, O::BITS == 64),
+            None => zero,
+        };
+        b.set(sem::zreg_ref(dst, p), out);
+    }
+    Ok(())
+}
+
+/// VPCMP/VPCMPU の EVEX 形。要素ごとに src1/src2 を比較し、結果ビットを
+/// マスクレジスタに書く。imm8[2:0] は述語(0=EQ,1=LT,2=LE,3=FALSE,
+/// 4=NEQ,5=NLT,6=NLE,7=TRUE)。signed は符号付き比較かどうか。
+pub fn evcmp<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    signed: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    use polyisa_sem::Cmp;
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let kdst = (d.modrm >> 3) & 7;
+    let src1 = d.vex_v;
+    let pred = (d.imm as u8) & 7;
+    let mut acc = b.konst::<W64>(W64::from_u128(0));
+    let per_part = (128 / W::BITS) as usize;
+    for p in 0..4 {
+        if p >= n {
+            continue;
+        }
+        let x = b.get(sem::zreg_ref(src1, p));
+        let y = ev_src(b, d, ea, p, W::BITS == 64)?;
+        for i in 0..per_part {
+            let at = (i as u32) * W::BITS;
+            let xl = lane128(b, x, at, W::BITS);
+            let yl = lane128(b, y, at, W::BITS);
+            let xw = b.trunc::<W128, W>(xl);
+            let yw = b.trunc::<W128, W>(yl);
+            let idx = p * per_part + i;
+            // 述語ごとの比較。LT/LE は signed/unsigned で Cmp を切り替える。
+            let bit = match pred {
+                0 => cmp_bit::<B, W>(b, Cmp::Eq, xw, yw),
+                1 => cmp_bit::<B, W>(b, if signed { Cmp::LtS } else { Cmp::LtU }, xw, yw),
+                2 => cmp_bit::<B, W>(b, if signed { Cmp::LeS } else { Cmp::LeU }, xw, yw),
+                4 => cmp_bit::<B, W>(b, Cmp::Ne, xw, yw),
+                5 => cmp_bit::<B, W>(b, if signed { Cmp::GeS } else { Cmp::GeU }, xw, yw),
+                6 => cmp_bit::<B, W>(b, if signed { Cmp::GtS } else { Cmp::GtU }, xw, yw),
+                7 => b.konst::<W64>(W64::from_u128(1)),
+                _ => b.konst::<W64>(W64::from_u128(0)),
+            };
+            let sh = b.konst::<W64>(W64::from_u128(idx as u128));
+            let placed = b.shl::<W64>(bit, sh);
+            acc = b.or::<W64>(acc, placed);
+        }
+    }
+    b.set(sem::kref(kdst), acc);
+    Ok(())
+}
+
+/// W 幅の比較をして 0/1 の W64 を返す。
+fn cmp_bit<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    op: polyisa_sem::Cmp,
+    x: B::V<W>,
+    y: B::V<W>,
+) -> B::V<W64> {
+    let c = b.cmp::<W>(op, x, y);
+    let one = b.konst::<W64>(W64::from_u128(1));
+    let zero = b.konst::<W64>(W64::from_u128(0));
+    b.select::<W64>(c, one, zero)
+}
+
+/// EVEX の imm シフト。VEX と同じく dst は vvvv、ソースは modrm。
+pub fn epshift_i<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    dir: Psh,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let k = ev_k(b, d);
+    let cnt = b.konst::<W64>(u64::from(d.imm as u8));
+    let dst = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let s = ev_src(b, d, ea, p, false)?;
+            let r = pshift_val::<B, W>(b, dir, cnt, s);
+            ev_merge(b, d, k, dst, r, p, W::BITS == 64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
+/// VEXTRACTI32X8/64X4/32X4/64X2。ソースの imm 番のチャンクを宛に写す。
+/// chunk_parts はチャンクの 128 ビット part 数(2=256 ビット、1=128)。
+#[allow(clippy::needless_range_loop)]
+pub fn eextractx<B: Backend>(
+    b: &mut B,
+    chunk_parts: usize,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
     let src = decode::reg_x5(d);
-    let base = ((d.imm as u8) & 1) as usize * 2;
-    let lo = b.get(sem::zreg_ref(src, base));
-    let hi = b.get(sem::zreg_ref(src, base + 1));
+    let base = (d.imm as usize) % (4 / chunk_parts) * chunk_parts;
+    let mut parts = [None; 4];
+    for i in 0..chunk_parts {
+        parts[i] = Some(b.get(sem::zreg_ref(src, base + i)));
+    }
     match ea {
         Rm::Reg(_) => {
             let dst = decode::rm_reg_x5(d);
-            b.set(sem::zreg_ref(dst, 0), lo);
-            b.set(sem::zreg_ref(dst, 1), hi);
             let zero = b.konst::<W128>(W128::from_u128(0));
-            b.set(sem::zreg_ref(dst, 2), zero);
-            b.set(sem::zreg_ref(dst, 3), zero);
+            for (p, v) in parts.iter().enumerate() {
+                let v = match v {
+                    Some(v) => *v,
+                    None => zero,
+                };
+                b.set(sem::zreg_ref(dst, p), v);
+            }
         }
         Rm::Mem { a, .. } => {
-            b.store::<W128>(*a, lo, sem::DATA_WRITE)?;
-            let off = b.konst::<W64>(W64::from_u128(16));
-            let a2 = b.add::<W64>(*a, off);
-            b.store::<W128>(a2, hi, sem::DATA_WRITE)?;
+            for (i, v) in parts.iter().enumerate() {
+                if let Some(v) = v {
+                    let off = b.konst::<W64>(W64::from_u128((i * 16) as u128));
+                    let a = b.add::<W64>(*a, off);
+                    b.store::<W128>(a, *v, sem::DATA_WRITE)?;
+                }
+            }
         }
     }
     Ok(())
@@ -8086,6 +8311,7 @@ pub fn vpbroadcast<B: Backend>(
     b.set(sem::xmm_ref(dst), v);
     let hi = if d.vex_l { v } else { b.konst::<W128>(0) };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -8103,10 +8329,12 @@ pub fn vinsertx128<B: Backend>(
         let keep: B::V<W128> = b.get(sem::xmm_ref(vvv_x(d)));
         b.set(sem::xmm_ref(dst), keep);
         b.set(sem::ymm_hi_ref(dst), s);
+        sem::clear_zmm_hi(b, (dst).0);
     } else {
         let keep: B::V<W128> = b.get(sem::ymm_hi_ref(vvv_x(d)));
         b.set(sem::xmm_ref(dst), s);
         b.set(sem::ymm_hi_ref(dst), keep);
+        sem::clear_zmm_hi(b, (dst).0);
     }
     Ok(())
 }
@@ -8127,6 +8355,7 @@ pub fn vextractx128<B: Backend>(
     if let Rm::Reg(g) = ea {
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(Xmm(g.0)), z);
+        sem::clear_zmm_hi(b, (Xmm(g.0)).0);
     }
     Ok(())
 }
@@ -8187,6 +8416,7 @@ pub fn vmaskmov_ld<B: Backend>(
     b.set(sem::xmm_ref(dst), z);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(dst), z);
+    sem::clear_zmm_hi(b, (dst).0);
     for i in 0..n {
         let (m, li) = if i < per { (mlo, i) } else { (mhi, i - per) };
         let on = vmask_bit(b, m, li, elt);
@@ -8203,6 +8433,7 @@ pub fn vmaskmov_ld<B: Backend>(
                 b.set(sem::xmm_ref(dst), r);
             } else {
                 b.set(sem::ymm_hi_ref(dst), r);
+                sem::clear_zmm_hi(b, (dst).0);
             }
             Ok(())
         })?;
@@ -8340,6 +8571,7 @@ pub fn vgather<B: Backend>(b: &mut B, idx_q: bool, d: &MapDec, seg: u64) -> Resu
                 b.set(sem::xmm_ref(dst), r);
             } else {
                 b.set(sem::ymm_hi_ref(dst), r);
+                sem::clear_zmm_hi(b, (dst).0);
             }
             Ok(())
         })?;
@@ -8357,17 +8589,20 @@ pub fn vgather<B: Backend>(b: &mut B, idx_q: bool, d: &MapDec, seg: u64) -> Resu
             let cur: B::V<W128> = b.get(sem::ymm_hi_ref(dst));
             let r = put_lane128(b, cur, z, (i - per) * dbits, dbits);
             b.set(sem::ymm_hi_ref(dst), r);
+            sem::clear_zmm_hi(b, (dst).0);
         }
     }
     if !d.vex_l {
         let z = b.konst::<W128>(0);
         b.set(sem::ymm_hi_ref(dst), z);
+        sem::clear_zmm_hi(b, (dst).0);
     }
     // 終了時にマスクは全要素クリアされる。
     let z = b.konst::<W128>(0);
     b.set(sem::xmm_ref(mx), z);
     let z = b.konst::<W128>(0);
     b.set(sem::ymm_hi_ref(mx), z);
+    sem::clear_zmm_hi(b, (mx).0);
     Ok(())
 }
 
@@ -9858,6 +10093,7 @@ pub fn vpblendd<B: Backend>(
         b.konst::<W128>(0)
     };
     b.set(sem::ymm_hi_ref(dst), hi);
+    sem::clear_zmm_hi(b, (dst).0);
     Ok(())
 }
 
@@ -15645,6 +15881,7 @@ pub fn xrstor_init_mask<B: Backend>(b: &mut B, m: B::V<W64>) -> Flow<B> {
         let z: B::V<W128> = b.konst::<W128>(0);
         for i in 0..16u8 {
             b.set(sem::ymm_hi_ref(Xmm(i)), z);
+            sem::clear_zmm_hi(b, (Xmm(i)).0);
         }
         Ok(())
     })?;
@@ -15791,6 +16028,7 @@ pub fn xrstor_area_mask<B: Backend>(
             let loz = b.zext::<W64, W128>(lo);
             let vm = b.or::<W128>(loz, hi128);
             b.set(sem::ymm_hi_ref(Xmm(i)), vm);
+            sem::clear_zmm_hi(b, (Xmm(i)).0);
         }
         Ok(())
     })?;
@@ -15798,6 +16036,7 @@ pub fn xrstor_area_mask<B: Backend>(
         let z: B::V<W128> = b.konst::<W128>(0);
         for i in 0..16u8 {
             b.set(sem::ymm_hi_ref(Xmm(i)), z);
+            sem::clear_zmm_hi(b, (Xmm(i)).0);
         }
         Ok(())
     })?;

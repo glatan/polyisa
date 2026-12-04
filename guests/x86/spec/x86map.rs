@@ -2202,6 +2202,36 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(op, vl));
         }
     }
+    // VPSRLW/D/Q・VPSRAW/D・VPSLLW/D/Q の EVEX imm 形(66.0F 71/72/73)。
+    // グループデコードで modrm.reg が /2 /4 /6 を選ぶ。
+    for (b, grp, mn) in [
+        (0x71u8, 2u8, "vpsrlw"),
+        (0x71, 4, "vpsraw"),
+        (0x71, 6, "vpsllw"),
+        (0x72, 2, "vpsrld"),
+        (0x72, 4, "vpsrad"),
+        (0x72, 6, "vpslld"),
+        (0x73, 2, "vpsrlq"),
+        (0x73, 6, "vpsllq"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_hv_wv_ib_evex{}", if vl { "_vl" } else { "" }),
+                &[Vv, RmX, Imm(B8)],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {h}, {w}, {i}",
+                "alu",
+            );
+            it.group = Some(grp);
+            it.group_mod = Some(true);
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            m0f.push(MapItem::Insn(b, it));
+        }
+    }
     // VCVTDQ2PD の EVEX 形(F3.0F.W0 E6)。入力は半幅の packed dword。
     {
         let mut it = ex(
@@ -4107,6 +4137,33 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // VBROADCASTI128（AVX2・メモリ形のみ・256 ビットのみ）。
+    // VPMOVZX/SX の EVEX 形(66.0F38)。bw=30/20, bd=31/21, bq=32/22,
+    // wd=33/23, wq=34/24, dq=35/25。入力は出力より狭い packed 整数。
+    for (op, base_mn) in [
+        (0x30u8, "vpmovzxbw"), (0x20, "vpmovsxbw"),
+        (0x31, "vpmovzxbd"), (0x21, "vpmovsxbd"),
+        (0x32, "vpmovzxbq"), (0x22, "vpmovsxbq"),
+        (0x33, "vpmovzxwd"), (0x23, "vpmovsxwd"),
+        (0x34, "vpmovzxwq"), (0x24, "vpmovsxwq"),
+        (0x35, "vpmovzxdq"), (0x25, "vpmovsxdq"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{base_mn}_xv_wv_evex{}", if vl { "_vl" } else { "" }),
+                &[RegX, RmX],
+                PfxSel::P66,
+                ll,
+                true,
+                "{op} {x}, {w}",
+                "alu",
+            );
+            it.wsel = Some(false);
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     // VBROADCASTSS/SD(66.0F38.18/19)と VPBROADCASTB/W/D/Q(78/79/58/59)
     // の EVEX xmm/mem ソース形。全レーンに複製する。
     for (op, w, mn) in [
@@ -5642,21 +5699,73 @@ fn build_map_0f3a(m: &mut Model) {
         items.push(MapItem::Insn(0x3D, it));
     }
     // VPMLDSABFLYDQ（EVEX.66.0F3A.W1 DC /r ib、mask/broadcast なし）。
-    // VEXTRACTI32X8(66.0F3A.W0 3B)。zmm の imm 番の 256 ビット片を
-    // ymm/mem に書く。マスクは未対応。
-    {
-        let mut it = ex(
-            "vextracti32x8_wv_xv_ib",
-            &[RmX, RegX, ib],
-            PfxSel::P66,
-            0b100,
-            false,
-            "{op} {w}, {x}, {i}",
-            "store",
-        );
-        it.wsel = Some(false);
-        it.no_mask = true;
-        items.push(MapItem::Insn(0x3B, it));
+    // VPCMPB/W/D/Q と VPCMPUB/W/UQ の EVEX 形(66.0F3A)。modrm.reg は
+    // 書き込み先のマスクレジスタで、imm8[2:0] が述語(EQ/LT/LE/FALSE/
+    // NEQ/NLT/NLE/TRUE)。要素幅は W とプレフィックスで決まる。
+    for (op, w, mn) in [
+        (0x3Fu8, false, "vpcmpb"),
+        (0x3F, true, "vpcmpw"),
+        (0x1F, false, "vpcmpd"),
+        (0x1F, true, "vpcmpq"),
+        (0x3E, false, "vpcmpub"),
+        (0x3E, true, "vpcmpuw"),
+        (0x1E, false, "vpcmpud"),
+        (0x1E, true, "vpcmpuq"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_kq_hv_wv_ib{}", if vl { "_vl" } else { "" }),
+                &[RegX, Vv, RmX, ib],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}, {i}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.bcast = true;
+            it.edisp = if mn.ends_with('q') || mn.ends_with("uq") {
+                8
+            } else if mn.ends_with('w') || mn.ends_with("uw") {
+                2
+            } else if mn.ends_with('d') || mn.ends_with("ud") {
+                4
+            } else {
+                1
+            };
+            it.no_mask = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            items.push(MapItem::Insn(op, it));
+        }
+    }
+    // VEXTRACTI32X8/64X4(66.0F3A.3B、256 ビット片)と
+    // VEXTRACTI32X4/64X2(66.0F3A.39、128 ビット片)。要素幅で意味は
+    // 変わらない。マスクは未対応。
+    for (op, w, mn) in [
+        (0x3Bu8, false, "vextracti32x8"),
+        (0x3B, true, "vextracti64x4"),
+        (0x39, false, "vextracti32x4"),
+        (0x39, true, "vextracti64x2"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_wv_xv_ib{}", if vl { "_vl" } else { "" }),
+                &[RmX, RegX, ib],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {w}, {x}, {i}",
+                "store",
+            );
+            it.wsel = Some(w);
+            it.no_mask = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            items.push(MapItem::Insn(op, it));
+        }
     }
     for (w, ed, mn) in [(false, 4u8, "vpternlogd"), (true, 8u8, "vpternlogq")] {
         let mut it = ex(

@@ -7480,6 +7480,17 @@ pub fn zreg_ref(r: u8, part: usize) -> StateRef<W128> {
     StateRef::<W128>::from_offset(off)
 }
 
+/// VEX/EVEX の xmm/ymm 宛書き込みでアーキテクチャが要求する上位クリア。
+/// AVX-512 環境では MAXVL=512 なので xmm/ymm への書き込みは bits 256-511
+/// (zmm_hi、part 2-3)もゼロにする。AVX-512 無効環境では part 2-3 を読む
+/// 命令が存在しないので無害。xmm/ymm を書く全パスで ymm_hi の書き込みと
+/// セットで呼ぶ。
+pub fn clear_zmm_hi<B: Backend>(b: &mut B, r: u8) {
+    let z = b.konst::<W128>(W128::from_u128(0));
+    b.set(zreg_ref(r, 2), z);
+    b.set(zreg_ref(r, 3), z);
+}
+
 /// マスクレジスタ k0-k7 を指す（XSAVE の Opmask 成分）。
 pub fn kref(i: u8) -> StateRef<W64> {
     StateRef::<W64>::from_offset(core::mem::offset_of!(CpuState, kmask) + (i as usize) * 8)

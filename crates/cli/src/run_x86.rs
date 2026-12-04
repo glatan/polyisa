@@ -5010,7 +5010,88 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpermqXvWvIb | Insn::VpermpdXvWvIb => sem_ea::vpermq(b, d.imm as u8, d, &ea),
         Insn::Vinsertf128XvHvWvIb => sem_ea::vinsertx128(b, d.imm as u8, d, &ea),
         Insn::Vinserti128XvHvWvIb => sem_ea::vinsertx128(b, d.imm as u8, d, &ea),
-        Insn::Vextracti32x8WvXvIb => sem_ea::eextracti32x8(b, d, &ea),
+        Insn::VpmovzxbwXvWvEvex | Insn::VpmovzxbwXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W16>(b, false, d, &ea)
+        }
+        Insn::VpmovsxbwXvWvEvex | Insn::VpmovsxbwXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W16>(b, true, d, &ea)
+        }
+        Insn::VpmovzxbdXvWvEvex | Insn::VpmovzxbdXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W32>(b, false, d, &ea)
+        }
+        Insn::VpmovsxbdXvWvEvex | Insn::VpmovsxbdXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W32>(b, true, d, &ea)
+        }
+        Insn::VpmovzxbqXvWvEvex | Insn::VpmovzxbqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W64>(b, false, d, &ea)
+        }
+        Insn::VpmovsxbqXvWvEvex | Insn::VpmovsxbqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W8, W64>(b, true, d, &ea)
+        }
+        Insn::VpmovzxwdXvWvEvex | Insn::VpmovzxwdXvWvEvexVl => {
+            sem_ea::epmovx::<B, W16, W32>(b, false, d, &ea)
+        }
+        Insn::VpmovsxwdXvWvEvex | Insn::VpmovsxwdXvWvEvexVl => {
+            sem_ea::epmovx::<B, W16, W32>(b, true, d, &ea)
+        }
+        Insn::VpmovzxwqXvWvEvex | Insn::VpmovzxwqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W16, W64>(b, false, d, &ea)
+        }
+        Insn::VpmovsxwqXvWvEvex | Insn::VpmovsxwqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W16, W64>(b, true, d, &ea)
+        }
+        Insn::VpmovzxdqXvWvEvex | Insn::VpmovzxdqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W32, W64>(b, false, d, &ea)
+        }
+        Insn::VpmovsxdqXvWvEvex | Insn::VpmovsxdqXvWvEvexVl => {
+            sem_ea::epmovx::<B, W32, W64>(b, true, d, &ea)
+        }
+        Insn::VpcmpbKqHvWvIb | Insn::VpcmpbKqHvWvIbVl => sem_ea::evcmp::<B, W8>(b, true, d, &ea),
+        Insn::VpcmpwKqHvWvIb | Insn::VpcmpwKqHvWvIbVl => sem_ea::evcmp::<B, W16>(b, true, d, &ea),
+        Insn::VpcmpdKqHvWvIb | Insn::VpcmpdKqHvWvIbVl => sem_ea::evcmp::<B, W32>(b, true, d, &ea),
+        Insn::VpcmpqKqHvWvIb | Insn::VpcmpqKqHvWvIbVl => sem_ea::evcmp::<B, W64>(b, true, d, &ea),
+        Insn::VpcmpubKqHvWvIb | Insn::VpcmpubKqHvWvIbVl => sem_ea::evcmp::<B, W8>(b, false, d, &ea),
+        Insn::VpcmpuwKqHvWvIb | Insn::VpcmpuwKqHvWvIbVl => {
+            sem_ea::evcmp::<B, W16>(b, false, d, &ea)
+        }
+        Insn::VpcmpudKqHvWvIb | Insn::VpcmpudKqHvWvIbVl => {
+            sem_ea::evcmp::<B, W32>(b, false, d, &ea)
+        }
+        Insn::VpcmpuqKqHvWvIb | Insn::VpcmpuqKqHvWvIbVl => {
+            sem_ea::evcmp::<B, W64>(b, false, d, &ea)
+        }
+        Insn::VpsrlwHvWvIbEvex | Insn::VpsrlwHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W16>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsrawHvWvIbEvex | Insn::VpsrawHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W16>(b, sem_ea::Psh::A, d, &ea)
+        }
+        Insn::VpsllwHvWvIbEvex | Insn::VpsllwHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W16>(b, sem_ea::Psh::L, d, &ea)
+        }
+        Insn::VpsrldHvWvIbEvex | Insn::VpsrldHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W32>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsradHvWvIbEvex | Insn::VpsradHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W32>(b, sem_ea::Psh::A, d, &ea)
+        }
+        Insn::VpslldHvWvIbEvex | Insn::VpslldHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W32>(b, sem_ea::Psh::L, d, &ea)
+        }
+        Insn::VpsrlqHvWvIbEvex | Insn::VpsrlqHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W64>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsllqHvWvIbEvex | Insn::VpsllqHvWvIbEvexVl => {
+            sem_ea::epshift_i::<B, W64>(b, sem_ea::Psh::L, d, &ea)
+        }
+        Insn::Vextracti32x8WvXvIb
+        | Insn::Vextracti32x8WvXvIbVl
+        | Insn::Vextracti64x4WvXvIb
+        | Insn::Vextracti64x4WvXvIbVl => sem_ea::eextractx(b, 2, d, &ea),
+        Insn::Vextracti32x4WvXvIb
+        | Insn::Vextracti32x4WvXvIbVl
+        | Insn::Vextracti64x2WvXvIb
+        | Insn::Vextracti64x2WvXvIbVl => sem_ea::eextractx(b, 1, d, &ea),
         Insn::Vextractf128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::Vextracti128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::VbroadcastssXvWv => sem_ea::vbcastss(b, d, &ea),
