@@ -18397,6 +18397,95 @@ pub fn emovdqu<B: Backend>(
     Ok(())
 }
 
+/// VMOVDQU8/16（EVEX.F2/F3 幅形）— バイト/ワード粒度のマスクが
+/// 必要な移動。`emovdqu` は d/q 粒度なので別実装。ストアは
+/// 要素単位にマスクされ、粒度を間違えるとヒープを破壊する。
+pub fn emovdqu_bw<B: Backend>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+    store: bool,
+    ebits: u32,
+) -> Result<(), B::Exit> {
+    let n = ev_n(d);
+    let k = ev_k(b, d);
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    let merge = |b: &mut B, dst: u8, src: B::V<W128>, p: usize| {
+        let m = ev_kmask128w(b, k, p, ebits);
+        let keep = if d.evex_z {
+            b.konst::<W128>(W128::from_u128(0))
+        } else {
+            b.get(sem::zreg_ref(dst, p))
+        };
+        let masked = b.and::<W128>(src, m);
+        let nm = b.not::<W128>(m);
+        let kept = b.and::<W128>(keep, nm);
+        b.or::<W128>(masked, kept)
+    };
+    if !store {
+        let dst = decode::reg_x5(d);
+        for p in 0..4 {
+            let v = if p < n {
+                let src = match ea {
+                    Rm::Reg(_) => b.get(sem::zreg_ref(decode::rm_reg_x5(d), p)),
+                    Rm::Mem { a, .. } => {
+                        let off = b.konst::<W64>(W64::from_u128((p * 16) as u128));
+                        let a = b.add::<W64>(*a, off);
+                        b.load::<W128>(a, sem::DATA_READ)?
+                    }
+                };
+                merge(b, dst, src, p)
+            } else {
+                zero
+            };
+            b.set(sem::zreg_ref(dst, p), v);
+        }
+        return Ok(());
+    }
+    let src_r = decode::reg_x5(d);
+    match ea {
+        Rm::Reg(_) => {
+            let dst = decode::rm_reg_x5(d);
+            for p in 0..4 {
+                let v = if p < n {
+                    let src = b.get(sem::zreg_ref(src_r, p));
+                    merge(b, dst, src, p)
+                } else {
+                    zero
+                };
+                b.set(sem::zreg_ref(dst, p), v);
+            }
+        }
+        Rm::Mem { a, .. } => {
+            let a = *a;
+            let nelem = (128 / ebits) as usize;
+            let z64 = b.konst::<W64>(W64::from_u128(0));
+            for p in 0..n {
+                let part = b.get(sem::zreg_ref(src_r, p));
+                for e in 0..nelem {
+                    let bit = ev_kbit(b, k, p * nelem + e);
+                    let on = b.cmp::<W64>(Cmp::Ne, bit, z64);
+                    let ebytes = ebits / 8;
+                    let off = (p * 16 + e * ebytes as usize) as u128;
+                    let elem = lane128(b, part, (e as u32) * ebits, ebits);
+                    b.if_then(on, |b| {
+                        let off = b.konst::<W64>(W64::from_u128(off));
+                        let ad = b.add::<W64>(a, off);
+                        if ebits == 8 {
+                            let v8 = b.trunc::<W128, W8>(elem);
+                            b.store::<W8>(ad, v8, sem::DATA_WRITE)
+                        } else {
+                            let v16 = b.trunc::<W128, W16>(elem);
+                            b.store::<W16>(ad, v16, sem::DATA_WRITE)
+                        }
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// {er} エンコード（b=1 のレジスタ形）なら L'L は丸め指定。
 /// softfloat の `Rm` 番号で返し、それ以外は 0（RNE。
 /// MXCSR.RC の反映と {sae} の例外抑制は未モデル化の近似）。

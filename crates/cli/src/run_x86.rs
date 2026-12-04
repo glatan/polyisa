@@ -4385,16 +4385,14 @@ fn dispatch_map_inner<B: Backend>(
         | Insn::VmovapdWvXvEvexVl => sem_ea::emovdqu(b, d, &ea, true, true),
         Insn::Vmovdqu32XvWv
         | Insn::Vmovdqu32XvWvVl
-        | Insn::Vmovdqu8XvWv
-        | Insn::Vmovdqu8XvWvVl
         | Insn::Vmovdqa32XvWv
         | Insn::Vmovdqa32XvWvVl => sem_ea::emovdqu(b, d, &ea, false, d.vex_w),
+        Insn::Vmovdqu8XvWv | Insn::Vmovdqu8XvWvVl => sem_ea::emovdqu_bw(b, d, &ea, false, 8),
         Insn::Vmovdqu32WvXv
         | Insn::Vmovdqu32WvXvVl
-        | Insn::Vmovdqu8WvXv
-        | Insn::Vmovdqu8WvXvVl
         | Insn::Vmovdqa32WvXv
         | Insn::Vmovdqa32WvXvVl => sem_ea::emovdqu(b, d, &ea, true, d.vex_w),
+        Insn::Vmovdqu8WvXv | Insn::Vmovdqu8WvXvVl => sem_ea::emovdqu_bw(b, d, &ea, true, 8),
         // EVEX パック演算は efloat/eint/elogic/eabs の腕に統合
         // （同名の VEX 変種と Insn を共有するため `d.evex` で分岐する）。
         Insn::MovssXvWv => sem_ea::movs_ld(b, d, &ea, 32),
