@@ -2475,6 +2475,36 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(false);
         m0f.push(MapItem::Insn(0xE6, it));
     }
+    // VMOVD/VMOVQ の EVEX 形(66.0F.6E/7E)。xmm16-31 への転送は EVEX の
+    // R' 拡張が必要で、glibc の EVEX パスが使う。vvvv は未使用。
+    // 6E は xmm ← r/m、7E は r/m ← xmm。スカラなのでマスクなし。
+    for (w, mn) in [(false, "vmovd"), (true, "vmovq")] {
+        let eaw = if w { Q64 } else { V };
+        let mut ld = ex(
+            &format!("{mn}_xv_ev_evex"),
+            &[RegX, Ea(eaw)],
+            PfxSel::P66,
+            0b111,
+            false,
+            "{op} {x}, {e}",
+            "load",
+        );
+        ld.wsel = Some(w);
+        ld.no_mask = true;
+        m0f.push(MapItem::Insn(0x6E, ld));
+        let mut st = ex(
+            &format!("{mn}_ev_xv_evex"),
+            &[Ea(eaw), RegX],
+            PfxSel::P66,
+            0b111,
+            false,
+            "{op} {e}, {x}",
+            "store",
+        );
+        st.wsel = Some(w);
+        st.no_mask = true;
+        m0f.push(MapItem::Insn(0x7E, st));
+    }
     // VCVTUSI2SS/SD(F3/F2.0F.7B): unsigned 整数→浮動小数点のスカラー変換。
     // W で整数幅を選ぶ。マスクと er は未対応。
     for (sel, mn) in [(PfxSel::PF3, "vcvtusi2ss"), (PfxSel::PF2, "vcvtusi2sd")] {
