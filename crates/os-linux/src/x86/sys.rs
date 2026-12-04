@@ -3782,8 +3782,11 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    // 拡張しすぎは失敗扱い。
-    const MAX_MMAP: u64 = 1024 * 1024 * 1024;
+    // 拡張しすぎは失敗扱い。ただし wasmtime 級のランタイムは wasm 線形
+    // メモリ用に 4GiB 超の仮想予約(prot_none + guard)を行う。ページは
+    // 遅延材料化なので仮想予約の実コストはほぼ無く、canonical ユーザー
+    // 空間に比べれば十分小さい範囲で許す。
+    const MAX_MMAP: u64 = 32 * 1024 * 1024 * 1024;
     if len > MAX_MMAP {
         set64(env, Gpr(0), cx.neg(ENOMEM));
         return Some(TrapOutcome::Handled);
