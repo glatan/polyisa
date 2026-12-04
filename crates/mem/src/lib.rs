@@ -623,6 +623,7 @@ fn tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
 }
 
+
 impl Drop for AddressSpace {
     fn drop(&mut self) {
         PAGE_ENTRIES.fetch_sub(self.pages.len() as u64, Ordering::Relaxed);
@@ -874,18 +875,22 @@ impl AddressSpace {
             return Err(MemError::NotAligned);
         }
         let mut touches_code = perms.contains(Perms::X);
+        let mut result = Ok(());
         for i in 0..count {
-            let entry = self
-                .pages
-                .get_mut(&PageNo(base.0 / PAGE_SIZE + i))
-                .ok_or(MemError::PageFault)?;
+            let Some(entry) = self.pages.get_mut(&PageNo(base.0 / PAGE_SIZE + i)) else {
+                result = Err(MemError::PageFault);
+                break;
+            };
             if entry.perms.contains(Perms::X) || entry.frame.has_code {
                 touches_code = true;
             }
             entry.perms = perms;
         }
+        // 途中失敗でも適用済みのページがあるので無効化は必ず行う。
+        // これを飛ばすと RW→RX 等の変更が TLB・世代に反映されず、
+        // 古い許可や翻訳が残る。
         self.invalidate_tlb_exec(touches_code);
-        Ok(())
+        result
     }
 
     /// TLB の全項目を落とす。`exec` — 実行可能な内容に影響するとき —
@@ -1458,6 +1463,40 @@ mod tests {
         assert_eq!(
             aspace.protect(VirtAddr(0x1001), 1, Perms::R),
             Err(MemError::NotAligned)
+        );
+    }
+
+    #[test]
+    fn protect_partial_failure_still_invalidates() {
+        let mut aspace = AddressSpace::new();
+        aspace.map(VirtAddr(0x1000), 2, Perms::RW).unwrap();
+        aspace.map(VirtAddr(0x4000), 1, Perms::RW).unwrap();
+        // 穴(0x3000)を跨ぐ範囲への RWX 化は途中失敗するが、
+        // 適用済みページの許可変更は世代に反映されなければならない。
+        let g0 = aspace.generation();
+        let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+        assert_eq!(
+            aspace.protect(VirtAddr(0x1000), 4, rwx),
+            Err(MemError::PageFault)
+        );
+        assert!(
+            aspace.generation() > g0,
+            "途中失敗でも世代は進む: {} -> {}",
+            g0,
+            aspace.generation()
+        );
+        // 適用済みページには新しい許可が載っている。
+        let fetch = Access {
+            endian: Endian::Le,
+            align: Align::Natural,
+            kind: AccessKind::Fetch,
+        };
+        let mut buf = [0u8; 1];
+        assert!(aspace.read(VirtAddr(0x1000), &mut buf, fetch).is_ok());
+        // 穴の先は未適用のまま。
+        assert_eq!(
+            aspace.read(VirtAddr(0x4000), &mut buf, fetch),
+            Err(MemError::PageFault)
         );
     }
 
