@@ -5020,6 +5020,42 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpshufdXvWvIb => sem_ea::vpshuf(b, 0, d.imm as u8, d, &ea),
         Insn::VpshufhwXvWvIb => sem_ea::vpshuf(b, 1, d.imm as u8, d, &ea),
         Insn::VpshuflwXvWvIb => sem_ea::vpshuf(b, 2, d.imm as u8, d, &ea),
+        Insn::VpshldwXvHvWvIb | Insn::VpshldwXvHvWvIbVl => {
+            sem_ea::eshld::<B, W16>(b, true, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshlddXvHvWvIb | Insn::VpshlddXvHvWvIbVl => {
+            sem_ea::eshld::<B, W32>(b, true, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshldqXvHvWvIb | Insn::VpshldqXvHvWvIbVl => {
+            sem_ea::eshld::<B, W64>(b, true, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshrdwXvHvWvIb | Insn::VpshrdwXvHvWvIbVl => {
+            sem_ea::eshld::<B, W16>(b, false, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshrddXvHvWvIb | Insn::VpshrddXvHvWvIbVl => {
+            sem_ea::eshld::<B, W32>(b, false, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshrdqXvHvWvIb | Insn::VpshrdqXvHvWvIbVl => {
+            sem_ea::eshld::<B, W64>(b, false, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VpshldvwXvHvWvEvex | Insn::VpshldvwXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W16>(b, true, None, d, &ea)
+        }
+        Insn::VpshldvdXvHvWvEvex | Insn::VpshldvdXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W32>(b, true, None, d, &ea)
+        }
+        Insn::VpshldvqXvHvWvEvex | Insn::VpshldvqXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W64>(b, true, None, d, &ea)
+        }
+        Insn::VpshrdvwXvHvWvEvex | Insn::VpshrdvwXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W16>(b, false, None, d, &ea)
+        }
+        Insn::VpshrdvdXvHvWvEvex | Insn::VpshrdvdXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W32>(b, false, None, d, &ea)
+        }
+        Insn::VpshrdvqXvHvWvEvex | Insn::VpshrdvqXvHvWvEvexvl => {
+            sem_ea::eshld::<B, W64>(b, false, None, d, &ea)
+        }
         Insn::VpblendmbXvHvWvEvex | Insn::VpblendmbXvHvWvEvexvl => {
             sem_ea::eblendm::<B, W8>(b, d, &ea)
         }

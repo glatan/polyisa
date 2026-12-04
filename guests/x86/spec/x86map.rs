@@ -4741,6 +4741,35 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
+    // EVEX VPSHLDV/VPSHRDV(0F38.70-73) — 可変ファネルシフト。
+    for (op, w, mn, ed) in [
+        (0x70u8, true, "vpshldvw", 2u8),
+        (0x71, false, "vpshldvd", 4),
+        (0x71, true, "vpshldvq", 8),
+        (0x72, true, "vpshrdvw", 2),
+        (0x73, false, "vpshrdvd", 4),
+        (0x73, true, "vpshrdvq", 8),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = ed;
+            it.bcast = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     // EVEX VPBLENDM(0F38.66=b/w, 64=d/q) — マスクによる要素選択。
     for (op, w, mn, ed) in [
         (0x66u8, false, "vpblendmb", 1u8),
@@ -6308,6 +6337,33 @@ fn build_map_0f3a(m: &mut Model) {
         it.no_mask = true;
         it.when = Pred::Flag("avx10_vpmldsabflydq".to_string());
         items.push(MapItem::Insn(0xDC, it));
+    }
+    // VPSHLD/VPSHRD の imm 形(66.0F3A.70-73)。
+    // 70=shldw・71=shldd/q・72=shrdw・73=shrdd/q。W で d/q を選ぶ。
+    for (op, w, mn) in [
+        (0x70u8, true, "vpshldw"),
+        (0x71, false, "vpshldd"),
+        (0x71, true, "vpshldq"),
+        (0x72, true, "vpshrdw"),
+        (0x73, false, "vpshrdd"),
+        (0x73, true, "vpshrdq"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv_ib{}", if vl { "_vl" } else { "" }),
+                &[RegX, Vv, RmX, ib],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}, {i}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            items.push(MapItem::Insn(op, it));
+        }
     }
     // k シフト(30-33)。幅は opcode ペアと W で決まる:
     // 30/32 が b(W0)/w(W1)、31/33 が d(W0)/q(W1)。pp は 66 固定。

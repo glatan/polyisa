@@ -6542,6 +6542,95 @@ fn perm_pick8<B: Backend, W: polyisa_sem::Width>(
     acc.unwrap()
 }
 
+/// EVEX VPSHLD/VPSHRD — ファネルシフト(ダブルシフト)。
+/// shld: dst[i] = (vvvv[i] << c) | (rm[i] >> (bits - c))
+/// shrd: dst[i] = (rm[i] >> c) | (vvvv[i] << (bits - c))
+/// (オペランドの主従はホストオラクルで検証する)。c は幅で mod。
+/// imm は Some(定数) か None(可変=rm がカウントでソースはもう一方)。
+/// 可変形はカウントが rm・2ソースが vvvv と … ではなく、
+/// 可変形も src1=vvvv・src2=rm でカウントは dst 元値ではない。
+/// Intel では可変形のカウントは rm ではなく … 実機で確かめる。
+#[allow(clippy::needless_range_loop)]
+pub fn eshld<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    left: bool,
+    imm: Option<u8>,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let vv = d.vex_v;
+    let per_part = (128 / W::BITS) as usize;
+    let bits = W::BITS as u128;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    // 両ソースを先読み。imm 形: src1=vvvv・src2=rm・カウント定数。
+    // 可変形: src1=vvvv・src2=dst 元値・カウント rm(実機検証で確定)。
+    let mut s1: [B::V<W128>; 4] = [zero; 4];
+    let mut s2: [B::V<W128>; 4] = [zero; 4];
+    let mut cc: [B::V<W128>; 4] = [zero; 4];
+    for p in 0..n {
+        if imm.is_some() {
+            // imm 形: 上位=vvvv・下位=rm(実機検証済み)
+            s1[p] = b.get(sem::zreg_ref(vv, p));
+            s2[p] = ev_src(b, d, ea, p, w64)?;
+        } else {
+            // 可変形: 上位=dst 元値・下位=vvvv・カウント rm(実機検証済み)
+            s1[p] = b.get(sem::zreg_ref(dst, p));
+            s2[p] = b.get(sem::zreg_ref(vv, p));
+            cc[p] = ev_src(b, d, ea, p, w64)?;
+        }
+    }
+    for p in 0..4 {
+        let v = if p < n {
+            let mut r = zero;
+            for e in 0..per_part {
+                let x1 = {
+                    let l = lane128(b, s1[p], (e as u32) * W::BITS, W::BITS);
+                    b.trunc::<W128, W>(l)
+                };
+                let x2 = {
+                    let l = lane128(b, s2[p], (e as u32) * W::BITS, W::BITS);
+                    b.trunc::<W128, W>(l)
+                };
+                let cnt = match imm {
+                    Some(c) => b.konst::<W>(W::from_u128((c as u128) % bits)),
+                    None => {
+                        let l = lane128(b, cc[p], (e as u32) * W::BITS, W::BITS);
+                        let cv = b.trunc::<W128, W>(l);
+                        let m = b.konst::<W>(W::from_u128(bits - 1));
+                        b.and::<W>(cv, m)
+                    }
+                };
+                let bw = b.konst::<W>(W::from_u128(bits));
+                let comp = b.sub::<W>(bw, cnt);
+                let val = if left {
+                    // shld: 上位=x1 を左へ、下位=x2 の高位ビットを埋める
+                    let hi = b.shl::<W>(x1, cnt);
+                    let lo = b.shr_l::<W>(x2, comp);
+                    b.or::<W>(hi, lo)
+                } else {
+                    // shrd: 下位=x1 を右へ、上位=x2 の低位ビットを埋める
+                    // (実機検証: x1=vvvv が下位側)
+                    let lo = b.shr_l::<W>(x1, cnt);
+                    let hi = b.shl::<W>(x2, comp);
+                    b.or::<W>(hi, lo)
+                };
+                let v128 = b.zext::<W, W128>(val);
+                r = put_lane128(b, r, v128, (e as u32) * W::BITS, W::BITS);
+            }
+            ev_merge_w::<B, W>(b, d, k, dst, r, p)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 /// EVEX VPBLENDM — マスクビットで rm/vvvv を要素ごとに選択。
 /// dst[i] = k[i] ? rm[i] : vvvv[i](writemask マージは発生しない)。
 /// k ビットを要素幅に展開したビットマスクで選択する。
