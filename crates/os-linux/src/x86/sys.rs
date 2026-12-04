@@ -3804,86 +3804,115 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     const MAP_SHARED_BIT: u64 = 0x01;
     let want_shared = file_backed && flags & MAP_SHARED_BIT != 0 && flags & 0x02 == 0;
     let mut backing_file: Option<std::sync::Arc<std::fs::File>> = None;
+    // memfd 等の仮想 fd はホストファイルを持たない。内容は仮想
+    // ストアから mmap 時にスナップショットとして読む（MAP_PRIVATE の
+    // 写し取り意味の近似。MAP_SHARED の書き戻しは効かない）。
+    let memfd_image: Option<Vec<u8>> = if file_backed && fd >= 0 {
+        match sys.fd_target(fd as u32) {
+            Some(t) => match &*t {
+                polyisa_kernel::FdTarget::MemFd(rc) => {
+                    let mf = rc.borrow();
+                    let start = (offset as usize).min(mf.data.len());
+                    let avail = &mf.data[start..];
+                    let mut v = vec![0u8; len as usize];
+                    let take = avail.len().min(len as usize);
+                    v[..take].copy_from_slice(&avail[..take]);
+                    Some(v)
+                }
+                _ => None,
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
     let data: Option<Vec<u8>> = if file_backed {
         if fd < 0 {
             set64(env, Gpr(0), cx.neg(EBADF));
             return Some(TrapOutcome::Handled);
         }
-        let Some(file) = sys.file_ref(fd as u32) else {
-            let err = if sys.fd_valid(fd as u32) {
-                ENODEV
-            } else {
-                EBADF
-            };
-            set64(env, Gpr(0), cx.neg(err));
-            return Some(TrapOutcome::Handled);
-        };
-        let host_file: &std::fs::File = match &file {
-            FileRef::Table(r) => r,
-            FileRef::Std(f) => f,
-        };
-        // fd の生存に依存しない複製ハンドル。MAP_PRIVATE でも
-        // ゲストは mmap 後に fd を close するのが普通なので必要。
-        // ただし try_clone の複製はファイル位置を共有し、lazy fill の
-        // シークがゲスト fd の位置を壊すので、パスが取れるなら独立に
-        // 開き直す。パスが取れない（削除済み等）ときだけ複製に落ちる。
-        backing_file = polyisa_host::fd_path(host_file)
-            .and_then(|p| {
-                // MAP_SHARED は munmap の書き戻しでホストファイルへ
-                // 書くので、開き直しは読み書き両用にする。読み取り
-                // 専用で開くと書き戻しが全部失敗して黙って捨てる
-                // （開けないときは非共有と同じ読み取り専用に落ち、
-                // 書き戻しはやはり効かないがそれは開けないこと自体が
-                // 異常なので、write 権なしの写像として正しい近似）。
-                if want_shared {
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .open(&p)
-                        .ok()
-                        .or_else(|| std::fs::File::open(&p).ok())
-                } else {
-                    std::fs::File::open(&p).ok()
-                }
-            })
-            .or_else(|| host_file.try_clone().ok())
-            .map(std::sync::Arc::new);
-        if backing_file.is_some() {
-            None
+        if let Some(image) = memfd_image {
+            if let Some(agg) = &sys.agg {
+                agg.borrow_mut().mmap_copy_bytes += image.len() as u64;
+            }
+            Some(image)
         } else {
-            let need = len as usize;
-            let mut data = vec![0u8; need];
-            let mut filled = 0usize;
-            while filled < need {
-                let take = (need - filled).min(IO_CHUNK);
-                match polyisa_host::pread(
-                    host_file,
-                    &mut data[filled..filled + take],
-                    offset + filled as u64,
-                ) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        filled += n;
-                        if let Some(agg) = &sys.agg {
-                            agg.borrow_mut().mmap_pread_bytes += n as u64;
+            let Some(file) = sys.file_ref(fd as u32) else {
+                let err = if sys.fd_valid(fd as u32) {
+                    ENODEV
+                } else {
+                    EBADF
+                };
+                set64(env, Gpr(0), cx.neg(err));
+                return Some(TrapOutcome::Handled);
+            };
+            let host_file: &std::fs::File = match &file {
+                FileRef::Table(r) => r,
+                FileRef::Std(f) => f,
+            };
+            // fd の生存に依存しない複製ハンドル。MAP_PRIVATE でも
+            // ゲストは mmap 後に fd を close するのが普通なので必要。
+            // ただし try_clone の複製はファイル位置を共有し、lazy fill の
+            // シークがゲスト fd の位置を壊すので、パスが取れるなら独立に
+            // 開き直す。パスが取れない（削除済み等）ときだけ複製に落ちる。
+            backing_file = polyisa_host::fd_path(host_file)
+                .and_then(|p| {
+                    // MAP_SHARED は munmap の書き戻しでホストファイルへ
+                    // 書くので、開き直しは読み書き両用にする。読み取り
+                    // 専用で開くと書き戻しが全部失敗して黙って捨てる
+                    // （開けないときは非共有と同じ読み取り専用に落ち、
+                    // 書き戻しはやはり効かないがそれは開けないこと自体が
+                    // 異常なので、write 権なしの写像として正しい近似）。
+                    if want_shared {
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&p)
+                            .ok()
+                            .or_else(|| std::fs::File::open(&p).ok())
+                    } else {
+                        std::fs::File::open(&p).ok()
+                    }
+                })
+                .or_else(|| host_file.try_clone().ok())
+                .map(std::sync::Arc::new);
+            if backing_file.is_some() {
+                None
+            } else {
+                let need = len as usize;
+                let mut data = vec![0u8; need];
+                let mut filled = 0usize;
+                while filled < need {
+                    let take = (need - filled).min(IO_CHUNK);
+                    match polyisa_host::pread(
+                        host_file,
+                        &mut data[filled..filled + take],
+                        offset + filled as u64,
+                    ) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            filled += n;
+                            if let Some(agg) = &sys.agg {
+                                agg.borrow_mut().mmap_pread_bytes += n as u64;
+                            }
+                        }
+                        Err(e) => {
+                            set64(
+                                env,
+                                Gpr(0),
+                                cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
+                            );
+                            return Some(TrapOutcome::Handled);
                         }
                     }
-                    Err(e) => {
-                        set64(
-                            env,
-                            Gpr(0),
-                            cx.neg(e.raw_os_error().unwrap_or(EIO as i32) as u32),
-                        );
-                        return Some(TrapOutcome::Handled);
-                    }
                 }
+                data.truncate(filled);
+                if let Some(agg) = &sys.agg {
+                    let mut a = agg.borrow_mut();
+                    a.mmap_copy_bytes += filled as u64;
+                }
+                Some(data)
             }
-            data.truncate(filled);
-            if let Some(agg) = &sys.agg {
-                let mut a = agg.borrow_mut();
-                a.mmap_copy_bytes += filled as u64;
-            }
-            Some(data)
         }
     } else {
         None
