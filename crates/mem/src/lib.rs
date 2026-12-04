@@ -623,6 +623,14 @@ fn tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
 }
 
+/// 診断: POLYISA_MEM_TLBCHK で TLB ヒットのフレーム同一性をページ表と
+/// 照合する(陳腐項目の捕捉用)。
+fn tlb_check() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_MEM_TLBCHK").is_some())
+}
+
 impl Drop for AddressSpace {
     fn drop(&mut self) {
         PAGE_ENTRIES.fetch_sub(self.pages.len() as u64, Ordering::Relaxed);
@@ -938,6 +946,23 @@ impl AddressSpace {
                 match &tlb[idx] {
                     Some(e) if e.tag == no && e.perms.contains(kind_perm) => {
                         TLB_HITS.fetch_add(1, Ordering::Relaxed);
+                        // 診断: 項目のフレームがページ表の現行フレームと
+                        // 同じ実体か照合する。違えば陳腐項目。
+                        if tlb_check() {
+                            let fresh = self
+                                .pages
+                                .get(&no)
+                                .map(|en| en.frame.as_slice().as_ptr() as usize);
+                            let cached = e.frame.as_slice().as_ptr() as usize;
+                            if fresh != Some(cached) {
+                                eprintln!(
+                                    "TLBCHK: stale entry page={:#x} cached={:#x} fresh={:?}",
+                                    addr.0 + off as u64,
+                                    cached,
+                                    fresh
+                                );
+                            }
+                        }
                         buf[off..off + n].copy_from_slice(
                             &e.frame.as_slice()[page_off as usize..page_off as usize + n],
                         );

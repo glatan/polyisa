@@ -826,7 +826,7 @@ impl Jit {
             let r = r.clone();
             return Some(self.exec_ir(b, &r));
         }
-        let ck = t.ckey(b, pc);
+        let ck = if nosec_enabled() { None } else { t.ckey(b, pc) };
         let mut miss = SecFind::NoEntry;
         let sec =
             ck.and_then(
@@ -1346,6 +1346,12 @@ fn chain_budget() -> u64 {
 fn nochain_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOCHAIN").is_some())
+}
+
+/// 診断: POLYISA_JIT_NOSEC で二次キャッシュを止める(陳腐化切り分け用)。
+fn nosec_enabled() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOSEC").is_some())
 }
 
 fn run_verified(

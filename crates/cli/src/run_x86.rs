@@ -22285,6 +22285,9 @@ fn step_x86_jit(
             env.backend.set(sem::eip_ref(), pc as u32);
             env.pc = pc;
             if e.kind == ExceptionKind::Trap {
+                // 診断: 構造 syscall 選択 flush のために syscall 番号を
+                // 事前に捕らえる(終了後は rax は返り値に潰される)。
+                let pre_rax = u64::from(env.backend.get(sem::Gpr(0).state()));
                 match sys.handle_trap(env, e.code as u32) {
                     TrapOutcome::Handled => {
                         // ハンドラが eip を動かさなければ次の命令へ進む。
@@ -22296,6 +22299,32 @@ fn step_x86_jit(
                         // 捨てる。invalidation 欠落の切り分け用。
                         if std::env::var_os("POLYISA_JIT_FLUSH_ALL").is_some() {
                             jit.invalidate();
+                        }
+                        // 診断: 構造 syscall(mmap/mprotect/munmap/brk/mremap/
+                        // madvise/shmat/shmdt)のときだけ捨てる。
+                        if std::env::var_os("POLYISA_JIT_FLUSH_STRUCT").is_some()
+                            && matches!(pre_rax, 9 | 10 | 11 | 12 | 25 | 28 | 30 | 31)
+                        {
+                            jit.invalidate();
+                        }
+                        // 診断: POLYISA_JIT_FLUSH_LIST="12" 等で syscall 番号を
+                        // 指定して選択 flush(二分用)。
+                        {
+                            use std::sync::OnceLock;
+                            static LIST: OnceLock<Vec<u64>> = OnceLock::new();
+                            let list = LIST.get_or_init(|| {
+                                std::env::var("POLYISA_JIT_FLUSH_LIST")
+                                    .ok()
+                                    .map(|v| {
+                                        v.split(',')
+                                            .filter_map(|t| t.trim().parse::<u64>().ok())
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            });
+                            if !list.is_empty() && list.contains(&pre_rax) {
+                                jit.invalidate();
+                            }
                         }
                         Ok(())
                     }
