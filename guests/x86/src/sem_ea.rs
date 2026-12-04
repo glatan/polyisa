@@ -8060,11 +8060,16 @@ pub fn ekmov_st<B: Backend>(
     };
     let v: B::V<W64> = b.get(sem::kref(ksrc));
     if gpr_dst {
-        // r32 宛はゼロ拡張で上位 32 ビットが消える
         let g = decode::reg(d);
-        let v32 = b.trunc::<W64, W32>(v);
-        let v64 = b.zext::<W32, W64>(v32);
-        sem::write64(b, g, v64);
+        if width >= 8 {
+            // kmovq は r64 宛で64ビット全体を書く
+            sem::write64(b, g, v);
+        } else {
+            // r32 宛はゼロ拡張で上位 32 ビットが消える
+            let v32 = b.trunc::<W64, W32>(v);
+            let v64 = b.zext::<W32, W64>(v32);
+            sem::write64(b, g, v64);
+        }
         return Ok(());
     }
     match ea {
@@ -8083,6 +8088,102 @@ pub fn ekmov_st<B: Backend>(
             }
         }
     }
+    Ok(())
+}
+
+/// k マスクの幅マスク(バイト数→ビットマスク)。
+fn kwidth_mask<B: Backend>(b: &mut B, bytes: usize) -> B::V<W64> {
+    let bits = bytes * 8;
+    let m: u128 = if bits >= 64 {
+        u64::MAX as u128
+    } else {
+        ((1u64 << bits) - 1) as u128
+    };
+    b.konst::<W64>(W64::from_u128(m))
+}
+
+/// KSHIFTL/R b/w/d/q。dst=(modrm>>3)&7、src=modrm&7、imm8 はシフト量。
+/// 狭い幅では上位がゼロになる(マスクして書く)。
+pub fn ekshift<B: Backend>(
+    b: &mut B,
+    right: bool,
+    width: usize,
+    d: &MapDec,
+) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let ksrc = d.modrm & 7;
+    let x = b.get(sem::kref(ksrc));
+    // 狭い幅では入力もその幅だけが意味を持つ。上位ビットは
+    // シフトに参加しない(kshiftrd の 64 ビット k 値での検証済み)。
+    let wmask = kwidth_mask(b, width);
+    let xw = b.and::<W64>(x, wmask);
+    let sh = b.konst::<W64>(W64::from_u128((d.imm as u8) as u128));
+    let v = if right {
+        b.shr_l::<W64>(xw, sh)
+    } else {
+        b.shl::<W64>(xw, sh)
+    };
+    let masked = b.and::<W64>(v, wmask);
+    b.set(sem::kref(kdst), masked);
+    Ok(())
+}
+
+/// k 2項論理/加算。dst=reg、src1=vvvv、src2=rm。
+/// op: 0=and 1=andn 2=or 3=xnor 4=xor 5=add
+pub fn eklogic<B: Backend>(b: &mut B, op: u8, width: usize, d: &MapDec) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let s1 = d.vex_v & 7;
+    let s2 = d.modrm & 7;
+    let x = b.get(sem::kref(s1));
+    let y = b.get(sem::kref(s2));
+    let r = match op {
+        0 => b.and::<W64>(x, y),
+        1 => {
+            let nx = b.not::<W64>(x);
+            b.and::<W64>(nx, y)
+        }
+        2 => b.or::<W64>(x, y),
+        3 => {
+            let xr = b.xor::<W64>(x, y);
+            b.not::<W64>(xr)
+        }
+        4 => b.xor::<W64>(x, y),
+        _ => b.add::<W64>(x, y),
+    };
+    let mask = kwidth_mask(b, width);
+    let masked = b.and::<W64>(r, mask);
+    b.set(sem::kref(kdst), masked);
+    Ok(())
+}
+
+/// KNOT — dst = ~src を幅でマスク。
+pub fn eknot<B: Backend>(b: &mut B, width: usize, d: &MapDec) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let ksrc = d.modrm & 7;
+    let x = b.get(sem::kref(ksrc));
+    let nx = b.not::<W64>(x);
+    let mask = kwidth_mask(b, width);
+    let masked = b.and::<W64>(nx, mask);
+    b.set(sem::kref(kdst), masked);
+    Ok(())
+}
+
+/// KUNPCK — 低位半分同士の連結。bw: dst[7:0]=src2[7:0], dst[15:8]=src1[7:0]。
+/// wd: dst[15:0]=src2[15:0], dst[31:16]=src1[15:0]。dq も同様。
+pub fn ekunpck<B: Backend>(b: &mut B, half: usize, d: &MapDec) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let s1 = d.vex_v & 7;
+    let s2 = d.modrm & 7;
+    let x = b.get(sem::kref(s1));
+    let y = b.get(sem::kref(s2));
+    let hbits = (half * 8) as u32;
+    let hm = kwidth_mask(b, half);
+    let xlo = b.and::<W64>(x, hm);
+    let ylo = b.and::<W64>(y, hm);
+    let sh = b.konst::<W64>(W64::from_u128(hbits as u128));
+    let xhi = b.shl::<W64>(xlo, sh);
+    let r = b.or::<W64>(xhi, ylo);
+    b.set(sem::kref(kdst), r);
     Ok(())
 }
 

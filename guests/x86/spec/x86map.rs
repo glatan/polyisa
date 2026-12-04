@@ -2083,6 +2083,73 @@ pub fn build_maps(m: &mut Model) {
     }
     // データ移動のロード（10）/ストア（11）。整列なし形のみ
     // （VMOVAPS/VMOVAPD は B1b）。vvvv は未使用。
+    // k 論理演算(2項) — 0F マップ。vvvv が第1ソース。
+    // アセンブラ実測では L=1 でエンコードされる(c5 ec 41 等)。
+    // L はベクタ長ではなく事実上オペコードの一部。
+    for (op, mn) in [
+        (0x41u8, "kand"),
+        (0x42, "kandn"),
+        (0x45, "kor"),
+        (0x46, "kxnor"),
+        (0x47, "kxor"),
+        (0x4A, "kadd"),
+    ] {
+        for (sel, w, width) in [
+            (PfxSel::Plain, false, "w"),
+            (PfxSel::P66, false, "b"),
+            (PfxSel::Plain, true, "q"),
+            (PfxSel::P66, true, "d"),
+        ] {
+            let mut it = vmx(
+                &format!("{mn}{width}_kq_kq_kq"),
+                &[RegX, Vv, RmX],
+                sel,
+                L1,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            m0f.push(MapItem::Insn(op, it));
+        }
+    }
+    // knot(単項) — dst=reg、src=rm。
+    for (sel, w, width) in [
+        (PfxSel::Plain, false, "w"),
+        (PfxSel::P66, false, "b"),
+        (PfxSel::Plain, true, "q"),
+        (PfxSel::P66, true, "d"),
+    ] {
+        let mut it = vmx(
+            &format!("knot{width}_kq_kq"),
+            &[RegX, RmX],
+            sel,
+            L0,
+            false,
+            "{op} {x}, {w}",
+            "alu",
+        );
+        it.wsel = Some(w);
+        m0f.push(MapItem::Insn(0x44, it));
+    }
+    // kunpck — bw=(66,W0) wd=(NP,W0) dq=(NP,W1)。
+    for (sel, w, mn) in [
+        (PfxSel::P66, false, "kunpckbw"),
+        (PfxSel::Plain, false, "kunpckwd"),
+        (PfxSel::Plain, true, "kunpckdq"),
+    ] {
+        let mut it = vmx(
+            &format!("{mn}_kq_kq_kq"),
+            &[RegX, Vv, RmX],
+            sel,
+            L1,
+            false,
+            "{op} {x}, {h}, {w}",
+            "alu",
+        );
+        it.wsel = Some(w);
+        m0f.push(MapItem::Insn(0x4B, it));
+    }
     for (sel, mn) in [(PfxSel::Plain, "vmovups"), (PfxSel::P66, "vmovupd")] {
         m0f.push(MapItem::Insn(
             0x10,
@@ -5969,7 +6036,6 @@ fn build_map_0f3a(m: &mut Model) {
             } else {
                 1
             };
-            it.no_mask = true;
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -6046,6 +6112,33 @@ fn build_map_0f3a(m: &mut Model) {
         it.no_mask = true;
         it.when = Pred::Flag("avx10_vpmldsabflydq".to_string());
         items.push(MapItem::Insn(0xDC, it));
+    }
+    // k シフト(30-33)。幅は opcode ペアと W で決まる:
+    // 30/32 が b(W0)/w(W1)、31/33 が d(W0)/q(W1)。pp は 66 固定。
+    for (op, right, pair) in [
+        (0x30u8, true, false),
+        (0x31, true, true),
+        (0x32, false, false),
+        (0x33, false, true),
+    ] {
+        for (w, sfx) in if pair {
+            [(false, "d"), (true, "q")]
+        } else {
+            [(false, "b"), (true, "w")]
+        } {
+            let dir = if right { "r" } else { "l" };
+            let mut it = vmx(
+                &format!("kshift{dir}{sfx}_kq_kq_ib"),
+                &[RegX, RmX, ib],
+                PfxSel::P66,
+                VexL::L0,
+                false,
+                "{op} {i}, {w}, {x}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            items.push(MapItem::Insn(op, it));
+        }
     }
     m.maps.push(MapDecl {
         name: "map_0f3a".to_string(),
