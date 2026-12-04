@@ -323,7 +323,7 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let steps = std::env::var("EMU_STEPS").unwrap_or_else(|_| "4000000000000".to_string());
     // ビルドに使う cpu 指定は MATRIX_BUILD_CPU で上書きできる(切り分け用)。
     let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| level.emu_cpu.to_string());
-    println!("matrix: {cell}: emu ビルド開始(暫定縮退策 FLUSH_STRUCT 付き)");
+    println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
     let mut cmd = std::process::Command::new(&cli);
     cmd.arg("run")
@@ -354,9 +354,6 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             "json",
         ])
         .current_dir(&root)
-        // 縮退策: 根治(S1)まで構造 syscall で flush する。cli のホスト側
-        // env として渡す。
-        .env("POLYISA_JIT_FLUSH_STRUCT", "1")
         .env("POLYISA_JIT", "1")
         .env("POLYISA_X86_STEPS", &steps)
         .stdout(std::process::Stdio::from(log))
