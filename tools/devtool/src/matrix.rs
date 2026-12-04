@@ -47,17 +47,17 @@ fn level_of(name: &str) -> Option<Level> {
         "v2" => Level {
             name: "v2",
             target_cpu: "x86-64-v2",
-            emu_cpu: Box::leak(format!("x86:{v2}").into_boxed_str()),
+            emu_cpu: Box::leak(format!("x86:,{v2}").into_boxed_str()),
         },
         "v3" => Level {
             name: "v3",
             target_cpu: "x86-64-v3",
-            emu_cpu: Box::leak(format!("x86:{v2},{v3f}").into_boxed_str()),
+            emu_cpu: Box::leak(format!("x86:,{v2},{v3f}").into_boxed_str()),
         },
         "v4" => Level {
             name: "v4",
             target_cpu: "x86-64-v4",
-            emu_cpu: Box::leak(format!("x86:{v2},{v3f},{v4f}").into_boxed_str()),
+            emu_cpu: Box::leak(format!("x86:,{v2},{v3f},{v4f}").into_boxed_str()),
         },
         _ => return None,
     })
@@ -323,7 +323,12 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     };
     let steps = std::env::var("EMU_STEPS").unwrap_or_else(|_| "4000000000000".to_string());
     // ビルドに使う cpu 指定は MATRIX_BUILD_CPU で上書きできる(切り分け用)。
-    let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| level.emu_cpu.to_string());
+    // 既定は v3 相当: toolchain(cargo/rustc)自体が cpu 分散で AVX/AVX2 を
+    // 使うため、成果物レベルに関わらず v1/v2 相当の spec では toolchain が
+    // 動かない。成果物の ISA レベルは RUSTFLAGS が保証するので emu spec は
+    // これでよい。avx512 は decode 未実装なので v4 にはできない。
+    let v3spec = level_of("v3").expect("v3 は常にある").emu_cpu;
+    let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| v3spec.to_string());
     println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
     let mut cmd = std::process::Command::new(&cli);
