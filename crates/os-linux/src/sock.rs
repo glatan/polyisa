@@ -875,10 +875,15 @@ pub fn sys_getsockopt(
             // SO_ERROR の値はホスト errno。generic 経由で ABI の
             // errno 空間へ写してからゲストへ書く。
             let out = if level as i32 == 1 && host_name == 4 {
-                let g = host_errno(&std::io::Error::from_raw_os_error(
-                    i32::try_from(v).unwrap_or(-1),
-                ));
-                u64::from((abi.errno)(g))
+                if v == 0 {
+                    // 接続成功。0 は errno ではないので変換を通すと壊れる。
+                    0
+                } else {
+                    let g = host_errno(&std::io::Error::from_raw_os_error(
+                        i32::try_from(v).unwrap_or(-1),
+                    ));
+                    u64::from((abi.errno)(g))
+                }
             } else {
                 v as u64
             };
