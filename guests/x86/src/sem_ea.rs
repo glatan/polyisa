@@ -6422,6 +6422,295 @@ fn pvshift_val<B: Backend, W: polyisa_sem::Width>(
     acc
 }
 
+/// 動的インデックスでのテーブル参照。flat_idx(0..total) 番目の
+/// 要素を parts 配列(各 128 ビット)から選ぶ。mux の線形スキャン。
+fn perm_pick<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    idx64: B::V<W64>,
+    parts: &[B::V<W128>; 4],
+    total: usize,
+) -> B::V<W> {
+    let per_part = (128 / W::BITS) as usize;
+    let mut acc: Option<B::V<W>> = None;
+    for c in 0..total {
+        let cc = b.konst::<W64>(W64::from_u128(c as u128));
+        let eq = b.cmp::<W64>(polyisa_sem::Cmp::Eq, idx64, cc);
+        let cand = perm_elem_read::<B, W>(b, parts[c / per_part], (c % per_part) as u32);
+        acc = Some(match acc {
+            None => {
+                // 最初の候補: eq なら cand、そうでなければ 0
+                let z = b.konst::<W>(W::from_u128(0));
+                b.select::<W>(eq, cand, z)
+            }
+            Some(prev) => b.select::<W>(eq, cand, prev),
+        });
+    }
+    acc.unwrap()
+}
+
+/// parts[p] の e 番目の要素を読む。
+fn perm_elem_read<B: Backend, W: polyisa_sem::Width>(b: &mut B, v: B::V<W128>, e: u32) -> B::V<W> {
+    let l = lane128(b, v, e * W::BITS, W::BITS);
+    b.trunc::<W128, W>(l)
+}
+
+/// EVEX VPERMI2/VPERMT2 — 2ソーステーブルの permute。
+/// i2: インデックスは dst 元値、テーブルは concat(vvvv, rm)。
+/// t2: インデックスは rm、テーブルは concat(dst 元値, vvvv)。
+#[allow(clippy::needless_range_loop)]
+pub fn eperm2<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    tform: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let per_part = (128 / W::BITS) as usize;
+    let total = 2 * n * per_part;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    // 3入力を全部先読み(dst エイリアス対策 — 全て読んでから書く)
+    let mut dorig: [B::V<W128>; 4] = [zero; 4];
+    let mut s1: [B::V<W128>; 4] = [zero; 4];
+    let mut s2: [B::V<W128>; 4] = [zero; 4];
+    for p in 0..n {
+        dorig[p] = b.get(sem::zreg_ref(dst, p));
+        s1[p] = b.get(sem::zreg_ref(src1, p));
+        s2[p] = ev_src(b, d, ea, p, w64)?;
+    }
+    // テーブルとインデックスの配置を形式で分ける。
+    // t2: idx=vvvv・テーブル=concat(dst 元値, rm) — 実機で検証済み。
+    // i2: idx=dst 元値・テーブル=concat(vvvv, rm)。
+    let (lo, hi, idxv) = if tform {
+        (dorig, s2, s1)
+    } else {
+        (s1, s2, dorig)
+    };
+    // テーブルを 2n part の配列に並べる: idx < n*per_part は lo、以上は hi
+    let mut tbl: [B::V<W128>; 8] = [zero; 8];
+    for (p, (lv, hv)) in lo.iter().zip(hi.iter()).enumerate().take(n) {
+        tbl[p] = *lv;
+        tbl[n + p] = *hv;
+    }
+    for p in 0..4 {
+        let v = if p < n {
+            let mut r = zero;
+            for e in 0..per_part {
+                let il = lane128(b, idxv[p], (e as u32) * W::BITS, W::BITS);
+                let iw64 = b.trunc::<W128, W64>(il);
+                let mask64 = b.konst::<W64>(W64::from_u128((total - 1) as u128));
+                let sel64 = b.and::<W64>(iw64, mask64);
+                // 8 part 版の perm_pick — 線形スキャン
+                let picked = perm_pick8::<B, W>(b, sel64, &tbl, total);
+                let p128 = b.zext::<W, W128>(picked);
+                r = put_lane128(b, r, p128, (e as u32) * W::BITS, W::BITS);
+            }
+            ev_merge_w::<B, W>(b, d, k, dst, r, p)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
+/// 8 part テーブル版の perm_pick。
+fn perm_pick8<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    idx64: B::V<W64>,
+    parts: &[B::V<W128>; 8],
+    total: usize,
+) -> B::V<W> {
+    let per_part = (128 / W::BITS) as usize;
+    let mut acc: Option<B::V<W>> = None;
+    for c in 0..total {
+        let cc = b.konst::<W64>(W64::from_u128(c as u128));
+        let eq = b.cmp::<W64>(polyisa_sem::Cmp::Eq, idx64, cc);
+        let cand = perm_elem_read::<B, W>(b, parts[c / per_part], (c % per_part) as u32);
+        acc = Some(match acc {
+            None => {
+                let z = b.konst::<W>(W::from_u128(0));
+                b.select::<W>(eq, cand, z)
+            }
+            Some(prev) => b.select::<W>(eq, cand, prev),
+        });
+    }
+    acc.unwrap()
+}
+
+/// EVEX VPERMW/VPERMB — 単一テーブルの全幅 permute。
+/// インデックスは src1(vvvv)、テーブルは src2(rm)。幅は全ベクタにまたがる。
+#[allow(clippy::needless_range_loop)]
+pub fn eperm<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let per_part = (128 / W::BITS) as usize;
+    let total = n * per_part;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    // テーブルとインデックスの全 part を先に読む(dst==src エイリアス対策)
+    let mut tbl: [B::V<W128>; 4] = [zero; 4];
+    let mut idx: [B::V<W128>; 4] = [zero; 4];
+    for p in 0..n {
+        idx[p] = b.get(sem::zreg_ref(src1, p));
+        tbl[p] = ev_src(b, d, ea, p, w64)?;
+    }
+    for p in 0..4 {
+        let v = if p < n {
+            let mut r = zero;
+            for e in 0..per_part {
+                let il = lane128(b, idx[p], (e as u32) * W::BITS, W::BITS);
+                // インデックス値は小さい(63 以下)ので W64 への trunc で
+                // 要素幅によらず取り出せる。有効ビットは log2(total)。
+                let iw64 = b.trunc::<W128, W64>(il);
+                let mask64 = b.konst::<W64>(W64::from_u128((total - 1) as u128));
+                let sel64 = b.and::<W64>(iw64, mask64);
+                let picked = perm_pick::<B, W>(b, sel64, &tbl, total);
+                let p128 = b.zext::<W, W128>(picked);
+                r = put_lane128(b, r, p128, (e as u32) * W::BITS, W::BITS);
+            }
+            ev_merge_w::<B, W>(b, d, k, dst, r, p)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
+/// 要素幅 W 粒度のマージ。ev_merge は 32/64 固定なので汎用版。
+fn ev_merge_w<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    d: &MapDec,
+    k: B::V<W64>,
+    dst: u8,
+    r: B::V<W128>,
+    p: usize,
+) -> B::V<W128> {
+    if d.evex_aaa == 0 {
+        return r;
+    }
+    let m = ev_kmask128w(b, k, p, W::BITS);
+    let keep = if d.evex_z {
+        b.konst::<W128>(W128::from_u128(0))
+    } else {
+        b.get(sem::zreg_ref(dst, p))
+    };
+    let masked = b.and::<W128>(r, m);
+    let nm = b.not::<W128>(m);
+    let kept = b.and::<W128>(keep, nm);
+    b.or::<W128>(masked, kept)
+}
+
+/// EVEX VPSHUFB — 128 ビットレーン内のバイトシャッフル。
+/// マスク粒度はバイト。
+pub fn eshufb<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let x = b.get(sem::zreg_ref(src1, p));
+            let y = ev_src(b, d, ea, p, false)?;
+            let r = pshufb_val(b, x, y);
+            ev_merge8(b, d, k, dst, r, p)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
+/// 要素幅 ebits 粒度のマスク展開。k のビット p*nelem+e が要素 e を制御。
+fn ev_kmask128w<B: Backend>(b: &mut B, k: B::V<W64>, p: usize, ebits: u32) -> B::V<W128> {
+    let nelem = (128 / ebits) as usize;
+    let z64 = b.konst::<W64>(W64::from_u128(0));
+    let eones = b.konst::<W64>(W64::from_u128(if ebits >= 64 {
+        u64::MAX as u128
+    } else {
+        (1u64 << ebits) as u128 - 1
+    }));
+    let mut m = b.konst::<W128>(W128::from_u128(0));
+    for e in 0..nelem {
+        let bit = ev_kbit(b, k, p * nelem + e);
+        let m64 = b.sub::<W64>(z64, bit);
+        let m64 = b.and::<W64>(m64, eones);
+        let m128 = b.zext::<W64, W128>(m64);
+        let sh = b.konst::<W128>(W128::from_u128((e as u32 * ebits) as u128));
+        let m128 = b.shl::<W128>(m128, sh);
+        m = b.or::<W128>(m, m128);
+    }
+    m
+}
+
+/// バイト粒度のマスクマージ。k のビット idx が要素 idx を制御する。
+fn ev_merge8<B: Backend>(
+    b: &mut B,
+    d: &MapDec,
+    k: B::V<W64>,
+    dst: u8,
+    r: B::V<W128>,
+    p: usize,
+) -> B::V<W128> {
+    if d.evex_aaa == 0 {
+        return r;
+    }
+    let m = ev_kmask128w(b, k, p, 8);
+    let keep = if d.evex_z {
+        b.konst::<W128>(W128::from_u128(0))
+    } else {
+        b.get(sem::zreg_ref(dst, p))
+    };
+    let masked = b.and::<W128>(r, m);
+    let nm = b.not::<W128>(m);
+    let kept = b.and::<W128>(keep, nm);
+    b.or::<W128>(masked, kept)
+}
+
+/// EVEX の可変シフト(VPSLLV/PSRLV/PSRAV の w/d/q)。レーンごとに
+/// 第2ソースのシフト量で動かす。マスク粒度は要素幅。
+pub fn eshiftv<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    dir: Psh,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let x = b.get(sem::zreg_ref(src1, p));
+            let y = ev_src(b, d, ea, p, w64)?;
+            let r = pvshift_val::<B, W>(b, dir, x, y);
+            ev_merge(b, d, k, dst, r, p, w64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 /// VPSLLVD/VPSLLVQ/VPSRLVD/VPSRLVQ/VPSRAVD。
 pub fn vpshiftv<B: Backend, W: polyisa_sem::Width>(
     b: &mut B,

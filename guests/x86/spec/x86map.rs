@@ -4717,6 +4717,125 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
+    // EVEX VPERMW/VPERMB(0F38.8D)。全幅 permute。
+    for (op, w, mn, ed) in [(0x8Du8, true, "vpermw", 2u8), (0x8D, false, "vpermb", 1)] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = ed;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
+    // EVEX VPERMI2/VPERMT2(0F38.75/7D) — 2ソーステーブル permute。
+    for (op, w, mn, ed) in [
+        (0x75u8, true, "vpermi2w", 2u8),
+        (0x75, false, "vpermi2b", 1),
+        (0x7D, true, "vpermt2w", 3),
+        (0x7D, false, "vpermt2b", 3),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = ed;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
+    // EVEX VPSHUFB(0F38.00 W0)。VEX 形と同名で dispatch 共有。
+    for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+        let sfx = if vl { "_evexvl" } else { "_evex" };
+        let mut it = ex(
+            &format!("vpshufb_xv_hv_wv{sfx}"),
+            &[RegX, Vv, RmX],
+            PfxSel::P66,
+            ll,
+            false,
+            "{op} {x}, {h}, {w}",
+            "alu",
+        );
+        it.wsel = Some(false);
+        it.edisp = 1;
+        if vl {
+            it.when = Pred::Flag("avx512vl".to_string());
+        }
+        v.push(MapItem::Insn(0x00, it));
+    }
+    // EVEX 可変シフト(0F38 10/11/12 w 系は AVX512BW の EVEX 専用、
+    // d/q 系は VEX 形と同名で dispatch を共有)。
+    for (op, mn, w, _bw) in [
+        (0x10u8, "vpsrlvw", true, true),
+        (0x11, "vpsravw", true, true),
+        (0x12, "vpsllvw", true, true),
+        (0x45, "vpsrlvd", false, false),
+        (0x46, "vpsravd", false, false),
+        (0x47, "vpsllvd", false, false),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = if w { 2 } else { 4 };
+            it.bcast = !w;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
+    // d/q の q 形(vpsrlvq/vpsllvq) — W1。
+    for op in [0x45u8, 0x47] {
+        let mn = if op == 0x45 { "vpsrlvq" } else { "vpsllvq" };
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(true);
+            it.edisp = 8;
+            it.bcast = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     for (op, sel, mn) in [
         (0x45u8, PfxSel::P66, "vpsrlvq"),
         (0x47, PfxSel::P66, "vpsllvq"),

@@ -4889,6 +4889,30 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpsllwXvHvWv => sem_ea::vpshift::<B, W16>(b, sem_ea::Psh::L, d, &ea),
         Insn::VpslldXvHvWv => sem_ea::vpshift::<B, W32>(b, sem_ea::Psh::L, d, &ea),
         Insn::VpsllqXvHvWv => sem_ea::vpshift::<B, W64>(b, sem_ea::Psh::L, d, &ea),
+        Insn::VpsrlvwXvHvWvEvex | Insn::VpsrlvwXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W16>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsravwXvHvWvEvex | Insn::VpsravwXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W16>(b, sem_ea::Psh::A, d, &ea)
+        }
+        Insn::VpsllvwXvHvWvEvex | Insn::VpsllvwXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W16>(b, sem_ea::Psh::L, d, &ea)
+        }
+        Insn::VpsrlvdXvHvWvEvex | Insn::VpsrlvdXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W32>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsravdXvHvWvEvex | Insn::VpsravdXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W32>(b, sem_ea::Psh::A, d, &ea)
+        }
+        Insn::VpsllvdXvHvWvEvex | Insn::VpsllvdXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W32>(b, sem_ea::Psh::L, d, &ea)
+        }
+        Insn::VpsrlvqXvHvWvEvex | Insn::VpsrlvqXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W64>(b, sem_ea::Psh::R, d, &ea)
+        }
+        Insn::VpsllvqXvHvWvEvex | Insn::VpsllvqXvHvWvEvexvl => {
+            sem_ea::eshiftv::<B, W64>(b, sem_ea::Psh::L, d, &ea)
+        }
         Insn::VpsllvdXvHvWv => sem_ea::vpshiftv::<B, W32>(b, sem_ea::Psh::L, d, &ea),
         Insn::VpsllvqXvHvWv => sem_ea::vpshiftv::<B, W64>(b, sem_ea::Psh::L, d, &ea),
         Insn::VpsrlvdXvHvWv => sem_ea::vpshiftv::<B, W32>(b, sem_ea::Psh::R, d, &ea),
@@ -4996,6 +5020,21 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpshufdXvWvIb => sem_ea::vpshuf(b, 0, d.imm as u8, d, &ea),
         Insn::VpshufhwXvWvIb => sem_ea::vpshuf(b, 1, d.imm as u8, d, &ea),
         Insn::VpshuflwXvWvIb => sem_ea::vpshuf(b, 2, d.imm as u8, d, &ea),
+        Insn::Vpermi2wXvHvWvEvex | Insn::Vpermi2wXvHvWvEvexvl => {
+            sem_ea::eperm2::<B, W16>(b, false, d, &ea)
+        }
+        Insn::Vpermi2bXvHvWvEvex | Insn::Vpermi2bXvHvWvEvexvl => {
+            sem_ea::eperm2::<B, W8>(b, false, d, &ea)
+        }
+        Insn::Vpermt2wXvHvWvEvex | Insn::Vpermt2wXvHvWvEvexvl => {
+            sem_ea::eperm2::<B, W16>(b, true, d, &ea)
+        }
+        Insn::Vpermt2bXvHvWvEvex | Insn::Vpermt2bXvHvWvEvexvl => {
+            sem_ea::eperm2::<B, W8>(b, true, d, &ea)
+        }
+        Insn::VpermwXvHvWvEvex | Insn::VpermwXvHvWvEvexvl => sem_ea::eperm::<B, W16>(b, d, &ea),
+        Insn::VpermbXvHvWvEvex | Insn::VpermbXvHvWvEvexvl => sem_ea::eperm::<B, W8>(b, d, &ea),
+        Insn::VpshufbXvHvWvEvex | Insn::VpshufbXvHvWvEvexvl => sem_ea::eshufb(b, d, &ea),
         Insn::VpshufbXvHvWv => sem_ea::vpshufb(b, d, &ea),
         Insn::VunpcklpsXvHvWv => sem_ea::vpunpck(b, 32, false, d, &ea),
         Insn::VunpckhpsXvHvWv => sem_ea::vpunpck(b, 32, true, d, &ea),
