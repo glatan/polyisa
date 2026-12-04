@@ -407,8 +407,12 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
     }
     let root = crate::workspace_root();
     let mdir = matrix_dir(&root);
-    // a: ref ツリー(host ビルド済み)を使う。c: emu ビルドツリー(未実装側)。
-    let target = mdir.join(format!("target-ref-{}", level.name));
+    // a: ref ツリー(host ビルド済み)。c: emu ビルドツリー(b セルの成果物)。
+    let target = if kind == 'c' {
+        mdir.join(format!("target-emu-b-{}", level.name))
+    } else {
+        mdir.join(format!("target-ref-{}", level.name))
+    };
     if !target.exists() {
         eprintln!(
             "matrix: {} がない(matrix:ref {} を先に)",
