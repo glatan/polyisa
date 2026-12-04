@@ -198,8 +198,8 @@ tasks:
   test:emulated:shard:
     desc: "ホストビルド済みテストバイナリをエミュレーション内で分割実行する"
     cmds:
-      - cargo test --workspace --no-run
-      - 'tools/selftest/shard-run.sh .testdata/emu-shards "{{.JOBS}}"'
+      - cargo build --release -p polyisa-cli
+      - 'cargo run -q -p polyisa-devtool -- selftest:shard .testdata/emu-shards "{{.JOBS}}"'
 
   test:emulated:report:
     desc: "エミュレーション結果とネイティブ基準値のテスト件数差分を報告する"

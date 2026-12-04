@@ -623,7 +623,6 @@ fn tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
 }
 
-
 impl Drop for AddressSpace {
     fn drop(&mut self) {
         PAGE_ENTRIES.fetch_sub(self.pages.len() as u64, Ordering::Relaxed);

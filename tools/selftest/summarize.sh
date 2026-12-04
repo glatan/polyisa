@@ -1,5 +1,5 @@
 #!/bin/bash
-# shard-run の出力ディレクトリを集計し、ネイティブ基準結果との対称性を報告する。
+# devtool selftest:shard の出力ディレクトリを集計し、ネイティブ基準結果との対称性を報告する。
 # 使い方: summarize.sh <shard-outdir> [native-log]
 set -u
 if [ $# -lt 1 ] || [ -z "${1:-}" ]; then

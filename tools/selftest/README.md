@@ -7,11 +7,12 @@ x86-64 ホスト上で、polyisa 自身の `cargo test` やテストバイナリ
 | ファイル | 役割 |
 |---|---|
 | `run-emulated.sh` | 指定コマンドをリリース版 `polyisa-cli`（JIT 有効）配下で実行し、標準出力・ログを保存する |
-| `shard-run.sh` | ホストで事前ビルドした全ワークスペースのテストバイナリを、エミュレーション内で並列分割実行する |
-| `summarize.sh` | `shard-run.sh` の出力ディレクトリと基準ファイルをまとめて集計し、エラーや差分を報告する |
+| `summarize.sh` | `devtool selftest:shard` の出力ディレクトリと基準ファイルをまとめて集計し、エラーや差分を報告する |
 | `prebuild-rv-tests.sh` | RISC-V 向けテストアーティファクトを事前ビルドする補助スクリプト |
 
 ネイティブ基準結果とエミュレーション実行結果の比較（件数・成否の対称性の検証）は `devtool selftest:compare` が担う（かつての `compare.py` から移行した）。`summarize.sh` と `test:emulated:report` の内部でもこれが呼ばれる。
+
+テストバイナリの列挙・並列分割実行は `devtool selftest:shard` が担う（かつての `shard-run.sh` から移行した）。列挙は cargo の compiler-artifact json を正とし、メモリ量に応じた並列数上限・`.rc` 済みバイナリの再開スキップ・バイナリごとの TMPDIR 隔離を備える。
 
 ## `Taskfile.yml` からの実行
 
