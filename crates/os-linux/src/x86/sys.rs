@@ -139,6 +139,10 @@ pub struct Linux {
     std_is_stdin: [bool; 3],
     /// 標準 fd の閉鎖状態。初期 (stdio 接続) は false。close で true になる。
     std_closed: [bool; 3],
+    /// dup(1)/dup(2) で確保した表 fd の写し先。(表 fd, 元の std 番号)。
+    /// std io は表に乗らないので、写しは書き込みを write_stdio へ
+    /// 受け流す印だけを持つ。
+    std_mirror: Vec<(u32, u8)>,
     /// ファイル作成マスク。umask で更新する。初期値は 022.
     umask: u32,
     /// personality。初期値は PER_LINUX (0)。実行形式は変えない。
@@ -1304,6 +1308,7 @@ impl Linux {
             }),
             std_is_stdin: self.std_is_stdin,
             std_closed: self.std_closed,
+            std_mirror: self.std_mirror.clone(),
             umask: self.umask,
             personality: self.personality,
             ioprio: self.ioprio,
@@ -3321,6 +3326,7 @@ fn fd_write_other(
 fn sys_close(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // 標準 fd の close も成功させる。uniq は stdin を閉じて開き直す。
     let fd = get64(env, cx.r_a) as u32;
+    sys.std_mirror.retain(|(f, _)| *f != fd);
     Some(if sys.close_fd(fd) {
         set64(env, Gpr(0), 0);
         TrapOutcome::Handled
@@ -3340,6 +3346,34 @@ fn sys_write(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     // dup2(0,n) で stdin を指す fd への write は EBADF（O_RDONLY）。
     if fd < 3 && sys.std_is_stdin[fd as usize] {
         set64(env, Gpr(0), cx.neg(EBADF));
+        return Some(TrapOutcome::Handled);
+    }
+    let mirror_as = sys
+        .std_mirror
+        .iter()
+        .find(|(f, _)| *f == fd)
+        .map(|(_, s)| *s);
+    if let Some(orig) = mirror_as {
+        let mut done = 0u64;
+        let mut chunk = vec![0u8; IO_CHUNK];
+        while left > 0 {
+            let take = left.min(IO_CHUNK as u64) as usize;
+            if env
+                .backend
+                .mem
+                .read(VirtAddr(buf + done), &mut chunk[..take], data_access())
+                .is_err()
+            {
+                return Some(TrapOutcome::Unimplemented);
+            }
+            let n = sys.write_stdio(u32::from(orig), &chunk[..take]);
+            done += n as u64;
+            left -= n as u64;
+            if n < take {
+                break;
+            }
+        }
+        set64(env, Gpr(0), done);
         return Some(TrapOutcome::Handled);
     }
     if (fd == 1 || fd == 2) && sys.std_targets[fd as usize].is_none() {
@@ -8069,7 +8103,12 @@ fn sys_dup(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcom
         return Some(TrapOutcome::Handled);
     }
     if oldfd == 1 || oldfd == 2 {
-        set64(env, Gpr(0), oldfd as u64);
+        // std io は fd 表に乗らないので、Reserved を置いて番号だけを
+        // 確保し、写しだという印を std_mirror に持つ。書き込みは
+        // sys_write が write_stdio へ受け流す。
+        let fd = sys.alloc_target(polyisa_kernel::FdTarget::Reserved);
+        sys.std_mirror.push((fd, oldfd as u8));
+        set64(env, Gpr(0), fd as u64);
         return Some(TrapOutcome::Handled);
     }
     set64(env, Gpr(0), cx.neg(EBADF));
@@ -8088,6 +8127,23 @@ fn sys_dup2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         return Some(TrapOutcome::Handled);
     }
     if oldfd == newfd {
+        set64(env, Gpr(0), newfd as u64);
+        return Some(TrapOutcome::Handled);
+    }
+    // dup(1)/dup(2) の写し(Reserved+mirror)からの dup2。救い出した
+    // 番号へ戻す定形は std_targets を外して素の stdio に復元する。
+    if let Some((_, orig)) = sys.std_mirror.iter().find(|(f, _)| *f == oldfd).copied()
+        && newfd < 3
+        && u32::from(orig) == newfd
+    {
+        sys.std_targets[newfd as usize] = None;
+        sys.std_closed[newfd as usize] = false;
+        sys.std_is_stdin[newfd as usize] = false;
+        if newfd == 1 {
+            sys.stdout_is_stderr = false;
+        } else if newfd == 2 {
+            sys.stderr_is_stdout = false;
+        }
         set64(env, Gpr(0), newfd as u64);
         return Some(TrapOutcome::Handled);
     }
