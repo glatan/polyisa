@@ -8513,6 +8513,25 @@ fn sys_fcntl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     // スタブだと偽の fd を読んで early EOF になっていた。
     const F_DUPFD: u64 = 0;
     const F_DUPFD_CLOEXEC: u64 = 1030;
+    // std fd の複製。busybox ash のリダイレクト退避が使う。dup と同じく
+    // Reserved+std_mirror で番号を確保する。minfd の下限を尊重する。
+    if matches!(cmd, F_DUPFD | F_DUPFD_CLOEXEC) && (fd == 1 || fd == 2) && sys.fd_valid(fd) {
+        let mut newfd = arg.max(3) as u32;
+        while sys.fd_valid(newfd) {
+            newfd += 1;
+            if newfd > 1 << 20 {
+                set64(env, Gpr(0), cx.neg(24));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+        sys.install_target(polyisa_kernel::FdTarget::Reserved, newfd);
+        if cmd == F_DUPFD_CLOEXEC {
+            sys.set_cloexec(newfd, true);
+        }
+        sys.std_mirror.push((newfd, fd as u8));
+        set64(env, Gpr(0), u64::from(newfd));
+        return Some(TrapOutcome::Handled);
+    }
     if matches!(cmd, F_DUPFD | F_DUPFD_CLOEXEC) && fd >= 3 {
         let Some((dup, path)) = sys.dup_open(fd) else {
             set64(env, Gpr(0), cx.neg(EBADF));
