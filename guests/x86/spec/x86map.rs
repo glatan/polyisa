@@ -2180,6 +2180,35 @@ pub fn build_maps(m: &mut Model) {
     }
     // VSQRTPS/PD の EVEX 形（FVM、単項で vvvv=1111b 必須）。
     // b=1 はメモリ形の m32bcst/m64bcst とレジスタ形の {er}。
+    // VCVTUSI2SS/SD(F3/F2.0F.7B): unsigned 整数→浮動小数点のスカラー変換。
+    // W で整数幅を選ぶ。マスクと er は未対応。
+    for (sel, mn) in [(PfxSel::PF3, "vcvtusi2ss"), (PfxSel::PF2, "vcvtusi2sd")] {
+        let mut it = ex(
+            &format!("{mn}_xv_hv_ev"),
+            &[RegX, Vv, Ea(V)],
+            sel,
+            0b111,
+            false,
+            "{op} {x}, {h}, {e}",
+            "alu",
+        );
+        it.no_mask = true;
+        m0f.push(MapItem::Insn(0x7B, it));
+    }
+    // VCVTTSS2USI/SD2USI(F3/F2.0F.78): 浮動小数点→unsigned 整数で出力は GPR。
+    for (sel, mn) in [(PfxSel::PF3, "vcvttss2usi"), (PfxSel::PF2, "vcvttsd2usi")] {
+        let mut it = ex(
+            &format!("{mn}_gv_wv"),
+            &[Reg(V), RmX],
+            sel,
+            0b111,
+            true,
+            "{op} {g}, {w}",
+            "alu",
+        );
+        it.no_mask = true;
+        m0f.push(MapItem::Insn(0x78, it));
+    }
     for (sel, mn, w, edisp) in [
         (PfxSel::Plain, "vsqrtps", false, 4u8),
         (PfxSel::P66, "vsqrtpd", true, 8),

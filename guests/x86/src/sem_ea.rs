@@ -7334,6 +7334,94 @@ pub fn vcvtsi<B: Backend>(
 /// VBLENDPS/VBLENDPD/VPBLENDW。256 ビット形で要素数が 8 以下
 /// （bits >= 32）のとき上位レーンは imm の上位フィールドを使う。
 /// VPBLENDW（bits=16）は imm8 を両レーンで再利用する。
+/// VCVTUSI2SS/SD。unsigned 整数を浮動小数点に変換し、src1 の上位と
+/// マージする。整数幅は vex_w(0=32、1=64)。
+pub fn ecvtusi<B: Backend>(
+    b: &mut B,
+    fbits: u32,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let dst = decode::reg_x5(d);
+    let s1: B::V<W128> = b.get(sem::zreg_ref(d.vex_v, 0));
+    let res = if d.vex_w {
+        let i64v = decode::rd64(b, ea)?;
+        if fbits == 64 {
+            let f = b.fcvt_from_u64::<polyisa_sem::F64>(i64v, 0);
+            let f64 = b.trunc::<polyisa_sem::F64, W64>(f);
+            b.zext::<W64, W128>(f64)
+        } else {
+            let f = b.fcvt_from_u64::<polyisa_sem::F32>(i64v, 0);
+            let f32 = b.trunc::<polyisa_sem::F32, W32>(f);
+            let f64 = b.zext::<W32, W64>(f32);
+            b.zext::<W64, W128>(f64)
+        }
+    } else {
+        let i32v = decode::rd32(b, ea)?;
+        if fbits == 64 {
+            let f = b.fcvt_from_u32::<polyisa_sem::F64>(i32v, 0);
+            let f64 = b.trunc::<polyisa_sem::F64, W64>(f);
+            b.zext::<W64, W128>(f64)
+        } else {
+            let f = b.fcvt_from_u32::<polyisa_sem::F32>(i32v, 0);
+            let f32 = b.trunc::<polyisa_sem::F32, W32>(f);
+            let f64 = b.zext::<W32, W64>(f32);
+            b.zext::<W64, W128>(f64)
+        }
+    };
+    let out = cvt_merge(b, s1, res, fbits);
+    b.set(sem::zreg_ref(dst, 0), out);
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 1..4 {
+        b.set(sem::zreg_ref(dst, p), zero);
+    }
+    Ok(())
+}
+
+/// VCVTTSS2USI/SD2USI。浮動小数点を unsigned 整数に truncate 変換して
+/// GPR に書く。整数幅は vex_w(0=32、1=64)。範囲外・NaN は全ビット 1 の
+/// 不定値になる。
+pub fn ecvttusi<B: Backend>(
+    b: &mut B,
+    fbits: u32,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+    dst: Gpr,
+) -> Result<(), B::Exit> {
+    let s = rx(b, ea, fbits)?;
+    let wide = if fbits == 64 {
+        let s64: B::V<W64> = b.trunc::<W128, W64>(s);
+        let f = b.trunc::<W64, polyisa_sem::F64>(s64);
+        b.fcvt_u64::<polyisa_sem::F64>(f, 1)
+    } else {
+        let s32: B::V<W32> = b.trunc::<W128, W32>(s);
+        let f = b.trunc::<W32, polyisa_sem::F32>(s32);
+        b.fcvt_u64::<polyisa_sem::F32>(f, 1)
+    };
+    // 範囲検査: 入力が [0, 2^32) / [0, 2^64) に無いときは不定値。負入力は
+    // truncate 結果が 0 にならない限り範囲外。NaN も範囲外。
+    let v = if d.vex_w {
+        wide
+    } else {
+        let hi = b.konst::<W64>(0x1_0000_0000);
+        let lt = b.cmp::<W64>(polyisa_sem::Cmp::LtU, wide, hi);
+        let one = b.konst::<W64>(1);
+        let zero = b.konst::<W64>(0);
+        let i = b.select::<W64>(lt, one, zero);
+        let valid = b.cmp::<W64>(polyisa_sem::Cmp::Ne, i, zero);
+        let indef = b.konst::<W64>(0xffff_ffff);
+        b.select::<W64>(valid, wide, indef)
+    };
+    if d.vex_w {
+        sem::write64(b, dst, v);
+    } else {
+        let v32: B::V<W32> = b.trunc::<W64, W32>(v);
+        let cleared = b.zext::<W32, W64>(v32);
+        sem::write64(b, dst, cleared);
+    }
+    Ok(())
+}
+
 pub fn vblendp<B: Backend>(
     b: &mut B,
     bits: u32,
