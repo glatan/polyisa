@@ -329,6 +329,40 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     // これでよい。avx512 は decode 未実装なので v4 にはできない。
     let v3spec = level_of("v3").expect("v3 は常にある").emu_cpu;
     let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| v3spec.to_string());
+    // ソースはスナップショットに固めてからビルドする。ライブツリーの
+    // ままだと開発中の編集と競合して、中途半端な状態をコンパイルし
+    // たり cargo の fingerprint が混乱したりする(実害を確認済み)。
+    // target/.git/.local は重い・不要なので外す。
+    let snap = mdir.join(format!("srcsnap-{cell}"));
+    if snap.exists() {
+        let _ = std::fs::remove_dir_all(&snap);
+    }
+    if let Err(e) = std::fs::create_dir_all(&snap) {
+        eprintln!("matrix: スナップショットを作れない: {e}");
+        return 2;
+    }
+    let cp = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "tar cf - --exclude=./target --exclude=./.git --exclude=./.local . | tar xf - -C {}",
+            snap.display()
+        ))
+        .current_dir(&root)
+        .output();
+    match cp {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            eprintln!(
+                "matrix: スナップショットの複製に失敗: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            return 2;
+        }
+        Err(e) => {
+            eprintln!("matrix: スナップショットの複製に失敗: {e}");
+            return 2;
+        }
+    }
     println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
     let mut cmd = std::process::Command::new(&cli);
@@ -359,7 +393,7 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             "--message-format",
             "json",
         ])
-        .current_dir(&root)
+        .current_dir(&snap)
         .env("POLYISA_JIT", "1")
         .env("POLYISA_X86_STEPS", &steps)
         .stdout(std::process::Stdio::from(log))
