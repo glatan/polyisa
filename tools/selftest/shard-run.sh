@@ -4,7 +4,7 @@
 #
 # 使い方: shard-run.sh <outdir> [jobs]
 # 出力: <outdir>/<binary-name>.log / .rc
-# 集計は compare.py か tools/selftest/summarize.sh で行う。
+# 集計は devtool selftest:compare か tools/selftest/summarize.sh で行う。
 set -u
 cd "$(dirname "$0")/../.."
 ROOT=$PWD

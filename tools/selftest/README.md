@@ -8,9 +8,10 @@ x86-64 ホスト上で、polyisa 自身の `cargo test` やテストバイナリ
 |---|---|
 | `run-emulated.sh` | 指定コマンドをリリース版 `polyisa-cli`（JIT 有効）配下で実行し、標準出力・ログを保存する |
 | `shard-run.sh` | ホストで事前ビルドした全ワークスペースのテストバイナリを、エミュレーション内で並列分割実行する |
-| `compare.py` | ネイティブ実行の基準結果とエミュレーション実行結果を比較し、件数・成否の対称性を検証する |
 | `summarize.sh` | `shard-run.sh` の出力ディレクトリと基準ファイルをまとめて集計し、エラーや差分を報告する |
 | `prebuild-rv-tests.sh` | RISC-V 向けテストアーティファクトを事前ビルドする補助スクリプト |
+
+ネイティブ基準結果とエミュレーション実行結果の比較（件数・成否の対称性の検証）は `devtool selftest:compare` が担う（かつての `compare.py` から移行した）。`summarize.sh` と `test:emulated:report` の内部でもこれが呼ばれる。
 
 ## `Taskfile.yml` からの実行
 
@@ -26,4 +27,4 @@ task test:emulated:report                    # 実行結果とネイティブ基
 - `EMU_STEPS`：ゲスト命令ステップ数の上限（既定：`400000000000`）
 - `JOBS`：`test:emulated:shard` のホスト並列数（メモリ消費を考慮して小さい値から始める）
 
-`test:emulated:report` が参照するネイティブ基準ファイルは、ホスト上で `cargo test --workspace` の結果を取得して指定パス（既定では `BASELINE` 変数、未指定時は `.testdata/emu-shards/native-baseline.txt`）へ保存して使用する。
+`test:emulated:report` が参照するネイティブ基準ファイルは、ホスト上で `cargo test --workspace` の結果を取得して指定パス（`BASELINE` 変数、未指定時は `.local/selftest/native-baseline-full.txt`）へ保存して使用する。なお cargo test は失敗バイナリで停止するため、基準の取得には `cargo test --workspace --no-fail-fast` を使う。

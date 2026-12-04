@@ -11,6 +11,7 @@ mod coverage;
 mod dump;
 mod gaps;
 mod refs;
+mod selftest;
 mod specs;
 mod status;
 mod testdata;
@@ -27,7 +28,8 @@ const USAGE: &str = "\
   status [--dump]       docs/status.md を生成する（--dump で詳細を target/status/ へ出力）
   coverage              命令×テスト層の静的カバレッジを target/status/ へ出力する
   isagen:dump <isa>     指定 ISA の isagen 生成コードを target/isagen/<isa>/ へ出力する
-  test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）";
+  test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）
+  selftest:compare    ネイティブ基準結果とエミュレーション実行結果を比較する";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -45,6 +47,7 @@ fn main() {
         "coverage" => cmd_coverage(),
         "test:plan" => cmd_test_plan(args.next().as_deref()),
         "isagen:dump" => cmd_isagen_dump(args.next()),
+        "selftest:compare" => selftest::cmd_compare(&args.collect::<Vec<_>>()),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             0

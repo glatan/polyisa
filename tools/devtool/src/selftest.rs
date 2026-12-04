@@ -1,0 +1,600 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! エミュレーション内セルフテストの結果比較。
+//!
+//! `tools/selftest/compare.py` の Rust 移植。ネイティブ基準結果と
+//! エミュレーション実行結果のテスト件数・成否を (binary, test) スキーマで
+//! 比較し、クラッシュ/中断による「隠れた失敗」を検出する。
+//!
+//! python 版との動作対応の注意:
+//! - 挿入順序は python dict の規則を再現する。`load_baseline`/shard は
+//!   代入規則(後勝ち・位置は初回)、`parse_cargo_test` は setdefault 規則
+//!   (先勝ち)である。
+//! - python 版の diff 列挙は set 経由で順序が不定だったが、こちらは
+//!   baseline の挿入順で出す。集合としては同じであり、verdict と
+//!   分類集計は一致する。
+//! - oracle 分類は python 版の規則を忠実に再現しており、テスト id の
+//!   前方一致で見るためバイナリ名の heavy_* には乗らない(ほぼ全て
+//!   class1 になる python 版の既知の振る舞いをそのまま引き継ぐ)。
+
+use std::collections::HashMap;
+use std::path::Path;
+
+/// oracle 分類の規則。テスト id の前方一致。
+/// 1: host CPU direct/self-reference(エミュレーション正しさの第一シグナル)
+/// 2: 独立外部ツール oracle(qemu/sde/wasmtime/gdb 等)
+/// 3: toolchain-dependent(実行時にコンパイラを起動)
+/// 4: nested-emu(現行の規則表では class4 に乗るものはない)
+const ORACLE_RULES: &[(&str, usize)] = &[
+    ("heavy_diff_", 2),
+    ("heavy_oracle_", 2),
+    ("heavy_host_wasi", 3),
+    ("heavy_program_", 3),
+    ("heavy_conformance_", 3),
+    ("heavy_jit_diff", 3),
+];
+
+fn oracle_class(tid: &str) -> usize {
+    for (pat, cls) in ORACLE_RULES {
+        if tid.starts_with(pat) {
+            return *cls;
+        }
+    }
+    1
+}
+
+fn cls_name(cls: usize) -> &'static str {
+    match cls {
+        1 => "direct",
+        2 => "ext-oracle",
+        3 => "toolchain",
+        _ => "nested",
+    }
+}
+
+/// 挿入順序つきのテスト結果集合。python dict の規則を再現する:
+/// 既存キーへの代入は値だけを更新し位置は初回のまま。
+#[derive(Default)]
+struct TestSet {
+    order: Vec<String>,
+    map: HashMap<String, &'static str>,
+}
+
+impl TestSet {
+    /// 代入規則(後勝ち)。
+    fn assign(&mut self, key: String, status: &'static str) {
+        if !self.map.contains_key(&key) {
+            self.order.push(key.clone());
+        }
+        self.map.insert(key, status);
+    }
+
+    /// setdefault 規則(先勝ち)。
+    fn setdefault(&mut self, key: String, status: &'static str) {
+        if !self.map.contains_key(&key) {
+            self.order.push(key.clone());
+            self.map.insert(key, status);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&'static str> {
+        self.map.get(key).copied()
+    }
+
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        self.map.contains_key(key)
+    }
+}
+
+/// `test <tid> ... <status>` 行の解析。python の
+/// `^test (\S+) \.\.\. (ok|FAILED|ignored)`(re.M)に対応する。
+/// status は行末に固定されず、後ろに何が続いてもよい。
+fn parse_test_line(line: &str) -> Option<(&str, &'static str)> {
+    let rest = line.strip_prefix("test ")?;
+    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+    if end == 0 {
+        return None;
+    }
+    let after_tid = &rest[end..];
+    let after_dots = after_tid.strip_prefix(" ... ")?;
+    let status = if after_dots.starts_with("ok") {
+        "ok"
+    } else if after_dots.starts_with("FAILED") {
+        "FAILED"
+    } else if after_dots.starts_with("ignored") {
+        "ignored"
+    } else {
+        return None;
+    };
+    Some((&rest[..end], status))
+}
+
+/// `test result: (ok|FAILED). <p> passed; <f> failed; <i> ignored` の解析。
+/// python 版は行頭固定でなく文字列中の任意位置にマッチする。
+fn parse_summary_in(line: &str) -> Option<(u64, u64, u64)> {
+    let pos = line.find("test result: ")?;
+    let rest = &line[pos + "test result: ".len()..];
+    let rest = rest
+        .strip_prefix("ok. ")
+        .or_else(|| rest.strip_prefix("FAILED. "))?;
+    let (p, rest) = take_number(rest)?;
+    let rest = rest.strip_prefix(" passed; ")?;
+    let (f, rest) = take_number(rest)?;
+    let rest = rest.strip_prefix(" failed; ")?;
+    let (i, rest) = take_number(rest)?;
+    // python の正規表現は "(\d+) ignored" までを要求する。
+    if !rest.starts_with(" ignored") {
+        return None;
+    }
+    Some((p, f, i))
+}
+
+fn take_number(s: &str) -> Option<(u64, &str)> {
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    let n: u64 = s[..end].parse().ok()?;
+    Some((n, &s[end..]))
+}
+
+/// `Running ... (<path>)` 行からバイナリパスを取り出す。python の
+/// `re.search(r"Running .*\((\S+)\)", line)` に対応し、最後の
+/// 括弧組を使う。括弧内に空白を含む場合はマッチしない。
+fn parse_running_line(line: &str) -> Option<&str> {
+    let pos = line.find("Running ")?;
+    let rest = &line[pos..];
+    let open = rest.rfind('(')?;
+    let inner = &rest[open + 1..];
+    // python の `(\S+)\)` は貪欲なので最後の `)` に揃う。
+    let close = inner.rfind(')')?;
+    let path = &inner[..close];
+    if path.is_empty() || path.chars().any(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    Some(path)
+}
+
+/// ファイル名末尾の `-<hex16>` を落とす。python の
+/// `re.sub(r"-[0-9a-f]{16}$", "", name)` に対応(小文字 hex のみ)。
+fn strip_hash_suffix(name: &str) -> &str {
+    let b = name.as_bytes();
+    if b.len() >= 17 && b[b.len() - 17] == b'-' {
+        let hex = &b[b.len() - 16..];
+        if hex
+            .iter()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+        {
+            return &name[..b.len() - 17];
+        }
+    }
+    name
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// native baseline ログの解析。`Running` 行でバイナリが切り替わり、
+/// (binary, test) に名前空間化する。代入規則(後勝ち)。
+fn load_baseline_text(text: &str) -> TestSet {
+    let mut out = TestSet::default();
+    let mut cur = "?".to_string();
+    for line in text.lines() {
+        if let Some(path) = parse_running_line(line) {
+            cur = strip_hash_suffix(basename(path)).to_string();
+            continue;
+        }
+        if let Some((tid, status)) = parse_test_line(line) {
+            out.assign(format!("{cur}::{tid}"), status);
+        }
+    }
+    out
+}
+
+/// cargo test の生ログの解析(simple モード用)。テスト行は
+/// setdefault 規則(先勝ち)。戻り値は (tests, summaries)。
+fn parse_cargo_test(text: &str) -> (TestSet, Vec<(u64, u64, u64)>) {
+    let mut tests = TestSet::default();
+    let mut summaries = Vec::new();
+    for line in text.lines() {
+        if let Some((tid, status)) = parse_test_line(line) {
+            tests.setdefault(tid.to_string(), status);
+        }
+        if let Some(s) = parse_summary_in(line) {
+            summaries.push(s);
+        }
+    }
+    (tests, summaries)
+}
+
+/// shard 出力ディレクトリの読み込み。戻り値は
+/// (tests, incomplete, errors)。incomplete は中断したバイナリ、
+/// errors は出力なし/起動失敗のバイナリ(いずれもハッシュ付きの名)。
+fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec<String>), String> {
+    let mut entries: Vec<String> = Vec::new();
+    let rd = std::fs::read_dir(outdir).map_err(|e| format!("{e}: {}", outdir.display()))?;
+    for ent in rd {
+        let ent = ent.map_err(|e| e.to_string())?;
+        let name = ent.file_name().to_string_lossy().into_owned();
+        entries.push(name);
+    }
+    entries.sort();
+
+    let mut tests = TestSet::default();
+    let mut incomplete = Vec::new();
+    let mut errors = Vec::new();
+    for rcf in entries {
+        if !rcf.ends_with(".rc") {
+            continue;
+        }
+        let name = &rcf[..rcf.len() - 3];
+        let log = outdir.join(format!("{name}.log"));
+        if !log.exists() {
+            errors.push(name.to_string());
+            continue;
+        }
+        let raw = std::fs::read(&log).map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&raw).replace('\0', "");
+        let binname = strip_hash_suffix(name);
+        let mut found = false;
+        let mut has_summary = false;
+        for line in text.lines() {
+            if let Some((tid, status)) = parse_test_line(line) {
+                tests.assign(format!("{binname}::{tid}"), status);
+                found = true;
+            }
+            if parse_summary_in(line).is_some() {
+                has_summary = true;
+            }
+        }
+        if !has_summary {
+            // 中断・crash。「隠れた失敗」として計上する。
+            incomplete.push(name.to_string());
+        } else if !found && !text.contains("0 passed; 0 failed") {
+            // 0 テストのバイナリ(例: 空の unittest)は完走。テスト行が
+            // あるはずのバイナリで無い場合だけエラーとする。
+            errors.push(name.to_string());
+        }
+    }
+    Ok((tests, incomplete, errors))
+}
+
+/// (missing, extra, diff) の計算。いずれも baseline 側の挿入順で返す
+/// (extra だけは emulated 側の挿入順)。python 版は diff の列挙に
+/// set を使い順序不定だったが、集合としては同じである。
+fn compare_sets<'a>(
+    base: &'a TestSet,
+    emu: &'a TestSet,
+) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
+    let mut missing = Vec::new();
+    let mut diff = Vec::new();
+    for key in &base.order {
+        if !emu.contains(key) {
+            missing.push(key.as_str());
+        } else if base.get(key) != emu.get(key) {
+            diff.push(key.as_str());
+        }
+    }
+    let mut extra = Vec::new();
+    for key in &emu.order {
+        if !base.contains(key) {
+            extra.push(key.as_str());
+        }
+    }
+    (missing, extra, diff)
+}
+
+/// oracle 分類ごとにキーを分ける。python 版と同じく最初の `::` の
+/// 後ろ(テスト id 部分)に対して前方一致を掛ける。
+fn classify<'a>(keys: &[&'a str]) -> [Vec<&'a str>; 5] {
+    let mut out: [Vec<&'a str>; 5] = Default::default();
+    for k in keys {
+        let tid = match k.split_once("::") {
+            Some((_, t)) => t,
+            None => k,
+        };
+        out[oracle_class(tid)].push(k);
+    }
+    out
+}
+
+fn report(name: &str, tests: &TestSet, summaries: &[(u64, u64, u64)]) {
+    let tp: u64 = summaries.iter().map(|s| s.0).sum();
+    let tf: u64 = summaries.iter().map(|s| s.1).sum();
+    let ti: u64 = summaries.iter().map(|s| s.2).sum();
+    println!(
+        "[{name}] passed={tp} failed={tf} ignored={ti} ids={}",
+        tests.len()
+    );
+}
+
+fn read_text(path: &str) -> Result<String, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("{e}: {path}"))?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
+/// shard 集約モード。成功基準は class1/class2 の不一致ゼロ・
+/// incomplete ゼロ・missing ゼロ。
+fn shards_mode(base_path: &str, outdir: &str) -> i32 {
+    let base_text = match read_text(base_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("compare: {e}");
+            return 2;
+        }
+    };
+    let base_t = load_baseline_text(&base_text);
+    let (emu_t, incomplete, errors) = match load_shard_dir(Path::new(outdir)) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("compare: {e}");
+            return 2;
+        }
+    };
+    println!(
+        "[baseline] ids={}  [emulated] ids={} incomplete={} error={}",
+        base_t.len(),
+        emu_t.len(),
+        incomplete.len(),
+        errors.len()
+    );
+    let (missing, extra, diff) = compare_sets(&base_t, &emu_t);
+
+    println!("== oracle 分類ごとの status 不一致 ==");
+    let diff_cls = classify(&diff);
+    for (cls, items) in diff_cls.iter().enumerate().skip(1) {
+        println!("  class{cls}({}): {}", cls_name(cls), items.len());
+        for k in items.iter().take(200) {
+            println!(
+                "    {k}: base={} emu={}",
+                base_t.get(k).unwrap(),
+                emu_t.get(k).unwrap()
+            );
+        }
+    }
+
+    println!(
+        "missing(emu に無い): {} extra: {}",
+        missing.len(),
+        extra.len()
+    );
+    for k in missing.iter().take(300) {
+        println!("  missing: {k}");
+    }
+    if !incomplete.is_empty() {
+        println!(
+            "incomplete(crash/中断で隠れた失敗の可能性): {}",
+            incomplete.len()
+        );
+        for n in incomplete.iter().take(100) {
+            println!("  {n}");
+        }
+    }
+    if !errors.is_empty() {
+        println!("error(出力なし/起動失敗): {}", errors.len());
+        for n in errors.iter().take(100) {
+            println!("  {n}");
+        }
+    }
+
+    let critical = !diff_cls[1].is_empty() || !diff_cls[2].is_empty();
+    let ok = !critical && incomplete.is_empty() && missing.is_empty();
+    println!("symmetry(class1+2): {}", if ok { "OK" } else { "MISMATCH" });
+    if ok { 0 } else { 1 }
+}
+
+/// 単純比較モード。baseline 1つと emulated 任意個を比較する。
+fn simple_mode(base_path: &str, emu_paths: &[String]) -> i32 {
+    let base_text = match read_text(base_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("compare: {e}");
+            return 2;
+        }
+    };
+    let (base_t, base_s) = parse_cargo_test(&base_text);
+    report("baseline", &base_t, &base_s);
+    let mut emu_tests = TestSet::default();
+    let mut emu_summaries = Vec::new();
+    for path in emu_paths {
+        let text = match read_text(path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("compare: {e}");
+                return 2;
+            }
+        };
+        let (t, s) = parse_cargo_test(&text);
+        for key in &t.order {
+            emu_tests.assign(key.clone(), t.get(key).unwrap());
+        }
+        emu_summaries.extend(s);
+    }
+    report("emulated", &emu_tests, &emu_summaries);
+    let (missing, extra, diff) = compare_sets(&base_t, &emu_tests);
+    println!(
+        "missing(emu に無い): {} extra: {}",
+        missing.len(),
+        extra.len()
+    );
+    println!("status 不一致: {}", diff.len());
+    for k in diff.iter().take(20) {
+        println!(
+            "  {k}: base={} emu={}",
+            base_t.get(k).unwrap(),
+            emu_tests.get(k).unwrap()
+        );
+    }
+    for k in missing.iter().take(20) {
+        println!("  missing: {k}");
+    }
+    let ok = missing.is_empty() && extra.is_empty() && diff.is_empty();
+    println!("symmetry: {}", if ok { "OK" } else { "MISMATCH" });
+    if ok { 0 } else { 1 }
+}
+
+const COMPARE_USAGE: &str = "\
+使い方:
+  devtool selftest:compare <baseline-log> <emulated-log>...        単純比較モード
+  devtool selftest:compare --shards <baseline-log> <shard-outdir>  shard 集約モード";
+
+/// `devtool selftest:compare` の入口。
+pub(crate) fn cmd_compare(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("--shards") {
+        if args.len() != 3 {
+            eprintln!("{COMPARE_USAGE}");
+            return 2;
+        }
+        return shards_mode(&args[1], &args[2]);
+    }
+    if args.len() < 2 {
+        eprintln!("{COMPARE_USAGE}");
+        return 2;
+    }
+    simple_mode(&args[0], &args[1..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_line_plain() {
+        assert_eq!(
+            parse_test_line("test foo::bar ... ok"),
+            Some(("foo::bar", "ok"))
+        );
+        assert_eq!(parse_test_line("test x ... FAILED"), Some(("x", "FAILED")));
+        assert_eq!(
+            parse_test_line("test x ... ignored"),
+            Some(("x", "ignored"))
+        );
+    }
+
+    #[test]
+    fn test_line_corrupted_prefix_does_not_match() {
+        // 行崩壊(hi!test ...)は行頭が test でないので無視する。
+        assert_eq!(parse_test_line("hi!test foo ... ok"), None);
+        assert_eq!(parse_test_line("  test foo ... ok"), None);
+    }
+
+    #[test]
+    fn test_line_summary_is_not_a_test() {
+        assert_eq!(
+            parse_test_line("test result: ok. 5 passed; 0 failed; 0 ignored"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_line_double_space_does_not_match() {
+        // "test " の直後が空白なら python の \S+ も失敗する。
+        assert_eq!(parse_test_line("test  foo ... ok"), None);
+    }
+
+    #[test]
+    fn test_line_trailing_garbage_is_allowed() {
+        // python は status を行末に固定していない。
+        assert_eq!(
+            parse_test_line("test foo ... ok\ngarbage"),
+            Some(("foo", "ok"))
+        );
+    }
+
+    #[test]
+    fn summary_parse() {
+        assert_eq!(
+            parse_summary_in("test result: ok. 12 passed; 3 failed; 1 ignored; 0 measured"),
+            Some((12, 3, 1))
+        );
+        assert_eq!(
+            parse_summary_in("test result: FAILED. 1 passed; 9 failed; 0 ignored"),
+            Some((1, 9, 0))
+        );
+        assert_eq!(parse_summary_in("no summary here"), None);
+    }
+
+    #[test]
+    fn running_line_parse() {
+        let line = "     Running tests/heavy_diff_sde.rs (target/debug/deps/heavy_diff_sde-e1c19f27e4ab4754)";
+        assert_eq!(
+            parse_running_line(line),
+            Some("target/debug/deps/heavy_diff_sde-e1c19f27e4ab4754")
+        );
+        assert_eq!(parse_running_line("compiling crate foo"), None);
+    }
+
+    #[test]
+    fn hash_suffix_strip() {
+        assert_eq!(
+            strip_hash_suffix("heavy_diff_sde-e1c19f27e4ab4754"),
+            "heavy_diff_sde"
+        );
+        // 大文字 hex は python の [0-9a-f] に合わないので剥がさない。
+        assert_eq!(
+            strip_hash_suffix("heavy_diff_sde-E1C19F27E4AB4754"),
+            "heavy_diff_sde-E1C19F27E4AB4754"
+        );
+        assert_eq!(strip_hash_suffix("plain"), "plain");
+        assert_eq!(strip_hash_suffix("short-e1c19f"), "short-e1c19f");
+    }
+
+    #[test]
+    fn testset_assign_vs_setdefault() {
+        let mut t = TestSet::default();
+        t.assign("a".to_string(), "ok");
+        t.assign("a".to_string(), "FAILED");
+        assert_eq!(t.get("a").unwrap(), "FAILED");
+        let mut s = TestSet::default();
+        s.setdefault("a".to_string(), "ok");
+        s.setdefault("a".to_string(), "FAILED");
+        assert_eq!(s.get("a").unwrap(), "ok");
+    }
+
+    #[test]
+    fn baseline_namespacing() {
+        let text = "     Running tests/foo.rs (target/debug/deps/foo-0123456789abcdef)\n\
+                    test a ... ok\n\
+                    test b ... FAILED\n\
+                       Running unittests src/lib.rs (target/debug/deps/bar-0123456789abcdef)\n\
+                    test c ... ignored\n";
+        let t = load_baseline_text(text);
+        assert_eq!(t.get("foo::a").unwrap(), "ok");
+        assert_eq!(t.get("foo::b").unwrap(), "FAILED");
+        assert_eq!(t.get("bar::c").unwrap(), "ignored");
+        assert_eq!(t.order, vec!["foo::a", "foo::b", "bar::c"]);
+    }
+
+    #[test]
+    fn compare_sets_ordering() {
+        let mut base = TestSet::default();
+        base.assign("a".to_string(), "ok");
+        base.assign("b".to_string(), "ok");
+        base.assign("c".to_string(), "FAILED");
+        let mut emu = TestSet::default();
+        emu.assign("b".to_string(), "ok");
+        emu.assign("c".to_string(), "ok");
+        emu.assign("d".to_string(), "ok");
+        let (missing, extra, diff) = compare_sets(&base, &emu);
+        assert_eq!(missing, vec!["a"]);
+        assert_eq!(extra, vec!["d"]);
+        assert_eq!(diff, vec!["c"]);
+    }
+
+    #[test]
+    fn classify_uses_test_id_prefix() {
+        // python 版の再現: バイナリ名ではなくテスト id に掛けるため
+        // heavy_* バイナリの中身は class1 に落ちる。
+        let keys = vec!["heavy_diff_sde::test_add", "heavy_jit_diff_x::y"];
+        let cls = classify(&keys);
+        assert_eq!(cls[1].len(), 2);
+        let direct = vec!["heavy_prog::heavy_program_run"];
+        let cls2 = classify(&direct);
+        assert_eq!(cls2[3], vec!["heavy_prog::heavy_program_run"]);
+    }
+}

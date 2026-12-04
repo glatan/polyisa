@@ -31,5 +31,5 @@ for rc in "$OUT"/*.rc; do
   echo >> "$merged"
 done
 
-python3 tools/selftest/compare.py "$NATIVE" "$merged" 2>/dev/null | grep -E '^\[|symmetry|missing|status' | head -8
+cargo run -q -p polyisa-devtool -- selftest:compare "$NATIVE" "$merged" 2>/dev/null | grep -E '^\[|symmetry|missing|status' | head -8
 echo "binaries with error/no output: $errbin"
