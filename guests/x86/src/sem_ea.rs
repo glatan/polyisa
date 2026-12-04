@@ -17109,6 +17109,65 @@ pub fn elogic<B: Backend>(
 
 /// EVEX の PABS（VPABSD/VPABSQ）。Vv 未使用の単項で、
 /// 要素幅は `d.vex_w`（VPABSQ は avx512dq）。
+/// VPTERNLOGD/Q のレーン演算。ビットごとに idx = dst*4 + src1*2 + src2 を
+/// 立てて imm8 の idx ビットを出力とする(imm8=0x96 で3入力 xor になる
+/// 規約)。imm は翻訳時定数なので、立っているビットの minterm だけを
+/// 生成する。
+fn ternlog_lane<B: Backend>(
+    b: &mut B,
+    z: B::V<W128>,
+    x: B::V<W128>,
+    y: B::V<W128>,
+    imm: u8,
+) -> B::V<W128> {
+    let nz = b.not::<W128>(z);
+    let nx = b.not::<W128>(x);
+    let ny = b.not::<W128>(y);
+    let mut acc: Option<B::V<W128>> = None;
+    for i in 0..8u8 {
+        if imm & (1 << i) == 0 {
+            continue;
+        }
+        let zz = if i & 4 != 0 { z } else { nz };
+        let xx = if i & 2 != 0 { x } else { nx };
+        let yy = if i & 1 != 0 { y } else { ny };
+        let xy = b.and::<W128>(xx, yy);
+        let t = b.and::<W128>(zz, xy);
+        acc = Some(match acc {
+            None => t,
+            Some(a) => b.or::<W128>(a, t),
+        });
+    }
+    match acc {
+        Some(v) => v,
+        None => b.konst::<W128>(W128::from_u128(0)),
+    }
+}
+
+/// VPTERNLOGD/Q。dst は破壊的で、演算の入力にもなる。
+pub fn eternlog<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = d.vex_w;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src1 = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let z = b.get(sem::zreg_ref(dst, p));
+            let x = b.get(sem::zreg_ref(src1, p));
+            let y = ev_src(b, d, ea, p, w64)?;
+            let r = ternlog_lane::<B>(b, z, x, y, d.imm as u8);
+            ev_merge(b, d, k, dst, r, p, w64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 pub fn eabs<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
     let reg_form = matches!(ea, Rm::Reg(_));
     let n = ev_parts(d, reg_form);

@@ -2081,6 +2081,24 @@ pub fn build_maps(m: &mut Model) {
         );
         vl.when = Pred::Flag("avx512vl".to_string());
         m0f.push(MapItem::Insn(op, vl));
+        // VMOVDQA32/64（同じオペコードで 66 版）。アライメント検査は
+        // せず移動として扱う。
+        let mna = if op == 0x6F { "vmovdqa32_xv_wv" } else { "vmovdqa32_wv_xv" };
+        m0f.push(MapItem::Insn(
+            op,
+            ex(mna, &ops, PfxSel::P66, 0b100, true, syn, tm),
+        ));
+        let mut vla = ex(
+            &format!("{mna}_vl"),
+            &ops,
+            PfxSel::P66,
+            0b011,
+            true,
+            syn,
+            tm,
+        );
+        vla.when = Pred::Flag("avx512vl".to_string());
+        m0f.push(MapItem::Insn(op, vla));
     }
     // EVEX パック演算（FVM：512 ビット形のみ）。浮動小数点の
     // VADDPS/PD は {er}/{sae} と埋め込み broadcast（m32bcst/
@@ -2145,6 +2163,20 @@ pub fn build_maps(m: &mut Model) {
         it.edisp = edisp;
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(op, it));
+        let mut vl = ex(
+            &format!("{mn}_xv_hv_wv_vl"),
+            &[RegX, Vv, RmX],
+            PfxSel::P66,
+            0b011,
+            false,
+            "{op} {x}, {h}, {w}",
+            "alu",
+        );
+        vl.bcast = true;
+        vl.edisp = edisp;
+        vl.wsel = Some(w);
+        vl.when = Pred::Flag("avx512vl".to_string());
+        m0f.push(MapItem::Insn(op, vl));
     }
     // VSQRTPS/PD の EVEX 形（FVM、単項で vvvv=1111b 必須）。
     // b=1 はメモリ形の m32bcst/m64bcst とレジスタ形の {er}。
@@ -5506,6 +5538,35 @@ fn build_map_0f3a(m: &mut Model) {
         items.push(MapItem::Insn(0x3D, it));
     }
     // VPMLDSABFLYDQ（EVEX.66.0F3A.W1 DC /r ib、mask/broadcast なし）。
+    for (w, ed, mn) in [(false, 4u8, "vpternlogd"), (true, 8u8, "vpternlogq")] {
+        let mut it = ex(
+            &format!("{mn}_xv_hv_wv_ib"),
+            &[RegX, Vv, RmX, ib],
+            PfxSel::P66,
+            0b100,
+            false,
+            "{op} {x}, {h}, {w}, {i}",
+            "alu",
+        );
+        it.bcast = true;
+        it.edisp = ed;
+        it.wsel = Some(w);
+        items.push(MapItem::Insn(0x25, it));
+        let mut vl = ex(
+            &format!("{mn}_xv_hv_wv_ib_vl"),
+            &[RegX, Vv, RmX, ib],
+            PfxSel::P66,
+            0b011,
+            false,
+            "{op} {x}, {h}, {w}, {i}",
+            "alu",
+        );
+        vl.bcast = true;
+        vl.edisp = ed;
+        vl.wsel = Some(w);
+        vl.when = Pred::Flag("avx512vl".to_string());
+        items.push(MapItem::Insn(0x25, vl));
+    }
     {
         let mut it = ex(
             "vpmldsabflydq_xv_hv_wv_ib",

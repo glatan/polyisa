@@ -4344,8 +4344,14 @@ fn dispatch_map_inner<B: Backend>(
         | Insn::MovntpdWvXv
         | Insn::MovntdqWvXv => sem_ea::mov_w_x(b, d, &ea),
         // EVEX の VMOVDQU32/64。要素幅は EVEX.W（d.vex_w）。
-        Insn::Vmovdqu32XvWv | Insn::Vmovdqu32XvWvVl => sem_ea::emovdqu(b, d, &ea, false, d.vex_w),
-        Insn::Vmovdqu32WvXv | Insn::Vmovdqu32WvXvVl => sem_ea::emovdqu(b, d, &ea, true, d.vex_w),
+        Insn::Vmovdqu32XvWv
+        | Insn::Vmovdqu32XvWvVl
+        | Insn::Vmovdqa32XvWv
+        | Insn::Vmovdqa32XvWvVl => sem_ea::emovdqu(b, d, &ea, false, d.vex_w),
+        Insn::Vmovdqu32WvXv
+        | Insn::Vmovdqu32WvXvVl
+        | Insn::Vmovdqa32WvXv
+        | Insn::Vmovdqa32WvXvVl => sem_ea::emovdqu(b, d, &ea, true, d.vex_w),
         // EVEX パック演算は efloat/eint/elogic/eabs の腕に統合
         // （同名の VEX 変種と Insn を共有するため `d.evex` で分岐する）。
         Insn::MovssXvWv => sem_ea::movs_ld(b, d, &ea, 32),
@@ -4747,10 +4753,23 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpminuqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MinU, d, &ea),
         Insn::VpmaxsqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MaxS, d, &ea),
         Insn::VpmaxuqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MaxU, d, &ea),
-        Insn::VpanddXvHvWv | Insn::VpandqXvHvWv => sem_ea::elogic(b, sem_ea::Lop::And, d, &ea),
-        Insn::VpandndXvHvWv | Insn::VpandnqXvHvWv => sem_ea::elogic(b, sem_ea::Lop::Andn, d, &ea),
-        Insn::VpordXvHvWv | Insn::VporqXvHvWv => sem_ea::elogic(b, sem_ea::Lop::Or, d, &ea),
-        Insn::VpxordXvHvWv | Insn::VpxorqXvHvWv => sem_ea::elogic(b, sem_ea::Lop::Xor, d, &ea),
+        Insn::VpternlogdXvHvWvIb
+        | Insn::VpternlogqXvHvWvIb
+        | Insn::VpternlogdXvHvWvIbVl
+        | Insn::VpternlogqXvHvWvIbVl => sem_ea::eternlog(b, d, &ea),
+        Insn::VpanddXvHvWv | Insn::VpandqXvHvWv | Insn::VpanddXvHvWvVl | Insn::VpandqXvHvWvVl => {
+            sem_ea::elogic(b, sem_ea::Lop::And, d, &ea)
+        }
+        Insn::VpandndXvHvWv
+        | Insn::VpandnqXvHvWv
+        | Insn::VpandndXvHvWvVl
+        | Insn::VpandnqXvHvWvVl => sem_ea::elogic(b, sem_ea::Lop::Andn, d, &ea),
+        Insn::VpordXvHvWv | Insn::VporqXvHvWv | Insn::VpordXvHvWvVl | Insn::VporqXvHvWvVl => {
+            sem_ea::elogic(b, sem_ea::Lop::Or, d, &ea)
+        }
+        Insn::VpxordXvHvWv | Insn::VpxorqXvHvWv | Insn::VpxordXvHvWvVl | Insn::VpxorqXvHvWvVl => {
+            sem_ea::elogic(b, sem_ea::Lop::Xor, d, &ea)
+        }
         Insn::VpabsqXvWv => sem_ea::eabs(b, d, &ea),
         Insn::VpsrlwXvHvWv => sem_ea::vpshift::<B, W16>(b, sem_ea::Psh::R, d, &ea),
         Insn::VpsrldXvHvWv => sem_ea::vpshift::<B, W32>(b, sem_ea::Psh::R, d, &ea),
