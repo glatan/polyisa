@@ -225,9 +225,11 @@ pub(crate) fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec
     }
     entries.sort();
 
-    // 同一 stem(= hash 接尾辞を落とした名前)の rc が複数あるときは
-    // 最新のものだけを採用する。emu の列挙はバイナリの再ビルド等で
-    // hash が変わると別名の rc が残り、陳腐な結果が二重に混ざる。
+    // 同一ファイル名の rc が複数あるときは最新のものだけを採用する。
+    // stem(hash 接尾辞を落とした名前)での dedupe はしない — 同一クレートの
+    // lib テストと bin テストは共に `crate-hash` 形で stem が衝突し、
+    // 片方(通常は lib 側数百件)が結果から消えるため。再ビルドで hash が
+    // 変わった陳腐結果は extra(採点外)側に出るにとどまる。
     {
         let mut newest: std::collections::HashMap<String, (String, std::time::SystemTime)> =
             std::collections::HashMap::new();
@@ -235,7 +237,7 @@ pub(crate) fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec
             if !rcf.ends_with(".rc") {
                 continue;
             }
-            let stem = strip_hash_suffix(&rcf[..rcf.len() - 3]).to_string();
+            let stem = rcf[..rcf.len() - 3].to_string();
             let mt = std::fs::metadata(outdir.join(rcf))
                 .and_then(|m| m.modified())
                 .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
