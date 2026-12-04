@@ -4344,6 +4344,22 @@ fn dispatch_map_inner<B: Backend>(
         | Insn::MovntpdWvXv
         | Insn::MovntdqWvXv => sem_ea::mov_w_x(b, d, &ea),
         // EVEX の VMOVDQU32/64。要素幅は EVEX.W（d.vex_w）。
+        Insn::VmovupsXvWvEvex
+        | Insn::VmovupsXvWvEvexVl
+        | Insn::VmovapsXvWvEvex
+        | Insn::VmovapsXvWvEvexVl => sem_ea::emovdqu(b, d, &ea, false, false),
+        Insn::VmovupdXvWvEvex
+        | Insn::VmovupdXvWvEvexVl
+        | Insn::VmovapdXvWvEvex
+        | Insn::VmovapdXvWvEvexVl => sem_ea::emovdqu(b, d, &ea, false, true),
+        Insn::VmovupsWvXvEvex
+        | Insn::VmovupsWvXvEvexVl
+        | Insn::VmovapsWvXvEvex
+        | Insn::VmovapsWvXvEvexVl => sem_ea::emovdqu(b, d, &ea, true, false),
+        Insn::VmovupdWvXvEvex
+        | Insn::VmovupdWvXvEvexVl
+        | Insn::VmovapdWvXvEvex
+        | Insn::VmovapdWvXvEvexVl => sem_ea::emovdqu(b, d, &ea, true, true),
         Insn::Vmovdqu32XvWv
         | Insn::Vmovdqu32XvWvVl
         | Insn::Vmovdqa32XvWv
@@ -4866,6 +4882,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::Vcvttps2dqXvWv => sem_ea::vcvtp(b, sem_ea::CvtK::TPs2Dq, d, &ea),
         Insn::Vcvtpd2dqXvWv => sem_ea::vcvtp(b, sem_ea::CvtK::Pd2Dq, d, &ea),
         Insn::Vcvttpd2dqXvWv => sem_ea::vcvtp(b, sem_ea::CvtK::TPd2Dq, d, &ea),
+        Insn::Vcvtdq2pdXvWvEvex => sem_ea::ecvtdq2pd(b, d, &ea),
         Insn::Vcvtdq2pdXvWv => sem_ea::vcvtp(b, sem_ea::CvtK::Dq2Pd, d, &ea),
         // VCVT 系（スカラ・GPR 変換）。
         Insn::Vcvtss2sdXvHvWv => sem_ea::vcvtsf(b, true, d, &ea),
@@ -4993,6 +5010,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpermqXvWvIb | Insn::VpermpdXvWvIb => sem_ea::vpermq(b, d.imm as u8, d, &ea),
         Insn::Vinsertf128XvHvWvIb => sem_ea::vinsertx128(b, d.imm as u8, d, &ea),
         Insn::Vinserti128XvHvWvIb => sem_ea::vinsertx128(b, d.imm as u8, d, &ea),
+        Insn::Vextracti32x8WvXvIb => sem_ea::eextracti32x8(b, d, &ea),
         Insn::Vextractf128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::Vextracti128WvXvIb => sem_ea::vextractx128(b, d.imm as u8, d, &ea),
         Insn::VbroadcastssXvWv => sem_ea::vbcastss(b, d, &ea),
@@ -5001,6 +5019,14 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VbroadcastsdXvXv => sem_ea::vbcastsd(b, d, &ea),
         Insn::Vbroadcastf128XvWv => sem_ea::vbcastx128(b, d, &ea),
         Insn::Vbroadcasti128XvWv => sem_ea::vbcastx128(b, d, &ea),
+        Insn::VbroadcastssXvWvEvex => sem_ea::ebroadcast(b, 32, d, &ea),
+        Insn::VbroadcastsdXvWvEvex => sem_ea::ebroadcast(b, 64, d, &ea),
+        Insn::VpbroadcastbXvWvEvex => sem_ea::ebroadcast(b, 8, d, &ea),
+        Insn::VpbroadcastwXvWvEvex => sem_ea::ebroadcast(b, 16, d, &ea),
+        Insn::VpbroadcastdXvWvEvex => sem_ea::ebroadcast(b, 32, d, &ea),
+        Insn::VpbroadcastqXvWvEvex => sem_ea::ebroadcast(b, 64, d, &ea),
+        Insn::VpbroadcastdXvEv => sem_ea::ebroadcast_gpr(b, 32, d, &ea),
+        Insn::VpbroadcastqXvEv => sem_ea::ebroadcast_gpr(b, 64, d, &ea),
         Insn::VpbroadcastbXvWv => sem_ea::vpbroadcast(b, 8, d, &ea),
         Insn::VpbroadcastwXvWv => sem_ea::vpbroadcast(b, 16, d, &ea),
         Insn::VpbroadcastdXvWv => sem_ea::vpbroadcast(b, 32, d, &ea),

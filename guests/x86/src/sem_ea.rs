@@ -7876,6 +7876,180 @@ pub fn vbcastx128<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Resu
 }
 
 /// VPBROADCASTB/W/D/Q。ソースの下位要素を全要素に複製（AVX2）。
+/// VEXTRACTI32X8。zmm ソースの imm*2/imm*2+1 part を ymm 宛の
+/// part 0/1 に写す。メモリ宛にも対応。
+pub fn eextracti32x8<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
+    let src = decode::reg_x5(d);
+    let base = ((d.imm as u8) & 1) as usize * 2;
+    let lo = b.get(sem::zreg_ref(src, base));
+    let hi = b.get(sem::zreg_ref(src, base + 1));
+    match ea {
+        Rm::Reg(_) => {
+            let dst = decode::rm_reg_x5(d);
+            b.set(sem::zreg_ref(dst, 0), lo);
+            b.set(sem::zreg_ref(dst, 1), hi);
+            let zero = b.konst::<W128>(W128::from_u128(0));
+            b.set(sem::zreg_ref(dst, 2), zero);
+            b.set(sem::zreg_ref(dst, 3), zero);
+        }
+        Rm::Mem { a, .. } => {
+            b.store::<W128>(*a, lo, sem::DATA_WRITE)?;
+            let off = b.konst::<W64>(W64::from_u128(16));
+            let a2 = b.add::<W64>(*a, off);
+            b.store::<W128>(a2, hi, sem::DATA_WRITE)?;
+        }
+    }
+    Ok(())
+}
+
+/// VCVTDQ2PD の EVEX 形。出力 part p の 2 個の double は入力 part p/2 の
+/// dword レーン (p%2)*2 と (p%2)*2+1 から変換される。メモリ形では要素
+/// ごとに dword を読む。broadcast は未対応。
+pub fn ecvtdq2pd<B: Backend>(b: &mut B, d: &MapDec, ea: &Rm<B::V<W64>>) -> Result<(), B::Exit> {
+    use polyisa_sem::F64;
+    let n = ev_n(d);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    // dst と src が同じレジスタのとき逐次書き込みで未読の入力 part が
+    // 壊れるので、変換結果を全部先に計算してから書く。
+    let mut results: [Option<B::V<W128>>; 4] = [None, None, None, None];
+    let mut cache: [Option<B::V<W128>>; 4] = [None, None, None, None];
+    for (p, slot) in results.iter_mut().enumerate().take(n) {
+        let mut r = zero;
+        for e in 0..2u32 {
+            let dword_idx = (p as u32 % 2) * 2 + e;
+            let dw: B::V<W32> = match ea {
+                Rm::Reg(_) => {
+                    let sp = p / 2;
+                    let chunk = match cache[sp] {
+                        Some(c) => c,
+                        None => {
+                            let c = b.get(sem::zreg_ref(decode::rm_reg_x5(d), sp));
+                            cache[sp] = Some(c);
+                            c
+                        }
+                    };
+                    let l = lane128(b, chunk, dword_idx * 32, 32);
+                    b.trunc::<W128, W32>(l)
+                }
+                Rm::Mem { a, .. } => {
+                    let idx = (p as u32) * 2 + e;
+                    let off = b.konst::<W64>(W64::from_u128((idx * 4) as u128));
+                    let a = b.add::<W64>(*a, off);
+                    b.load::<W32>(a, sem::DATA_READ)?
+                }
+            };
+            let f = b.fcvt_from_s32::<F64>(dw, 0);
+            let f64 = b.trunc::<F64, W64>(f);
+            let f128 = b.zext::<W64, W128>(f64);
+            r = put_lane128(b, r, f128, e * 64, 64);
+        }
+        *slot = Some(r);
+    }
+    for (p, r) in results.iter().enumerate() {
+        let out = match r {
+            Some(r) => ev_merge(b, d, k, dst, *r, p, true),
+            None => zero,
+        };
+        b.set(sem::zreg_ref(dst, p), out);
+    }
+    Ok(())
+}
+
+/// VBROADCASTSS/SD と VPBROADCASTB/W/D/Q の EVEX 形(xmm/mem ソース)。
+/// 低位要素を全レーンに複製する。
+pub fn ebroadcast<B: Backend>(
+    b: &mut B,
+    bits: u32,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let n = ev_n(d);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let e128: B::V<W128> = match ea {
+        Rm::Reg(_) => b.get(sem::zreg_ref(decode::rm_reg_x5(d), 0)),
+        Rm::Mem { a, .. } => match bits {
+            8 => {
+                let x: B::V<W8> = b.load::<W8>(*a, sem::DATA_READ)?;
+                b.zext::<W8, W128>(x)
+            }
+            16 => {
+                let x: B::V<W16> = b.load::<W16>(*a, sem::DATA_READ)?;
+                b.zext::<W16, W128>(x)
+            }
+            32 => {
+                let x: B::V<W32> = b.load::<W32>(*a, sem::DATA_READ)?;
+                b.zext::<W32, W128>(x)
+            }
+            _ => {
+                let x: B::V<W64> = b.load::<W64>(*a, sem::DATA_READ)?;
+                b.zext::<W64, W128>(x)
+            }
+        },
+    };
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let out = if p < n {
+            let mut r = b.konst::<W128>(W128::from_u128(0));
+            for i in 0..128 / bits {
+                r = put_lane128(b, r, e128, i * bits, bits);
+            }
+            ev_merge(b, d, k, dst, r, p, bits == 64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), out);
+    }
+    Ok(())
+}
+
+/// VPBROADCASTD/Q の EVEX 形。レジスタ形ではソースは GPR で、メモリ形
+/// では幅分を読む。全レーンに複製する。
+pub fn ebroadcast_gpr<B: Backend>(
+    b: &mut B,
+    bits: u32,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let n = ev_parts(d, false);
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let v: B::V<W64> = match ea {
+        Rm::Reg(g) => {
+            if bits == 64 {
+                sem::read64(b, *g)
+            } else {
+                let g64 = sem::read64(b, *g);
+                let x: B::V<W32> = b.trunc::<W64, W32>(g64);
+                b.zext::<W32, W64>(x)
+            }
+        }
+        _ => {
+            if bits == 64 {
+                decode::rd64(b, ea)?
+            } else {
+                let x: B::V<W32> = decode::rd32(b, ea)?;
+                b.zext::<W32, W64>(x)
+            }
+        }
+    };
+    let w64 = bits == 64;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let out = if p < n {
+            let vz = b.zext::<W64, W128>(v);
+            let r = ev_splat128(b, vz, bits);
+            ev_merge(b, d, k, dst, r, p, w64)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), out);
+    }
+    Ok(())
+}
+
 pub fn vpbroadcast<B: Backend>(
     b: &mut B,
     bits: u32,
