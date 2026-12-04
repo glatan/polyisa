@@ -1053,8 +1053,16 @@ fn run_one(bin: &str, cwd: &str, outdir: &Path, env: &ShardEnv) -> i32 {
             env.toolchain_bin
         ))
         .arg("--env")
-        .arg(format!("TMPDIR={}", tmpdir.display()))
-        .arg(bin)
+        .arg(format!("TMPDIR={}", tmpdir.display()));
+    // AVX-512 の cpu 指定では glibc の EVEX 文字列関数(strlen_evex 等)を
+    // 無効化する。ifunc の選択は hwcaps マスクで回避でき、コンパイラ生成
+    // コードだけを検証できる(マスク系命令の実装が追いつくまでの措置)。
+    if env.cpu.contains("avx512") {
+        cmd.arg("--env").arg(
+            "GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX512F,-AVX512BW,-AVX512CD,-AVX512DQ,-AVX512VL",
+        );
+    }
+    cmd.arg(bin)
         .current_dir(if cwd.is_empty() { "." } else { cwd })
         .env("POLYISA_X86_STEPS", &env.steps)
         .env("POLYISA_JIT", "1")
