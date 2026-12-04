@@ -2412,6 +2412,30 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(b, it));
         }
     }
+    // VPROR/VPROL の EVEX imm 形(66.0F 72 の /0 /1)。W で d/q。
+    for (grp, mn) in [(0u8, "vpror"), (1u8, "vprol")] {
+        for w in [false, true] {
+            let wn = if w { "q" } else { "d" };
+            for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+                let mut it = ex(
+                    &format!("{mn}{wn}_hv_wv_ib_evex{}", if vl { "_vl" } else { "" }),
+                    &[Vv, RmX, Imm(B8)],
+                    PfxSel::P66,
+                    ll,
+                    false,
+                    "{op} {h}, {w}, {i}",
+                    "alu",
+                );
+                it.group = Some(grp);
+                it.group_mod = Some(true);
+                it.wsel = Some(w);
+                if vl {
+                    it.when = Pred::Flag("avx512vl".to_string());
+                }
+                m0f.push(MapItem::Insn(0x72, it));
+            }
+        }
+    }
     // VCVTDQ2PD の EVEX 形(F3.0F.W0 E6)。入力は半幅の packed dword。
     {
         let mut it = ex(
@@ -4717,6 +4741,33 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
+    // EVEX VPRORVD/VPRORVQ/VPROLVD/VPROLVQ(0F38.14/15) — 可変ローテート。
+    for (op, w, mn, ed) in [
+        (0x14u8, false, "vprorvd", 4u8),
+        (0x14, true, "vprorvq", 8),
+        (0x15, false, "vprolvd", 4),
+        (0x15, true, "vprolvq", 8),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = ed;
+            it.bcast = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     // EVEX VPERMW/VPERMB(0F38.8D)。全幅 permute。
     for (op, w, mn, ed) in [(0x8Du8, true, "vpermw", 2u8), (0x8D, false, "vpermb", 1)] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {

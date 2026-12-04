@@ -5020,6 +5020,30 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpshufdXvWvIb => sem_ea::vpshuf(b, 0, d.imm as u8, d, &ea),
         Insn::VpshufhwXvWvIb => sem_ea::vpshuf(b, 1, d.imm as u8, d, &ea),
         Insn::VpshuflwXvWvIb => sem_ea::vpshuf(b, 2, d.imm as u8, d, &ea),
+        Insn::VproldHvWvIbEvex | Insn::VproldHvWvIbEvexVl => {
+            sem_ea::erot::<B, W32>(b, true, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VprolqHvWvIbEvex | Insn::VprolqHvWvIbEvexVl => {
+            sem_ea::erot::<B, W64>(b, true, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VprordHvWvIbEvex | Insn::VprordHvWvIbEvexVl => {
+            sem_ea::erot::<B, W32>(b, false, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VprorqHvWvIbEvex | Insn::VprorqHvWvIbEvexVl => {
+            sem_ea::erot::<B, W64>(b, false, Some(d.imm as u8), d, &ea)
+        }
+        Insn::VprolvdXvHvWvEvex | Insn::VprolvdXvHvWvEvexvl => {
+            sem_ea::erot::<B, W32>(b, true, None, d, &ea)
+        }
+        Insn::VprolvqXvHvWvEvex | Insn::VprolvqXvHvWvEvexvl => {
+            sem_ea::erot::<B, W64>(b, true, None, d, &ea)
+        }
+        Insn::VprorvdXvHvWvEvex | Insn::VprorvdXvHvWvEvexvl => {
+            sem_ea::erot::<B, W32>(b, false, None, d, &ea)
+        }
+        Insn::VprorvqXvHvWvEvex | Insn::VprorvqXvHvWvEvexvl => {
+            sem_ea::erot::<B, W64>(b, false, None, d, &ea)
+        }
         Insn::Vpermi2wXvHvWvEvex | Insn::Vpermi2wXvHvWvEvexvl => {
             sem_ea::eperm2::<B, W16>(b, false, d, &ea)
         }

@@ -6542,6 +6542,83 @@ fn perm_pick8<B: Backend, W: polyisa_sem::Width>(
     acc.unwrap()
 }
 
+/// EVEX ローテート — imm 形と可変形。
+/// left: 左ローテート。imm は Some(定数) か None(可変=rm がカウント)。
+#[allow(clippy::needless_range_loop)]
+pub fn erot<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    left: bool,
+    imm: Option<u8>,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    // imm 形は modrm.reg がグループ選択子なので宛先は vvvv、
+    // 可変形は通常の reg 宛先。
+    let dst = if imm.is_some() {
+        d.vex_v
+    } else {
+        decode::reg_x5(d)
+    };
+    let src = d.vex_v;
+    let per_part = (128 / W::BITS) as usize;
+    let bits = W::BITS as u128;
+    let mut ss: [B::V<W128>; 4] = [b.konst::<W128>(W128::from_u128(0)); 4];
+    let mut cc: [B::V<W128>; 4] = [b.konst::<W128>(W128::from_u128(0)); 4];
+    for p in 0..n {
+        if imm.is_some() {
+            // imm 形: ソースは rm、カウントは定数
+            ss[p] = ev_src(b, d, ea, p, w64)?;
+        } else {
+            // 可変形: ソースは vvvv、カウントは rm
+            ss[p] = b.get(sem::zreg_ref(src, p));
+            cc[p] = ev_src(b, d, ea, p, w64)?;
+        }
+    }
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let mut r = zero;
+            for e in 0..per_part {
+                let x = {
+                    let l = lane128(b, ss[p], (e as u32) * W::BITS, W::BITS);
+                    b.trunc::<W128, W>(l)
+                };
+                // カウントを幅で mod する。bits - c = bits のとき
+                // シフト結果は 0 になる(IR の幅以上シフトは 0)ので
+                // 既存のスカラーローテートと同じ構成で正しい。
+                let cnt = match imm {
+                    Some(c) => b.konst::<W>(W::from_u128((c as u128) % bits)),
+                    None => {
+                        let l = lane128(b, cc[p], (e as u32) * W::BITS, W::BITS);
+                        let cv = b.trunc::<W128, W>(l);
+                        let m = b.konst::<W>(W::from_u128(bits - 1));
+                        b.and::<W>(cv, m)
+                    }
+                };
+                let bw = b.konst::<W>(W::from_u128(bits));
+                let cmp2 = b.sub::<W>(bw, cnt);
+                let (lo, hi) = if left {
+                    (b.shl::<W>(x, cnt), b.shr_l::<W>(x, cmp2))
+                } else {
+                    (b.shr_l::<W>(x, cnt), b.shl::<W>(x, cmp2))
+                };
+                let val = b.or::<W>(lo, hi);
+                let v128 = b.zext::<W, W128>(val);
+                r = put_lane128(b, r, v128, (e as u32) * W::BITS, W::BITS);
+            }
+            ev_merge_w::<B, W>(b, d, k, dst, r, p)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 /// EVEX VPERMW/VPERMB — 単一テーブルの全幅 permute。
 /// インデックスは src1(vvvv)、テーブルは src2(rm)。幅は全ベクタにまたがる。
 #[allow(clippy::needless_range_loop)]
