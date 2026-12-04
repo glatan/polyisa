@@ -126,6 +126,26 @@ fn sec_cap() -> usize {
     })
 }
 
+/// キャッシュ済み翻訳の再利用で `record` を飛ばすとき、その副作用
+/// （ブロックのバイト列を含むページをコードと印す）を再現する。
+/// 印は世代進行の条件なので、再利用で印が欠けるとブロックへの
+/// 書き込み（内側 JIT のパッチ等）で世代が進まず、fast cache の
+/// 陳腐な翻訳が生き残る。
+fn remark_code(mem: &mut polyisa_mem::AddressSpace, start: u64, end: u64) {
+    if end <= start {
+        return;
+    }
+    let mut a = start;
+    loop {
+        mem.mark_code(polyisa_mem::VirtAddr(a));
+        let next = (a | 0xfff).wrapping_add(1);
+        if next >= end || next == 0 {
+            break;
+        }
+        a = next;
+    }
+}
+
 /// `mem` の `start..end` を fetch アクセスで読んで FNV-1a で
 /// ハッシュする。読めない範囲があれば `None`（その候補は外れ扱い）。
 fn hash_fetch(mem: &polyisa_mem::AddressSpace, start: u64, end: u64) -> Option<u64> {
@@ -758,6 +778,7 @@ impl Jit {
         if ironly_enabled() {
             if let Some(r) = self.ircache.get(&key) {
                 let r = r.clone();
+                remark_code(&mut b.mem, pc, r.fall);
                 return Some(self.exec_ir(b, &r));
             }
             return match record_block(prof, t, b, pc) {
@@ -814,6 +835,7 @@ impl Jit {
             && !noircache_enabled()
             && let Some(r) = self.ircache.get(&key)
         {
+            remark_code(&mut b.mem, pc, r.fall);
             let warm = warm_opt();
             if warm != 0 && u64::from(n) == warm && !r.ir.opt {
                 // 暖まったブロックは 1 度だけ最適化してキャッシュを
@@ -857,8 +879,10 @@ impl Jit {
                 e.hits += 1;
             }
             let e = &self.secondary.get(&ck).expect("sec_find が返した鍵")[i];
+            let end = e.end;
             if let Some(c) = &e.code {
                 self.sec_hit_code += 1;
+                remark_code(&mut b.mem, pc, end);
                 // 機械語ごと再利用: 記録も翻訳も飛ばして fast cache に載せる。
                 let c = std::rc::Rc::clone(c);
                 let insns = e.insns;
@@ -897,6 +921,7 @@ impl Jit {
                     .rec
                     .clone()
                     .expect("code なしのエントリは rec を持つ");
+                remark_code(&mut b.mem, pc, r.fall);
                 if !noircache_enabled() {
                     self.ircache.insert(key, std::rc::Rc::clone(&r));
                 }
@@ -924,13 +949,12 @@ impl Jit {
         let (r, sec_slot) = match sec {
             Some((ck, i)) => {
                 self.sec_hit_rec += 1;
-                (
-                    self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
-                        .rec
-                        .clone()
-                        .expect("code なしのエントリは rec を持つ"),
-                    Some((ck, i)),
-                )
+                let r = self.secondary.get(&ck).expect("sec_find が返した鍵")[i]
+                    .rec
+                    .clone()
+                    .expect("code なしのエントリは rec を持つ");
+                remark_code(&mut b.mem, pc, r.fall);
+                (r, Some((ck, i)))
             }
             None => match record_block(prof, t, b, pc) {
                 Some(r) => (std::rc::Rc::new(r), None),
