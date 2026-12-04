@@ -2293,6 +2293,25 @@ pub fn build_maps(m: &mut Model) {
         it.edisp = edisp;
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(op, it));
+        // xmm/ymm 形(AVX512VL)。er/sae は 512 ビット形専用なので付けない。
+        // er=true の浮動小数点形はレジスタ形で L'L が丸め指定に転用される
+        // ためエンコーディングが衝突し、別途の扱いが必要(未対応)。
+        if !er {
+            let mut iv = ex(
+                &format!("{mn}_xv_hv_wv_evexvl"),
+                &[RegX, Vv, RmX],
+                sel,
+                0b011,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            iv.bcast = true;
+            iv.edisp = edisp;
+            iv.wsel = Some(w);
+            iv.when = Pred::Flag("avx512vl".to_string());
+            m0f.push(MapItem::Insn(op, iv));
+        }
     }
     // EVEX byte/word 整数演算(AVX512BW・0F マップ)。VEX 形と同名で
     // dispatch を共有し、d.evex で分岐する。W=0 固定で要素幅は
@@ -5326,6 +5345,28 @@ fn build_map_0f38(m: &mut Model) {
             it.when = Pred::Flag("avx512dq".to_string());
         }
         v.push(MapItem::Insn(op, it));
+        // xmm/ymm 形(AVX512VL)。
+        let mut iv = ex(
+            &format!("{mn}_xv_hv_wv_evexvl"),
+            &[RegX, Vv, RmX],
+            PfxSel::P66,
+            0b011,
+            false,
+            "{op} {x}, {h}, {w}",
+            "alu",
+        );
+        iv.bcast = true;
+        iv.edisp = edisp;
+        iv.wsel = Some(w);
+        iv.when = if dq {
+            Pred::All(vec![
+                Pred::Flag("avx512vl".to_string()),
+                Pred::Flag("avx512dq".to_string()),
+            ])
+        } else {
+            Pred::Flag("avx512vl".to_string())
+        };
+        v.push(MapItem::Insn(op, iv));
     }
     // VPABSD/Q（単項、vvvv=1111b 必須）。どちらも avx512f。
     for (op, mn, w, edisp, dq) in [
@@ -5348,6 +5389,21 @@ fn build_map_0f38(m: &mut Model) {
             it.when = Pred::Flag("avx512dq".to_string());
         }
         v.push(MapItem::Insn(op, it));
+          // xmm/ymm 形(AVX512VL)。
+        let mut iv = ex(
+            &format!("{mn}_xv_wv_evexvl"),
+            &[RegX, RmX],
+            PfxSel::P66,
+            0b011,
+            true,
+            "{op} {x}, {w}",
+            "alu",
+        );
+        iv.bcast = true;
+        iv.edisp = edisp;
+        iv.wsel = Some(w);
+        iv.when = Pred::Flag("avx512vl".to_string());
+        v.push(MapItem::Insn(op, iv));
     }
     // AMX（VEX.128.0F38.W0）。TILECFG 系は pp がグループ選択子、
     // TILELOADD/STORED は sibmem 限定、ドット積は dst=modrm.reg・

@@ -4595,14 +4595,14 @@ fn dispatch_map_inner<B: Backend>(
         }
         Insn::VsubssXvHvWv => sem_ea::vsfloat(b, sem_ea::Fop::Sub, 32, d, &ea),
         Insn::VsubsdXvHvWv => sem_ea::vsfloat(b, sem_ea::Fop::Sub, 64, d, &ea),
-        Insn::VminpsXvHvWv => {
+        Insn::VminpsXvHvWv | Insn::VminpsXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::efloat(b, sem_ea::Fop::Min, d, &ea)
             } else {
                 sem_ea::vpfloat(b, sem_ea::Fop::Min, 32, d, &ea)
             }
         }
-        Insn::VminpdXvHvWv => {
+        Insn::VminpdXvHvWv | Insn::VminpdXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::efloat(b, sem_ea::Fop::Min, d, &ea)
             } else {
@@ -4627,14 +4627,14 @@ fn dispatch_map_inner<B: Backend>(
         }
         Insn::VdivssXvHvWv => sem_ea::vsfloat(b, sem_ea::Fop::Div, 32, d, &ea),
         Insn::VdivsdXvHvWv => sem_ea::vsfloat(b, sem_ea::Fop::Div, 64, d, &ea),
-        Insn::VmaxpsXvHvWv => {
+        Insn::VmaxpsXvHvWv | Insn::VmaxpsXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::efloat(b, sem_ea::Fop::Max, d, &ea)
             } else {
                 sem_ea::vpfloat(b, sem_ea::Fop::Max, 32, d, &ea)
             }
         }
-        Insn::VmaxpdXvHvWv => {
+        Insn::VmaxpdXvHvWv | Insn::VmaxpdXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::efloat(b, sem_ea::Fop::Max, d, &ea)
             } else {
@@ -4706,7 +4706,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpcmpgtwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::CmpGtS, d, &ea),
         Insn::VpcmpgtdXvHvWv => sem_ea::vpint::<B, W32>(b, sem_ea::Iop::CmpGtS, d, &ea),
         Insn::VpcmpgtqXvHvWv => sem_ea::vpint::<B, W64>(b, sem_ea::Iop::CmpGtS, d, &ea),
-        Insn::VpaddqXvHvWv => {
+        Insn::VpaddqXvHvWv | Insn::VpaddqXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::Add, d, &ea)
             } else {
@@ -4714,7 +4714,7 @@ fn dispatch_map_inner<B: Backend>(
             }
         }
         Insn::VpmullwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::MulLo, d, &ea),
-        Insn::VpmulldXvHvWv => {
+        Insn::VpmulldXvHvWv | Insn::VpmulldXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::MulLo, d, &ea)
             } else {
@@ -4738,7 +4738,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpminswXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::MinS, d, &ea),
         Insn::VpmaxswXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::MaxS, d, &ea),
         Insn::VpminsbXvHvWv => sem_ea::vpint::<B, W8>(b, sem_ea::Iop::MinS, d, &ea),
-        Insn::VpminsdXvHvWv => {
+        Insn::VpminsdXvHvWv | Insn::VpminsdXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::MinS, d, &ea)
             } else {
@@ -4746,7 +4746,7 @@ fn dispatch_map_inner<B: Backend>(
             }
         }
         Insn::VpminuwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::MinU, d, &ea),
-        Insn::VpminudXvHvWv => {
+        Insn::VpminudXvHvWv | Insn::VpminudXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::MinU, d, &ea)
             } else {
@@ -4754,7 +4754,7 @@ fn dispatch_map_inner<B: Backend>(
             }
         }
         Insn::VpmaxsbXvHvWv => sem_ea::vpint::<B, W8>(b, sem_ea::Iop::MaxS, d, &ea),
-        Insn::VpmaxsdXvHvWv => {
+        Insn::VpmaxsdXvHvWv | Insn::VpmaxsdXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::MaxS, d, &ea)
             } else {
@@ -4762,7 +4762,7 @@ fn dispatch_map_inner<B: Backend>(
             }
         }
         Insn::VpmaxuwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::MaxU, d, &ea),
-        Insn::VpmaxudXvHvWv => {
+        Insn::VpmaxudXvHvWv | Insn::VpmaxudXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::MaxU, d, &ea)
             } else {
@@ -4774,14 +4774,14 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpsigndXvHvWv => sem_ea::vpint::<B, W32>(b, sem_ea::Iop::Sign, d, &ea),
         Insn::VpsubbXvHvWv => sem_ea::vpint::<B, W8>(b, sem_ea::Iop::Sub, d, &ea),
         Insn::VpsubwXvHvWv => sem_ea::vpint::<B, W16>(b, sem_ea::Iop::Sub, d, &ea),
-        Insn::VpsubdXvHvWv => {
+        Insn::VpsubdXvHvWv | Insn::VpsubdXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::Sub, d, &ea)
             } else {
                 sem_ea::vpint::<B, W32>(b, sem_ea::Iop::Sub, d, &ea)
             }
         }
-        Insn::VpsubqXvHvWv => {
+        Insn::VpsubqXvHvWv | Insn::VpsubqXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::Sub, d, &ea)
             } else {
@@ -4853,7 +4853,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpaddwXvHvWvEvex | Insn::VpaddwXvHvWvEvexvl => {
             sem_ea::eintw::<B, W16>(b, sem_ea::Iop::Add, d, &ea)
         }
-        Insn::VpadddXvHvWv => {
+        Insn::VpadddXvHvWv | Insn::VpadddXvHvWvEvexvl => {
             if d.evex {
                 sem_ea::eint(b, sem_ea::Iop::Add, d, &ea)
             } else {
@@ -4861,11 +4861,21 @@ fn dispatch_map_inner<B: Backend>(
             }
         }
         // EVEX 専用の FVM 項目（同名 VEX 変種が無いもの）。
-        Insn::VpmullqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MulLo, d, &ea),
-        Insn::VpminsqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MinS, d, &ea),
-        Insn::VpminuqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MinU, d, &ea),
-        Insn::VpmaxsqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MaxS, d, &ea),
-        Insn::VpmaxuqXvHvWv => sem_ea::eint(b, sem_ea::Iop::MaxU, d, &ea),
+        Insn::VpmullqXvHvWv | Insn::VpmullqXvHvWvEvexvl => {
+            sem_ea::eint(b, sem_ea::Iop::MulLo, d, &ea)
+        }
+        Insn::VpminsqXvHvWv | Insn::VpminsqXvHvWvEvexvl => {
+            sem_ea::eint(b, sem_ea::Iop::MinS, d, &ea)
+        }
+        Insn::VpminuqXvHvWv | Insn::VpminuqXvHvWvEvexvl => {
+            sem_ea::eint(b, sem_ea::Iop::MinU, d, &ea)
+        }
+        Insn::VpmaxsqXvHvWv | Insn::VpmaxsqXvHvWvEvexvl => {
+            sem_ea::eint(b, sem_ea::Iop::MaxS, d, &ea)
+        }
+        Insn::VpmaxuqXvHvWv | Insn::VpmaxuqXvHvWvEvexvl => {
+            sem_ea::eint(b, sem_ea::Iop::MaxU, d, &ea)
+        }
         Insn::VpternlogdXvHvWvIb
         | Insn::VpternlogqXvHvWvIb
         | Insn::VpternlogdXvHvWvIbVl
@@ -4883,7 +4893,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpxordXvHvWv | Insn::VpxorqXvHvWv | Insn::VpxordXvHvWvVl | Insn::VpxorqXvHvWvVl => {
             sem_ea::elogic(b, sem_ea::Lop::Xor, d, &ea)
         }
-        Insn::VpabsqXvWv => sem_ea::eabs(b, d, &ea),
+        Insn::VpabsqXvWv | Insn::VpabsqXvWvEvexvl => sem_ea::eabs(b, d, &ea),
         Insn::VpsrlwXvHvWv => sem_ea::vpshift::<B, W16>(b, sem_ea::Psh::R, d, &ea),
         Insn::VpsrldXvHvWv => sem_ea::vpshift::<B, W32>(b, sem_ea::Psh::R, d, &ea),
         Insn::VpsrlqXvHvWv => sem_ea::vpshift::<B, W64>(b, sem_ea::Psh::R, d, &ea),
@@ -4993,7 +5003,7 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VtestpdXvWv => sem_ea::vtestf(b, d, 64, &ea),
         Insn::VpabsbXvWv => sem_ea::vpabs::<B, W8>(b, d, &ea),
         Insn::VpabswXvWv => sem_ea::vpabs::<B, W16>(b, d, &ea),
-        Insn::VpabsdXvWv => {
+        Insn::VpabsdXvWv | Insn::VpabsdXvWvEvexvl => {
             if d.evex {
                 sem_ea::eabs(b, d, &ea)
             } else {
