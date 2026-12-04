@@ -623,6 +623,21 @@ fn tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOTLB").is_some())
 }
 
+/// 診断: POLYISA_MEM_PARANOID で全書き込みに世代進行を強制する。
+fn paranoid_write_bump() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_MEM_PARANOID").is_some())
+}
+
+/// 診断: POLYISA_MEM_NOJITTLB で JIT 用 shadow TLB の充填を全て止め、
+/// 生成コードの fastmem を殺す(切り分け用)。
+fn jit_tlb_disabled() -> bool {
+    use std::sync::OnceLock;
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOJITTLB").is_some())
+}
+
 /// 診断: POLYISA_MEM_TLBCHK で TLB ヒットのフレーム同一性をページ表と
 /// 照合する(陳腐項目の捕捉用)。
 fn tlb_check() -> bool {
@@ -1002,12 +1017,16 @@ impl AddressSpace {
                     frame: entry.frame.clone(),
                     perms: entry.perms,
                 });
-                self.jit_tlb.borrow_mut()[idx] = JitTlbEntry {
-                    tag: no.0,
-                    host: entry.frame.as_slice().as_ptr() as u64,
-                    perms: u64::from(entry.perms.0) | direct_w,
-                    pad: 0,
-                };
+                if jit_tlb_disabled() {
+                    self.jit_tlb.borrow_mut()[idx] = JIT_TLB_INVALID;
+                } else {
+                    self.jit_tlb.borrow_mut()[idx] = JitTlbEntry {
+                        tag: no.0,
+                        host: entry.frame.as_slice().as_ptr() as u64,
+                        perms: u64::from(entry.perms.0) | direct_w,
+                        pad: 0,
+                    };
+                }
             }
             off += n;
         }
@@ -1068,16 +1087,22 @@ impl AddressSpace {
                 } else {
                     0
                 };
-                self.jit_tlb.borrow_mut()[ti] = JitTlbEntry {
-                    tag: no.0,
-                    host: entry.frame.as_slice().as_ptr() as u64,
-                    perms: u64::from(entry.perms.0) | direct_w,
-                    pad: 0,
-                };
+                if jit_tlb_disabled() {
+                    self.jit_tlb.borrow_mut()[ti] = JIT_TLB_INVALID;
+                } else {
+                    self.jit_tlb.borrow_mut()[ti] = JitTlbEntry {
+                        tag: no.0,
+                        host: entry.frame.as_slice().as_ptr() as u64,
+                        perms: u64::from(entry.perms.0) | direct_w,
+                        pad: 0,
+                    };
+                }
             }
             entry.cow = false;
             // 借用が終わってから世代を進める。
-            if is_code {
+            // 診断: POLYISA_MEM_PARANOID は全書き込みで進める(陳腐化
+            // 仮説の決定打 — これで死ぬなら無効化欠落ではない)。
+            if is_code || paranoid_write_bump() {
                 self.bump_generation();
             }
             off += n;
