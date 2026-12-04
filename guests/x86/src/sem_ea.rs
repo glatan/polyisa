@@ -6542,6 +6542,108 @@ fn perm_pick8<B: Backend, W: polyisa_sem::Width>(
     acc.unwrap()
 }
 
+/// EVEX VPMOV(truncate 系) — 狭め変換。store クラスで
+/// modrm.reg がソース・rm が宛先(レジスタまたはメモリ)。
+/// dst 要素 j = src 要素 j の下位ビット。writemask は dst 要素粒度。
+/// レジスタ宛は狭い幅に書いて上位をゼロ、メモリ宛はマスク要素を書かない。
+#[allow(clippy::needless_range_loop)]
+pub fn edownc<B: Backend, SW: polyisa_sem::Width, DW: polyisa_sem::Width>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let k = ev_k(b, d);
+    let src = decode::reg_x5(d);
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    let mut ss: [B::V<W128>; 4] = [zero; 4];
+    for p in 0..n {
+        ss[p] = b.get(sem::zreg_ref(src, p));
+    }
+    let src_per_part = (128 / SW::BITS) as usize;
+    let dst_per_part = (128 / DW::BITS) as usize;
+    let total_elems = n * src_per_part;
+    let dst_parts = total_elems.div_ceil(dst_per_part);
+    // 狭め変換した値を dst part ごとに構築する
+    let mut out: [B::V<W128>; 4] = [zero; 4];
+    for p in 0..dst_parts {
+        let mut r = zero;
+        for e in 0..dst_per_part {
+            let g = p * dst_per_part + e;
+            if g >= total_elems {
+                break;
+            }
+            let sp = g / src_per_part;
+            let se = g % src_per_part;
+            let l = lane128(b, ss[sp], (se as u32) * SW::BITS, SW::BITS);
+            let sv = b.trunc::<W128, SW>(l);
+            let dv = b.trunc::<SW, DW>(sv);
+            let d128 = b.zext::<DW, W128>(dv);
+            r = put_lane128(b, r, d128, (e as u32) * DW::BITS, DW::BITS);
+        }
+        out[p] = r;
+    }
+    match ea {
+        Rm::Reg(_) => {
+            let dst = decode::rm_reg_x5(d);
+            let mut dorig: [B::V<W128>; 4] = [zero; 4];
+            for p in 0..dst_parts {
+                dorig[p] = b.get(sem::zreg_ref(dst, p));
+            }
+            for p in 0..4 {
+                let v = if p < dst_parts {
+                    let r = out[p];
+                    if d.evex_aaa == 0 {
+                        r
+                    } else {
+                        let m = ev_kmask128w(b, k, p, DW::BITS);
+                        let keep = if d.evex_z { zero } else { dorig[p] };
+                        let masked = b.and::<W128>(r, m);
+                        let nm = b.not::<W128>(m);
+                        let kept = b.and::<W128>(keep, nm);
+                        b.or::<W128>(masked, kept)
+                    }
+                } else {
+                    zero
+                };
+                b.set(sem::zreg_ref(dst, p), v);
+            }
+        }
+        Rm::Mem { a, .. } => {
+            // メモリ宛: マスク無しなら part 単位、マスク付きは立っている
+            // 要素だけを要素単位で書く(立っていない要素はメモリ不変)。
+            if d.evex_aaa == 0 {
+                for p in 0..dst_parts {
+                    let off = b.konst::<W64>(W64::from_u128((p * 16) as u128));
+                    let a2 = b.add::<W64>(*a, off);
+                    b.store::<W128>(a2, out[p], sem::DATA_WRITE)?;
+                }
+            } else {
+                for g in 0..total_elems {
+                    let one = b.konst::<W64>(W64::from_u128(1));
+                    let sh = b.konst::<W64>(W64::from_u128(g as u128));
+                    let kk = b.shr_l::<W64>(k, sh);
+                    let bit = b.and::<W64>(kk, one);
+                    let z = b.konst::<W64>(W64::from_u128(0));
+                    let on = b.cmp::<W64>(polyisa_sem::Cmp::Ne, bit, z);
+                    let p = g / dst_per_part;
+                    let e = g % dst_per_part;
+                    let l = lane128(b, out[p], (e as u32) * DW::BITS, DW::BITS);
+                    let dv = b.trunc::<W128, DW>(l);
+                    let off = b.konst::<W64>(W64::from_u128((g * (DW::BITS as usize) / 8) as u128));
+                    let a2 = b.add::<W64>(*a, off);
+                    b.if_then(on, |b| {
+                        b.store::<DW>(a2, dv, sem::DATA_WRITE)?;
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// EVEX VPSHLD/VPSHRD — ファネルシフト(ダブルシフト)。
 /// shld: dst[i] = (vvvv[i] << c) | (rm[i] >> (bits - c))
 /// shrd: dst[i] = (rm[i] >> c) | (vvvv[i] << (bits - c))

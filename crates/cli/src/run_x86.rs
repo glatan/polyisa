@@ -5020,6 +5020,12 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpshufdXvWvIb => sem_ea::vpshuf(b, 0, d.imm as u8, d, &ea),
         Insn::VpshufhwXvWvIb => sem_ea::vpshuf(b, 1, d.imm as u8, d, &ea),
         Insn::VpshuflwXvWvIb => sem_ea::vpshuf(b, 2, d.imm as u8, d, &ea),
+        Insn::VpmovwbWvXvEvex | Insn::VpmovwbWvXvEvexvl => sem_ea::edownc::<B, W16, W8>(b, d, &ea),
+        Insn::VpmovdbWvXvEvex | Insn::VpmovdbWvXvEvexvl => sem_ea::edownc::<B, W32, W8>(b, d, &ea),
+        Insn::VpmovqbWvXvEvex | Insn::VpmovqbWvXvEvexvl => sem_ea::edownc::<B, W64, W8>(b, d, &ea),
+        Insn::VpmovdwWvXvEvex | Insn::VpmovdwWvXvEvexvl => sem_ea::edownc::<B, W32, W16>(b, d, &ea),
+        Insn::VpmovqwWvXvEvex | Insn::VpmovqwWvXvEvexvl => sem_ea::edownc::<B, W64, W16>(b, d, &ea),
+        Insn::VpmovqdWvXvEvex | Insn::VpmovqdWvXvEvexvl => sem_ea::edownc::<B, W64, W32>(b, d, &ea),
         Insn::VpshldwXvHvWvIb | Insn::VpshldwXvHvWvIbVl => {
             sem_ea::eshld::<B, W16>(b, true, Some(d.imm as u8), d, &ea)
         }
@@ -5092,6 +5098,24 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VprorvqXvHvWvEvex | Insn::VprorvqXvHvWvEvexvl => {
             sem_ea::erot::<B, W64>(b, false, None, d, &ea)
         }
+        Insn::VpermdXvHvWvEvex | Insn::VpermdXvHvWvEvexvl => sem_ea::eperm::<B, W32>(b, d, &ea),
+        Insn::VpermqXvHvWvEvex | Insn::VpermqXvHvWvEvexvl => sem_ea::eperm::<B, W64>(b, d, &ea),
+        Insn::Vpermi2dXvHvWvEvex
+        | Insn::Vpermi2dXvHvWvEvexvl
+        | Insn::Vpermi2psXvHvWvEvex
+        | Insn::Vpermi2psXvHvWvEvexvl => sem_ea::eperm2::<B, W32>(b, false, d, &ea),
+        Insn::Vpermi2qXvHvWvEvex
+        | Insn::Vpermi2qXvHvWvEvexvl
+        | Insn::Vpermi2pdXvHvWvEvex
+        | Insn::Vpermi2pdXvHvWvEvexvl => sem_ea::eperm2::<B, W64>(b, false, d, &ea),
+        Insn::Vpermt2dXvHvWvEvex
+        | Insn::Vpermt2dXvHvWvEvexvl
+        | Insn::Vpermt2psXvHvWvEvex
+        | Insn::Vpermt2psXvHvWvEvexvl => sem_ea::eperm2::<B, W32>(b, true, d, &ea),
+        Insn::Vpermt2qXvHvWvEvex
+        | Insn::Vpermt2qXvHvWvEvexvl
+        | Insn::Vpermt2pdXvHvWvEvex
+        | Insn::Vpermt2pdXvHvWvEvexvl => sem_ea::eperm2::<B, W64>(b, true, d, &ea),
         Insn::Vpermi2wXvHvWvEvex | Insn::Vpermi2wXvHvWvEvexvl => {
             sem_ea::eperm2::<B, W16>(b, false, d, &ea)
         }

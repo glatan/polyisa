@@ -4741,6 +4741,34 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
+    // EVEX VPMOV truncate 系(0F38.30-35 F3) — 狭め変換。
+    // ll はソース幅をエンコードする(zmm src=0b100)。
+    for (op, mn) in [
+        (0x30u8, "vpmovwb"),
+        (0x31, "vpmovdb"),
+        (0x32, "vpmovqb"),
+        (0x33, "vpmovdw"),
+        (0x34, "vpmovqw"),
+        (0x35, "vpmovqd"),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_wv_xv{sfx}"),
+                &[RmX, RegX],
+                PfxSel::PF3,
+                ll,
+                false,
+                "{op} {w}, {x}",
+                "store",
+            );
+            it.wsel = Some(false);
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     // EVEX VPSHLDV/VPSHRDV(0F38.70-73) — 可変ファネルシフト。
     for (op, w, mn, ed) in [
         (0x70u8, true, "vpshldvw", 2u8),
@@ -4844,12 +4872,42 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
+    // EVEX VPERMD/Q(0F38.36) — 単一テーブル全幅 permute(d/q 幅)。
+    for (w, mn) in [(false, "vpermd"), (true, "vpermq")] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = if w { 8 } else { 4 };
+            it.bcast = true;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(0x36, it));
+        }
+    }
     // EVEX VPERMI2/VPERMT2(0F38.75/7D) — 2ソーステーブル permute。
     for (op, w, mn, ed) in [
         (0x75u8, true, "vpermi2w", 2u8),
         (0x75, false, "vpermi2b", 1),
         (0x7D, true, "vpermt2w", 3),
         (0x7D, false, "vpermt2b", 3),
+        (0x76, false, "vpermi2d", 4),
+        (0x76, true, "vpermi2q", 8),
+        (0x7E, false, "vpermt2d", 4),
+        (0x7E, true, "vpermt2q", 8),
+        (0x77, false, "vpermi2ps", 4),
+        (0x77, true, "vpermi2pd", 8),
+        (0x7F, false, "vpermt2ps", 4),
+        (0x7F, true, "vpermt2pd", 8),
     ] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
             let sfx = if vl { "_evexvl" } else { "_evex" };
