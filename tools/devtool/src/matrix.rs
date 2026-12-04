@@ -1,0 +1,652 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! 12 セル・マトリクスのドライバ。
+//!
+//! セルは ISA レベル(v1..v4)×配置(A/B/C)の直積:
+//! - A: host でビルド → polyisa で実行
+//! - B: polyisa でビルド → host で実行
+//! - C: polyisa でビルドも実行も
+//!
+//! 台帳 `.local/matrix/cells.tsv` は本ドライバが更新する成果物であり、
+//! 人手で編集しない。リファレンスは `.local/matrix/refs/<level>/` に
+//! shard 互換レイアウトで置き、生成時の HEAD sha を ref.meta に残す。
+
+use std::path::{Path, PathBuf};
+
+use crate::selftest;
+
+const MATRIX_USAGE: &str = "使い方: devtool matrix:<サブコマンド> [引数...]
+
+サブコマンド:
+  matrix:ref <level>        host リファレンスを生成する(v1..v4)
+  matrix:build <cell>       emu 内で workspace をビルドする(b-v1 等)
+  matrix:run-host <cell>    emu ビルド産物を host で実行する
+  matrix:compare <cell>     host 実行結果をリファレンスと比較する
+  matrix:cell <cell>        セル pipeline を一通り実行する
+  matrix:status             cells.tsv の内容を表示する";
+
+/// ISA レベルの設定。emu の cpu 指定はテスト実行時に使う。
+struct Level {
+    name: &'static str,
+    target_cpu: &'static str,
+    emu_cpu: &'static str,
+}
+
+fn level_of(name: &str) -> Option<Level> {
+    // v2/v3/v4 の feature 名は run_x86.rs の ISA_V2/V3/V4 に合わせる。
+    let v2 = "+cx16,+lahf_lm,+popcnt,+sse3,+ssse3,+sse4_1,+sse4_2";
+    let v3f = "+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+lzcnt,+movbe,+xsave";
+    let v4f = "+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl";
+    Some(match name {
+        "v1" => Level {
+            name: "v1",
+            target_cpu: "x86-64",
+            emu_cpu: "x86:",
+        },
+        "v2" => Level {
+            name: "v2",
+            target_cpu: "x86-64-v2",
+            emu_cpu: Box::leak(format!("x86:{v2}").into_boxed_str()),
+        },
+        "v3" => Level {
+            name: "v3",
+            target_cpu: "x86-64-v3",
+            emu_cpu: Box::leak(format!("x86:{v2},{v3f}").into_boxed_str()),
+        },
+        "v4" => Level {
+            name: "v4",
+            target_cpu: "x86-64-v4",
+            emu_cpu: Box::leak(format!("x86:{v2},{v3f},{v4f}").into_boxed_str()),
+        },
+        _ => return None,
+    })
+}
+
+/// セル id(b-v1 等)を配置とレベルに分解する。
+fn parse_cell(cell: &str) -> Option<(char, Level)> {
+    let (kind, level) = cell.split_once('-')?;
+    let k = kind.chars().next()?;
+    if !matches!(k, 'a' | 'b' | 'c') || kind.len() != 1 {
+        return None;
+    }
+    Some((k, level_of(level)?))
+}
+
+fn matrix_dir(root: &Path) -> PathBuf {
+    root.join(".local/matrix")
+}
+
+/// レベル別の rustflags。emu 内・host 共通。
+fn rustflags(lv: &Level) -> String {
+    format!("-C target-cpu={}", lv.target_cpu)
+}
+
+/// HEAD の sha。取得できなければ unknown。
+fn head_sha(root: &Path) -> String {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output();
+    match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+/// 台帳の1行を更新する(なければ追記)。cell 列が主キー。
+fn ledger_update(root: &Path, cell: &str, state: &str, cost_secs: u64, log: &str, note: &str) {
+    let dir = matrix_dir(root);
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("cells.tsv");
+    let sha = head_sha(root);
+    let now = selftest::now_iso();
+    let newrow = format!("{cell}\t{state}\t{now}\t{sha}\t{cost_secs}\t{log}\t{note}");
+    let mut rows: Vec<String> = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with("cell\t"))
+        .map(str::to_string)
+        .collect();
+    rows.retain(|l| l.split('\t').next() != Some(cell));
+    rows.push(newrow);
+    rows.sort();
+    let mut out = String::from("cell\tstate\tupdated\tcli_sha\tcost_secs\tlog\tnote\n");
+    for r in rows {
+        out.push_str(&r);
+        out.push('\n');
+    }
+    if let Err(e) = std::fs::write(&path, out) {
+        eprintln!("matrix: 台帳を書けない: {e}");
+    }
+}
+
+/// cargo の artifact json 行からテストバイナリを列挙する。
+fn artifacts_from(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(selftest::parse_artifact_line)
+        .collect()
+}
+
+/// 1 バイナリを host で実行し outdir に .log/.rc を書く。
+fn run_binary_host(bin: &str, cwd: &Path, outdir: &Path) -> i32 {
+    let name = selftest::basename(bin);
+    let log_path = outdir.join(format!("{name}.log"));
+    let log = match std::fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("matrix: {name}: ログを作れない: {e}");
+            return 2;
+        }
+    };
+    let log_err = match log.try_clone() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("matrix: {name}: ログの複製に失敗: {e}");
+            return 2;
+        }
+    };
+    let tmpdir = outdir.join(format!("tmp-{name}"));
+    let _ = std::fs::create_dir_all(&tmpdir);
+    let st = std::process::Command::new(bin)
+        .current_dir(cwd)
+        .env("TMPDIR", &tmpdir)
+        .stdout(std::process::Stdio::from(log))
+        .stderr(std::process::Stdio::from(log_err))
+        .status();
+    let rc = match st {
+        Ok(s) => s.code().unwrap_or(128),
+        Err(e) => {
+            eprintln!("matrix: {name}: 起動失敗: {e}");
+            127
+        }
+    };
+    let _ = std::fs::write(outdir.join(format!("{name}.rc")), format!("{rc}\n"));
+    rc
+}
+
+/// バイナリ群を host で直列実行する。失敗しても残りを続ける。
+fn run_binaries_host(bins: &[(String, String)], outdir: &Path) -> (u64, u64) {
+    let _ = std::fs::create_dir_all(outdir);
+    let mut done = 0u64;
+    let mut failed = 0u64;
+    for (bin, cwd) in bins {
+        let cwd = if cwd.is_empty() {
+            outdir.to_path_buf()
+        } else {
+            PathBuf::from(cwd)
+        };
+        let rc = run_binary_host(bin, &cwd, outdir);
+        done += 1;
+        if rc != 0 {
+            failed += 1;
+        }
+    }
+    (done, failed)
+}
+
+/// host リファレンスの生成。ビルドから実行まで行う。
+pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
+    let Some(level) = args.first().and_then(|l| level_of(l)) else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    let root = crate::workspace_root();
+    let mdir = matrix_dir(&root);
+    let target = mdir.join(format!("target-ref-{}", level.name));
+    let outdir = mdir.join(format!("refs/{}", level.name));
+    let t0 = std::time::Instant::now();
+    println!(
+        "matrix: ref {}: host ビルド({})",
+        level.name, level.target_cpu
+    );
+    let st = std::process::Command::new("cargo")
+        .args([
+            "test",
+            "--workspace",
+            "--no-run",
+            "--message-format",
+            "json",
+        ])
+        .current_dir(&root)
+        .env("RUSTFLAGS", rustflags(&level))
+        .env("CARGO_TARGET_DIR", &target)
+        .output();
+    let out = match st {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("matrix: cargo の起動: {e}");
+            return 2;
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let build_log = mdir.join(format!("refs/{}/build.log", level.name));
+    let _ = std::fs::create_dir_all(&outdir);
+    let _ = std::fs::write(&build_log, &text);
+    if !out.status.success() {
+        eprintln!(
+            "matrix: ref ビルド失敗(rc={:?})。{} を参照",
+            out.status.code(),
+            build_log.display()
+        );
+        return 1;
+    }
+    let bins = artifacts_from(&text);
+    println!(
+        "matrix: ref {}: {} バイナリを host 実行",
+        level.name,
+        bins.len()
+    );
+    let (done, failed) = run_binaries_host(&bins, &outdir);
+    let cost = t0.elapsed().as_secs();
+    let sha = head_sha(&root);
+    let meta = format!(
+        "level={}\nhead_sha={sha}\ngenerated={}\ntarget_cpu={}\nbinaries={done}\n",
+        level.name,
+        selftest::now_iso(),
+        level.target_cpu
+    );
+    let _ = std::fs::write(outdir.join("ref.meta"), meta);
+    ledger_update(
+        &root,
+        &format!("ref-{}", level.name),
+        if failed == 0 {
+            "generated"
+        } else {
+            "generated-with-failures"
+        },
+        cost,
+        &outdir.display().to_string(),
+        &format!("binaries={done} failed={failed}"),
+    );
+    println!(
+        "matrix: ref {} 完了: {done} バイナリ(失敗 {failed})、{cost}s",
+        level.name
+    );
+    0
+}
+
+/// emu 内ビルド。B/C セルの前半。
+pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
+    let Some(cell) = args.first() else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    let Some((kind, level)) = parse_cell(cell) else {
+        eprintln!("matrix: セル id が不正: {cell}(b-v1 等)");
+        return 2;
+    };
+    if kind == 'a' {
+        eprintln!("matrix: セル A は host でビルドする(matrix:ref と同じ手順)");
+        return 2;
+    }
+    let root = crate::workspace_root();
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let tc = std::env::var("RUSTUP_TOOLCHAIN_DIR")
+        .unwrap_or_else(|_| format!("{home}/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"));
+    let cli = std::env::var("POLYISA_CLI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join("target/release/polyisa-cli"));
+    if !cli.exists() {
+        eprintln!(
+            "matrix: {} がない(cargo build --release -p polyisa-cli)",
+            cli.display()
+        );
+        return 2;
+    }
+    let mdir = matrix_dir(&root);
+    let cdir = mdir.join(cell);
+    let target = mdir.join(format!("target-emu-{cell}"));
+    let emu_home = mdir.join(format!("emu-home-{cell}"));
+    let cargo_home = mdir.join("emu-cargo-home");
+    let tmpdir = cdir.join("tmp");
+    for d in [&cdir, &target, &emu_home, &cargo_home, &tmpdir] {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("matrix: {} を作れない: {e}", d.display());
+            return 2;
+        }
+    }
+    let log_path = cdir.join("build.log");
+    let log = match std::fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("matrix: ログを作れない: {e}");
+            return 2;
+        }
+    };
+    let log_err = match log.try_clone() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("matrix: ログの複製に失敗: {e}");
+            return 2;
+        }
+    };
+    let steps = std::env::var("EMU_STEPS").unwrap_or_else(|_| "4000000000000".to_string());
+    // ビルドに使う cpu 指定は MATRIX_BUILD_CPU で上書きできる(切り分け用)。
+    let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| level.emu_cpu.to_string());
+    println!("matrix: {cell}: emu ビルド開始(暫定縮退策 FLUSH_STRUCT 付き)");
+    let t0 = std::time::Instant::now();
+    let mut cmd = std::process::Command::new(&cli);
+    cmd.arg("run")
+        .arg("--cpu")
+        .arg(&emu_cpu)
+        .arg("--env")
+        .arg(format!("HOME={}", emu_home.display()))
+        .arg("--env")
+        .arg(format!("CARGO_HOME={}", cargo_home.display()))
+        .arg("--env")
+        .arg(format!("PATH={tc}/bin:/usr/bin:/bin"))
+        .arg("--env")
+        .arg("CARGO_NET_OFFLINE=true")
+        .arg("--env")
+        .arg(format!("CARGO_TARGET_DIR={}", target.display()))
+        .arg("--env")
+        .arg(format!("TMPDIR={}", tmpdir.display()))
+        .arg("--env")
+        .arg(rustflags_env(&level))
+        // emu は起動コマンドを PATH 解決しないので絶対パスで渡す。
+        // cargo が起動する rustc 等は cargo 自身が toolchain を辿る。
+        .arg(format!("{tc}/bin/cargo"))
+        .args([
+            "test",
+            "--workspace",
+            "--no-run",
+            "--message-format",
+            "json",
+        ])
+        .current_dir(&root)
+        // 縮退策: 根治(S1)まで構造 syscall で flush する。cli のホスト側
+        // env として渡す。
+        .env("POLYISA_JIT_FLUSH_STRUCT", "1")
+        .env("POLYISA_JIT", "1")
+        .env("POLYISA_X86_STEPS", &steps)
+        .stdout(std::process::Stdio::from(log))
+        .stderr(std::process::Stdio::from(log_err));
+    let rc = match cmd.status() {
+        Ok(s) => s.code().unwrap_or(128),
+        Err(e) => {
+            eprintln!("matrix: emu の起動失敗: {e}");
+            return 2;
+        }
+    };
+    let cost = t0.elapsed().as_secs();
+    ledger_update(
+        &root,
+        cell,
+        if rc == 0 { "build-ok" } else { "build-fail" },
+        cost,
+        &log_path.display().to_string(),
+        &format!("rc={rc}"),
+    );
+    println!("matrix: {cell}: emu ビルド rc={rc}、{cost}s");
+    if rc == 0 { 0 } else { 1 }
+}
+
+/// RUSTFLAGS の env 文字列。値に空白を含むので `--env` 1要素で渡す。
+fn rustflags_env(level: &Level) -> String {
+    format!("RUSTFLAGS={}", rustflags(level))
+}
+
+/// emu ビルド産物の host 実行。
+pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
+    let Some(cell) = args.first() else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    if parse_cell(cell).is_none() {
+        eprintln!("matrix: セル id が不正: {cell}");
+        return 2;
+    }
+    let root = crate::workspace_root();
+    let cdir = matrix_dir(&root).join(cell);
+    let build_log = cdir.join("build.log");
+    let text = match std::fs::read_to_string(&build_log) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!(
+                "matrix: {} を読めない: {e}(matrix:build を先に)",
+                build_log.display()
+            );
+            return 2;
+        }
+    };
+    let bins = artifacts_from(&text);
+    if bins.is_empty() {
+        eprintln!("matrix: build.log に artifact がない(ビルド未完の可能性)");
+        return 1;
+    }
+    let outdir = cdir.join("host-logs");
+    println!("matrix: {cell}: {} バイナリを host 実行", bins.len());
+    let t0 = std::time::Instant::now();
+    let (done, failed) = run_binaries_host(&bins, &outdir);
+    let cost = t0.elapsed().as_secs();
+    ledger_update(
+        &root,
+        cell,
+        if failed == 0 {
+            "host-run-ok"
+        } else {
+            "host-run-failures"
+        },
+        cost,
+        &outdir.display().to_string(),
+        &format!("binaries={done} failed={failed}"),
+    );
+    println!("matrix: {cell}: host 実行 {done} バイナリ(失敗 {failed})、{cost}s");
+    0
+}
+
+/// host 実行結果とリファレンスの比較。
+pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
+    let Some(cell) = args.first() else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    let Some((_, level)) = parse_cell(cell) else {
+        eprintln!("matrix: セル id が不正: {cell}");
+        return 2;
+    };
+    let root = crate::workspace_root();
+    let mdir = matrix_dir(&root);
+    let refdir = mdir.join(format!("refs/{}", level.name));
+    // ref の鮮度警告: HEAD と生成時 sha の差異を検出する。
+    if let Ok(meta) = std::fs::read_to_string(refdir.join("ref.meta")) {
+        let refsha = meta
+            .lines()
+            .find_map(|l| l.strip_prefix("head_sha="))
+            .unwrap_or("");
+        let now = head_sha(&root);
+        if !refsha.is_empty() && refsha != now {
+            eprintln!(
+                "警告: ref {} は {refsha} 生成で HEAD({now}) と異なる — 古い可能性",
+                level.name
+            );
+        }
+    }
+    let (base, b_inc, b_err) = match selftest::load_shard_dir(&refdir) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("matrix: リファレンスを読めない: {e}");
+            return 2;
+        }
+    };
+    let run_dir = mdir.join(format!("{cell}/host-logs"));
+    let (emu, e_inc, e_err) = match selftest::load_shard_dir(&run_dir) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("matrix: 実行結果を読めない: {e}(matrix:run-host を先に)");
+            return 2;
+        }
+    };
+    let (missing, extra, diff) = selftest::compare_sets(&base, &emu);
+    println!(
+        "matrix: {cell}: 比較 missing={} extra={} diff={}",
+        missing.len(),
+        extra.len(),
+        diff.len()
+    );
+    for k in missing.iter().take(10) {
+        println!("  missing: {k}");
+    }
+    for k in diff.iter().take(10) {
+        println!("  diff: {k}");
+    }
+    if !e_inc.is_empty() {
+        println!("  完走しなかったバイナリ: {}", e_inc.len());
+        for n in e_inc.iter().take(5) {
+            println!("    incomplete: {n}");
+        }
+    }
+    if !e_err.is_empty() {
+        println!("  結果を読めなかったバイナリ: {}", e_err.len());
+    }
+    let _ = (b_inc, b_err);
+    let bad = !missing.is_empty() || !diff.is_empty() || !e_inc.is_empty();
+    let ok = !bad;
+    ledger_update(
+        &root,
+        cell,
+        if ok { "green" } else { "red" },
+        0,
+        &run_dir.display().to_string(),
+        &format!(
+            "missing={} diff={} incomplete={}",
+            missing.len(),
+            diff.len(),
+            e_inc.len()
+        ),
+    );
+    if ok {
+        println!("matrix: {cell}: 緑 — リファレンスと一致");
+        0
+    } else {
+        1
+    }
+}
+
+/// セルの pipeline 実行。B: build → run-host → compare。
+pub(crate) fn cmd_matrix_cell(args: &[String]) -> i32 {
+    let Some(cell) = args.first() else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    let Some((kind, _)) = parse_cell(cell) else {
+        eprintln!("matrix: セル id が不正: {cell}");
+        return 2;
+    };
+    let one = vec![cell.clone()];
+    match kind {
+        'b' => {
+            let rc = cmd_matrix_build(&one);
+            if rc != 0 {
+                return rc;
+            }
+            let rc = cmd_matrix_run_host(&one);
+            if rc != 0 {
+                return rc;
+            }
+            cmd_matrix_compare(&one)
+        }
+        'a' | 'c' => {
+            eprintln!("matrix: セル {kind} の pipeline は未実装(S2/S4 の範囲)");
+            2
+        }
+        _ => 2,
+    }
+}
+
+/// 台帳の表示。
+pub(crate) fn cmd_matrix_status() -> i32 {
+    let root = crate::workspace_root();
+    let path = matrix_dir(&root).join("cells.tsv");
+    match std::fs::read_to_string(&path) {
+        Ok(t) => {
+            print!("{t}");
+            0
+        }
+        Err(_) => {
+            println!("matrix: 台帳はまだない");
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cell_valid() {
+        let (k, lv) = parse_cell("b-v1").unwrap();
+        assert_eq!(k, 'b');
+        assert_eq!(lv.name, "v1");
+        assert!(parse_cell("a-v4").is_some());
+        assert!(parse_cell("c-v3").is_some());
+    }
+
+    #[test]
+    fn parse_cell_invalid() {
+        assert!(parse_cell("x-v1").is_none());
+        assert!(parse_cell("b-v9").is_none());
+        assert!(parse_cell("bv1").is_none());
+        assert!(parse_cell("bb-v1").is_none());
+    }
+
+    #[test]
+    fn levels_have_target_cpu() {
+        for (name, tc) in [
+            ("v1", "x86-64"),
+            ("v2", "x86-64-v2"),
+            ("v3", "x86-64-v3"),
+            ("v4", "x86-64-v4"),
+        ] {
+            let lv = level_of(name).unwrap();
+            assert_eq!(lv.target_cpu, tc);
+            assert!(rustflags(&lv).contains(tc));
+            assert!(lv.emu_cpu.starts_with("x86:"));
+        }
+    }
+
+    #[test]
+    fn v3_cpu_includes_v2_features() {
+        // 累積水準: v3 の emu cpu 指定は v2 の機能を含む。
+        let lv = level_of("v3").unwrap();
+        for f in ["sse4_1", "popcnt", "avx2", "fma"] {
+            assert!(lv.emu_cpu.contains(f), "{} に {f} がない", lv.emu_cpu);
+        }
+    }
+
+    #[test]
+    fn artifacts_parse() {
+        // compiler-artifact 形式の行からバイナリを拾う。
+        let line = r#"{"reason":"compiler-artifact","executable":"/t/foo-abc","target":{"kind":["lib"]},"manifest_path":"/w/crates/x/Cargo.toml"}"#;
+        let got = artifacts_from(line);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "/t/foo-abc");
+        assert_eq!(got[0].1, "/w/crates/x");
+        // bench kind は除外、artifact 以外の行は無視。
+        let bench = r#"{"reason":"compiler-artifact","executable":"/t/b","target":{"kind":["bench"]},"manifest_path":"/w/x/Cargo.toml"}"#;
+        assert!(artifacts_from(bench).is_empty());
+        assert!(artifacts_from("noise").is_empty());
+    }
+
+    #[test]
+    fn ledger_roundtrip() {
+        // 台帳は cell 列を主キーに更新・ソートされる。
+        let dir = std::env::temp_dir().join(format!("matrix-test-{}", std::process::id()));
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/references.md"), "").unwrap();
+        ledger_update(&root, "b-v1", "build-ok", 10, "/log", "n1");
+        ledger_update(&root, "b-v1", "green", 20, "/log2", "n2");
+        ledger_update(&root, "a-v1", "green", 5, "/log3", "n3");
+        let text = std::fs::read_to_string(matrix_dir(&root).join("cells.tsv")).unwrap();
+        let rows: Vec<&str> = text.lines().filter(|l| !l.starts_with("cell\t")).collect();
+        assert_eq!(rows.len(), 2, "b-v1 は更新で1行のはず: {text}");
+        assert!(rows.iter().any(|r| r.starts_with("a-v1\tgreen")));
+        assert!(
+            rows.iter()
+                .any(|r| r.starts_with("b-v1\tgreen\t") && r.contains("/log2"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

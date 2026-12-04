@@ -55,7 +55,7 @@ fn cls_name(cls: usize) -> &'static str {
 /// 挿入順序つきのテスト結果集合。python dict の規則を再現する:
 /// 既存キーへの代入は値だけを更新し位置は初回のまま。
 #[derive(Default)]
-struct TestSet {
+pub(crate) struct TestSet {
     order: Vec<String>,
     map: HashMap<String, &'static str>,
 }
@@ -175,7 +175,7 @@ fn strip_hash_suffix(name: &str) -> &str {
     name
 }
 
-fn basename(path: &str) -> &str {
+pub(crate) fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -215,7 +215,7 @@ fn parse_cargo_test(text: &str) -> (TestSet, Vec<(u64, u64, u64)>) {
 /// shard 出力ディレクトリの読み込み。戻り値は
 /// (tests, incomplete, errors)。incomplete は中断したバイナリ、
 /// errors は出力なし/起動失敗のバイナリ(いずれもハッシュ付きの名)。
-fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec<String>), String> {
+pub(crate) fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec<String>), String> {
     let mut entries: Vec<String> = Vec::new();
     let rd = std::fs::read_dir(outdir).map_err(|e| format!("{e}: {}", outdir.display()))?;
     for ent in rd {
@@ -267,7 +267,7 @@ fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec<String>), 
 /// (missing, extra, diff) の計算。いずれも baseline 側の挿入順で返す
 /// (extra だけは emulated 側の挿入順)。python 版は diff の列挙に
 /// set を使い順序不定だったが、集合としては同じである。
-fn compare_sets<'a>(
+pub(crate) fn compare_sets<'a>(
     base: &'a TestSet,
     emu: &'a TestSet,
 ) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
@@ -291,7 +291,7 @@ fn compare_sets<'a>(
 
 /// oracle 分類ごとにキーを分ける。python 版と同じく最初の `::` の
 /// 後ろ(テスト id 部分)に対して前方一致を掛ける。
-fn classify<'a>(keys: &[&'a str]) -> [Vec<&'a str>; 5] {
+pub(crate) fn classify<'a>(keys: &[&'a str]) -> [Vec<&'a str>; 5] {
     let mut out: [Vec<&'a str>; 5] = Default::default();
     for k in keys {
         let tid = match k.split_once("::") {
@@ -625,7 +625,7 @@ pub(crate) fn cmd_run(args: &[String]) -> i32 {
 
 /// 簡易の ISO タイムスタンプ。sh 版の `date -Is` に合わせて date を
 /// spawn し、失敗したときだけ epoch から UTC で自前組み立てに落ちる。
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     // sh 版の `date -Is`(ローカルタイム)に合わせるため date を使う。
     // 失敗時は UTC で自前組み立てに落ちる。
     if let Ok(out) = std::process::Command::new("date").arg("-Is").output()
@@ -892,7 +892,7 @@ use std::path::PathBuf;
 
 /// compiler-artifact の JSON 行からテスト実行可能ファイルの情報を読む。
 /// 戻り値は (executable, crate-root)。対象外の行では None。
-fn parse_artifact_line(line: &str) -> Option<(String, String)> {
+pub(crate) fn parse_artifact_line(line: &str) -> Option<(String, String)> {
     let v = json::parse(line).ok()?;
     if v.get("reason")?.as_str()? != "compiler-artifact" {
         return None;

@@ -11,6 +11,7 @@ mod coverage;
 mod dump;
 mod gaps;
 mod json;
+mod matrix;
 mod refs;
 mod selftest;
 mod specs;
@@ -33,7 +34,8 @@ const USAGE: &str = "\
   selftest:compare    ネイティブ基準結果とエミュレーション実行結果を比較する
   selftest:shard      テストバイナリをエミュレーション内で並列分割実行する
   selftest:run        指定コマンドをエミュレーション内で実行しログを保存する
-  selftest:summarize  shard 出力を集計しネイティブ基準との対称性を報告する";
+  selftest:summarize  shard 出力を集計しネイティブ基準との対称性を報告する
+  matrix:*            12 セル・マトリクスのドライバ(ref/build/run-host/compare/cell/status)";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -55,6 +57,12 @@ fn main() {
         "selftest:shard" => selftest::cmd_shard(&args.collect::<Vec<_>>()),
         "selftest:run" => selftest::cmd_run(&args.collect::<Vec<_>>()),
         "selftest:summarize" => selftest::cmd_summarize(&args.collect::<Vec<_>>()),
+        "matrix:ref" => matrix::cmd_matrix_ref(&args.collect::<Vec<_>>()),
+        "matrix:build" => matrix::cmd_matrix_build(&args.collect::<Vec<_>>()),
+        "matrix:run-host" => matrix::cmd_matrix_run_host(&args.collect::<Vec<_>>()),
+        "matrix:compare" => matrix::cmd_matrix_compare(&args.collect::<Vec<_>>()),
+        "matrix:cell" => matrix::cmd_matrix_cell(&args.collect::<Vec<_>>()),
+        "matrix:status" => matrix::cmd_matrix_status(),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             0
