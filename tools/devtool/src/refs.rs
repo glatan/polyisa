@@ -294,9 +294,10 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
-            // 生成物と取得物は走査しない。
+            // 生成物と取得物は走査しない。`.git` は内部で配布対象外、
+            // `.local` は追跡されないスクラッチ領域で配布対象外。
             if let Some(name) = p.file_name().and_then(|s| s.to_str())
-                && (name == "target" || name == ".testdata")
+                && (name == "target" || name == ".testdata" || name == ".git" || name == ".local")
             {
                 continue;
             }
