@@ -161,7 +161,7 @@ fn parse_running_line(line: &str) -> Option<&str> {
 
 /// ファイル名末尾の `-<hex16>` を落とす。python の
 /// `re.sub(r"-[0-9a-f]{16}$", "", name)` に対応(小文字 hex のみ)。
-fn strip_hash_suffix(name: &str) -> &str {
+pub(crate) fn strip_hash_suffix(name: &str) -> &str {
     let b = name.as_bytes();
     if b.len() >= 17 && b[b.len() - 17] == b'-' {
         let hex = &b[b.len() - 16..];
@@ -1046,7 +1046,10 @@ fn run_one(bin: &str, cwd: &str, outdir: &Path, env: &ShardEnv) -> i32 {
         .arg("--env")
         .arg("HOME=/tmp")
         .arg("--env")
-        .arg(format!("PATH={}:/usr/bin:/bin", env.toolchain_bin))
+        .arg(format!(
+            "PATH={}:/usr/bin:/bin:/usr/sbin:/sbin",
+            env.toolchain_bin
+        ))
         .arg("--env")
         .arg(format!("TMPDIR={}", tmpdir.display()))
         .arg(bin)

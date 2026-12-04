@@ -574,10 +574,36 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         extra.len(),
         diff.len()
     );
-    for k in missing.iter().take(10) {
+    // 不完走バイナリ(timeout/crash)由来の missing/diff は emu バグと
+    // 確定できないので分別する。テスト鍵は `<binary stem>::<test>` 形。
+    let inc_stems: std::collections::HashSet<String> = e_inc
+        .iter()
+        .map(|n| selftest::strip_hash_suffix(n).to_string())
+        .collect();
+    let stem_of = |k: &str| k.split("::").next().unwrap_or(k).to_string();
+    let real_missing: Vec<&&str> = missing
+        .iter()
+        .filter(|k| !inc_stems.contains(&stem_of(k)))
+        .collect();
+    let real_diff: Vec<&&str> = diff
+        .iter()
+        .filter(|k| !inc_stems.contains(&stem_of(k)))
+        .collect();
+    let inc_missing = missing.len() - real_missing.len();
+    let inc_diff = diff.len() - real_diff.len();
+    if inc_missing != 0 || inc_diff != 0 {
+        println!("  不完走由来(採点外): missing={inc_missing} diff={inc_diff}");
+    }
+    println!(
+        "  実質: missing={} extra={} diff={}",
+        real_missing.len(),
+        extra.len(),
+        real_diff.len()
+    );
+    for k in real_missing.iter().take(10) {
         println!("  missing: {k}");
     }
-    for k in diff.iter().take(10) {
+    for k in real_diff.iter().take(10) {
         println!("  diff: {k}");
     }
     if !e_inc.is_empty() {
