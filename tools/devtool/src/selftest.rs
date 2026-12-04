@@ -911,17 +911,32 @@ pub(crate) fn parse_artifact_line(line: &str) -> Option<(String, String)> {
 /// `cargo test --workspace --no-run --message-format json` を走らせて
 /// テストバイナリを列挙する。
 fn enumerate_test_binaries(root: &Path) -> Result<Vec<(String, String)>, String> {
-    let out = std::process::Command::new("cargo")
-        .args([
-            "test",
-            "--workspace",
-            "--no-run",
-            "--message-format",
-            "json",
-        ])
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("cargo の起動: {e}"))?;
+    enumerate_with_env(root, None, None)
+}
+
+/// RUSTFLAGS・CARGO_TARGET_DIR を上書きできる列挙。matrix のレベル別
+/// ビルドツリーからの列挙に使う。
+pub(crate) fn enumerate_with_env(
+    root: &Path,
+    rustflags: Option<&str>,
+    target_dir: Option<&Path>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args([
+        "test",
+        "--workspace",
+        "--no-run",
+        "--message-format",
+        "json",
+    ])
+    .current_dir(root);
+    if let Some(rf) = rustflags {
+        cmd.env("RUSTFLAGS", rf);
+    }
+    if let Some(td) = target_dir {
+        cmd.env("CARGO_TARGET_DIR", td);
+    }
+    let out = cmd.output().map_err(|e| format!("cargo の起動: {e}"))?;
     let mut out_pairs = Vec::new();
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
@@ -947,16 +962,17 @@ fn mem_cap_jobs(rss_per_job_gib: u64) -> u64 {
 }
 
 /// shard 実行の設定。env は shell 版の既定を再現する。
-struct ShardEnv {
-    cli: PathBuf,
-    cpu: String,
+#[derive(Clone)]
+pub(crate) struct ShardEnv {
+    pub(crate) cli: PathBuf,
+    pub(crate) cpu: String,
     steps: String,
     timeout_secs: u64,
     toolchain_bin: String,
 }
 
 impl ShardEnv {
-    fn from_env(root: &Path) -> Self {
+    pub(crate) fn from_env(root: &Path) -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
         let tc = std::env::var("RUSTUP_TOOLCHAIN_DIR").unwrap_or_else(|_| {
             format!("{home}/.rustup/toolchains/stable-x86_64-unknown-linux-gnu")
@@ -1050,6 +1066,68 @@ const SHARD_USAGE: &str = "\
 
 環境変数: EMU_STEPS / SHARD_TIMEOUT / RSS_PER_JOB_GIB";
 
+/// 列挙済みの entries を並列ワーカで emu 実行し outdir に .log/.rc を書く。
+/// .rc 済みは飛ばす(再開対応)。matrix の emu 実行でも使う。
+pub(crate) fn run_parallel_shard(
+    outdir: &Path,
+    jobs: u64,
+    entries: &[(String, String)],
+    env: &ShardEnv,
+) -> i32 {
+    // 再開対応: .rc 済みを除いた残りを実行する。
+    let mut todo = Vec::new();
+    for (bin, cwd) in entries {
+        if !Path::new(bin).exists() {
+            continue;
+        }
+        let name = basename(bin);
+        if outdir.join(format!("{name}.rc")).exists() {
+            continue;
+        }
+        todo.push((bin.clone(), cwd.clone()));
+    }
+    let total = todo.len();
+    println!("shard: {total} 件を実行(済みは省略)");
+
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(
+        todo.into_iter().collect::<std::collections::VecDeque<_>>(),
+    ));
+    let mut handles = Vec::new();
+    for _ in 0..jobs.min(total as u64).max(1) {
+        let queue = std::sync::Arc::clone(&queue);
+        let env = std::sync::Arc::new((*env).clone());
+        let outdir = outdir.to_path_buf();
+        handles.push(std::thread::spawn(move || {
+            loop {
+                let item = {
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                    q.pop_front()
+                };
+                let Some((bin, cwd)) = item else { break };
+                let name = basename(&bin).to_string();
+                let rc = run_one(&bin, &cwd, &outdir, &env);
+                if let Err(e) =
+                    std::fs::write(outdir.join(format!("{name}.rc")), format!("rc={rc}\n"))
+                {
+                    eprintln!("shard: {name}: .rc を書けない: {e}");
+                }
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    let done = std::fs::read_dir(outdir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".rc"))
+                .count()
+        })
+        .unwrap_or(0);
+    println!("shard: completed {done} / {}", entries.len());
+    0
+}
+
 /// `devtool selftest:shard` の入口。
 pub(crate) fn cmd_shard(args: &[String]) -> i32 {
     // --enumerate-only: 列挙だけを行い実行しない(検証・調査用)。
@@ -1136,58 +1214,7 @@ pub(crate) fn cmd_shard(args: &[String]) -> i32 {
     };
     println!("shard: {} test executables(cargo json)", entries.len());
 
-    // 再開対応: .rc 済みを除いた残りを実行する。
-    let mut todo = Vec::new();
-    for (bin, cwd) in &entries {
-        if !Path::new(bin).exists() {
-            continue;
-        }
-        let name = basename(bin);
-        if outdir.join(format!("{name}.rc")).exists() {
-            continue;
-        }
-        todo.push((bin.clone(), cwd.clone()));
-    }
-    let total = todo.len();
-    println!("shard: {total} 件を実行(済みは省略)");
-
-    let queue = std::sync::Arc::new(std::sync::Mutex::new(
-        todo.into_iter().collect::<std::collections::VecDeque<_>>(),
-    ));
-    let mut handles = Vec::new();
-    for _ in 0..jobs.min(total as u64).max(1) {
-        let queue = std::sync::Arc::clone(&queue);
-        let env = std::sync::Arc::clone(&env);
-        let outdir = outdir.clone();
-        handles.push(std::thread::spawn(move || {
-            loop {
-                let item = {
-                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
-                    q.pop_front()
-                };
-                let Some((bin, cwd)) = item else { break };
-                let name = basename(&bin).to_string();
-                let rc = run_one(&bin, &cwd, &outdir, &env);
-                if let Err(e) =
-                    std::fs::write(outdir.join(format!("{name}.rc")), format!("rc={rc}\n"))
-                {
-                    eprintln!("shard: {name}: .rc を書けない: {e}");
-                }
-            }
-        }));
-    }
-    for h in handles {
-        let _ = h.join();
-    }
-    let done = std::fs::read_dir(&outdir)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .filter(|e| e.file_name().to_string_lossy().ends_with(".rc"))
-                .count()
-        })
-        .unwrap_or(0);
-    println!("shard: completed {done} / {}", entries.len());
-    0
+    run_parallel_shard(&outdir, jobs, &entries, &env)
 }
 
 #[cfg(test)]

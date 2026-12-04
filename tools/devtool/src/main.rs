@@ -60,6 +60,7 @@ fn main() {
         "matrix:ref" => matrix::cmd_matrix_ref(&args.collect::<Vec<_>>()),
         "matrix:build" => matrix::cmd_matrix_build(&args.collect::<Vec<_>>()),
         "matrix:run-host" => matrix::cmd_matrix_run_host(&args.collect::<Vec<_>>()),
+        "matrix:run-emu" => matrix::cmd_matrix_run_emu(&args.collect::<Vec<_>>()),
         "matrix:compare" => matrix::cmd_matrix_compare(&args.collect::<Vec<_>>()),
         "matrix:cell" => matrix::cmd_matrix_cell(&args.collect::<Vec<_>>()),
         "matrix:status" => matrix::cmd_matrix_status(),

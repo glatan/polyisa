@@ -21,6 +21,7 @@ const MATRIX_USAGE: &str = "使い方: devtool matrix:<サブコマンド> [引�
   matrix:ref <level>        host リファレンスを生成する(v1..v4)
   matrix:build <cell>       emu 内で workspace をビルドする(b-v1 等)
   matrix:run-host <cell>    emu ビルド産物を host で実行する
+  matrix:run-emu <cell>     ref ツリーのバイナリを emu で実行する(a/c セル)
   matrix:compare <cell>     host 実行結果をリファレンスと比較する
   matrix:cell <cell>        セル pipeline を一通り実行する
   matrix:status             cells.tsv の内容を表示する";
@@ -384,6 +385,85 @@ fn rustflags_env(level: &Level) -> String {
 }
 
 /// emu ビルド産物の host 実行。
+/// emu 実行(A/C セル): ref ビルドツリーのバイナリを polyisa 内で並列実行する。
+/// タイムアウト付き・再開対応は selftest の shard 機構そのまま。
+pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
+    let Some(cell) = args.first() else {
+        eprintln!("{MATRIX_USAGE}");
+        return 2;
+    };
+    let Some((kind, level)) = parse_cell(cell) else {
+        eprintln!("matrix: セル id が不正: {cell}");
+        return 2;
+    };
+    if kind != 'a' && kind != 'c' {
+        eprintln!("matrix: run-emu は a/c セル用(b は run-host)");
+        return 2;
+    }
+    let root = crate::workspace_root();
+    let mdir = matrix_dir(&root);
+    // a: ref ツリー(host ビルド済み)を使う。c: emu ビルドツリー(未実装側)。
+    let target = mdir.join(format!("target-ref-{}", level.name));
+    if !target.exists() {
+        eprintln!(
+            "matrix: {} がない(matrix:ref {} を先に)",
+            target.display(),
+            level.name
+        );
+        return 2;
+    }
+    let cdir = mdir.join(cell);
+    let outdir = cdir.join("emu-logs");
+    if let Err(e) = std::fs::create_dir_all(&outdir) {
+        eprintln!("matrix: {} を作れない: {e}", outdir.display());
+        return 2;
+    }
+    println!("matrix: {cell}: バイナリを列挙中");
+    let entries = match selftest::enumerate_with_env(&root, Some(&rustflags(&level)), Some(&target))
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("matrix: 列挙失敗: {e}");
+            return 1;
+        }
+    };
+    if entries.is_empty() {
+        eprintln!("matrix: 列挙が空 — ref ビルドが未完の可能性");
+        return 1;
+    }
+    let mut env = selftest::ShardEnv::from_env(&root);
+    // toolchain の cpu 分散に耐える実績 spec(consensus の既定)を使う。
+    // MATRIX_RUN_CPU で上書きできる。
+    if let Ok(cpu) = std::env::var("MATRIX_RUN_CPU") {
+        env.cpu = cpu;
+    }
+    let jobs: u64 = std::env::var("MATRIX_JOBS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    println!(
+        "matrix: {cell}: {} バイナリを emu 実行(jobs={jobs})",
+        entries.len()
+    );
+    let t0 = std::time::Instant::now();
+    let rc = selftest::run_parallel_shard(&outdir, jobs, &entries, &env);
+    let cost = t0.elapsed().as_secs();
+    ledger_update(
+        &root,
+        cell,
+        if rc == 0 {
+            "emu-run-done"
+        } else {
+            "emu-run-error"
+        },
+        cost,
+        &outdir.display().to_string(),
+        &format!("binaries={}", entries.len()),
+    );
+    println!("matrix: {cell}: emu 実行終了、{cost}s");
+    rc
+}
+
 pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
         eprintln!("{MATRIX_USAGE}");
@@ -438,7 +518,7 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         eprintln!("{MATRIX_USAGE}");
         return 2;
     };
-    let Some((_, level)) = parse_cell(cell) else {
+    let Some((kind, level)) = parse_cell(cell) else {
         eprintln!("matrix: セル id が不正: {cell}");
         return 2;
     };
@@ -466,7 +546,8 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let run_dir = mdir.join(format!("{cell}/host-logs"));
+    let sub = if kind == 'b' { "host-logs" } else { "emu-logs" };
+    let run_dir = mdir.join(format!("{cell}/{sub}"));
     let (emu, e_inc, e_err) = match selftest::load_shard_dir(&run_dir) {
         Ok(v) => v,
         Err(e) => {
@@ -543,8 +624,15 @@ pub(crate) fn cmd_matrix_cell(args: &[String]) -> i32 {
             }
             cmd_matrix_compare(&one)
         }
-        'a' | 'c' => {
-            eprintln!("matrix: セル {kind} の pipeline は未実装(S2/S4 の範囲)");
+        'a' => {
+            let rc = cmd_matrix_run_emu(&one);
+            if rc != 0 {
+                return rc;
+            }
+            cmd_matrix_compare(&one)
+        }
+        'c' => {
+            eprintln!("matrix: セル c の pipeline は未実装(S4 の範囲)");
             2
         }
         _ => 2,
