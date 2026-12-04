@@ -1808,6 +1808,9 @@ fn run_mode_go(
 ) -> Outcome {
     env.backend.set(polyisa_guest_x86::sem::eip_ref(), entry);
     env.backend.addr_mask = addr_mask;
+    // デコードモードは backend に置き、exec でのビット数切り替えを
+    // ステップ毎の読み直しで追従できるようにする。
+    env.backend.mode_tag = mode;
     // 挙動パラメータをバックエンドの表に流し込む（意味論が `param` で読む）。
     polyisa_guest_x86::install_params(&mut env.backend, params);
     // 呼び出し前に wait4 で止まっていれば、子から再開する。
@@ -1819,7 +1822,10 @@ fn run_mode_go(
         sys,
         limit,
         |env| u64::from(eip_of(env)),
-        |env, sys| step_x86(env, sys, mode, feats, &mut hist),
+        |env, sys| {
+            let m = env.backend.mode_tag;
+            step_x86(env, sys, if m == 0 { mode } else { m }, feats, &mut hist)
+        },
     );
     // root が既に終わっているときの尻尾実行（fork した子の残り）が
     // 予算を使い切っても、初期プロセスの終了コードで締める。
@@ -22900,6 +22906,7 @@ pub fn run_mode_ex_jit(
     polyisa_guest_x86::install_params(&mut env.backend, params);
     env.backend.set(polyisa_guest_x86::sem::eip_ref(), entry);
     env.backend.addr_mask = if is64 { u64::MAX } else { 0xffff_ffff };
+    env.backend.mode_tag = if is64 { 64 } else { 32 };
     let _ = sys.on_block(env);
     let mut hist = std::collections::VecDeque::<(u32, String)>::with_capacity(33);
     let out = polyisa_engine::run::run(
@@ -22907,7 +22914,11 @@ pub fn run_mode_ex_jit(
         sys,
         limit,
         |env| u64::from(eip_of(env)),
-        |env, sys| step_x86_jit(env, sys, jit, is64, feats, params, &mut hist),
+        |env, sys| {
+            let m = env.backend.mode_tag;
+            let cur64 = if m == 0 { is64 } else { m == 64 };
+            step_x86_jit(env, sys, jit, cur64, feats, params, &mut hist)
+        },
     );
     // インタプリタ経路と同じく、root 終了後の尻尾実行が予算を
     // 使い切ったときは root のコードで締める。

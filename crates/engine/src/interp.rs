@@ -60,6 +60,10 @@ pub struct InterpBackend {
     /// 挙動パラメータの値。`Param` の型を鍵にする u64 の表で、
     /// 実行の開始時に CPU モデルから解決した値を流し込む。
     pub params: std::collections::BTreeMap<std::any::TypeId, u64>,
+    /// 実行モードの札。意味はゲストの駆動側が決める。x86 では
+    /// 32/64 を入れ、exec でビット数が変わるときに書き換える。
+    /// 0 は「駆動側の既定を使う」の意味で、互換の初期値。
+    pub mode_tag: u8,
 }
 
 impl InterpBackend {
@@ -77,6 +81,7 @@ impl InterpBackend {
             addr_mask: self.addr_mask,
             ports: self.ports.clone(),
             params: self.params.clone(),
+            mode_tag: self.mode_tag,
         }
     }
 
@@ -91,6 +96,7 @@ impl InterpBackend {
             addr_mask: u64::MAX,
             ports: vec![0u8; 0x1_0000].into_boxed_slice().try_into().unwrap(),
             params: std::collections::BTreeMap::new(),
+            mode_tag: 0,
         }
     }
 

@@ -9443,6 +9443,17 @@ fn install_exec(
     let sp = img.sp;
     let image_end = img.image_end;
     let entry = img.entry;
+    // ビット数の切り替え。64 ビットプロセスが i386 を exec すると
+    // 32 ビットモードへ落ち、逆も起きる。デコードモードは backend の
+    // mode_tag を実行ループが毎ステップ読んで追従する。
+    sys.is64 = img.bitness == 64;
+    sys.x32 = img.x32;
+    env.backend.mode_tag = img.bitness;
+    env.backend.addr_mask = if img.bitness == 64 && !img.x32 {
+        u64::MAX
+    } else {
+        0xffff_ffff
+    };
     // vfork 子等で CLONE_VM グループの実メモリを持ったまま exec する
     // ときは、差し替えで共有メモリが消えないようホルダーへ避難させる。
     // 残ったメンバー(停止中の親)は再開時にホルダーから受け取る。
