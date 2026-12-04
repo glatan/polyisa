@@ -6,7 +6,7 @@
 //! LL/SC・AM*・分岐・FPU・カウンタ・CPUCFG）と、CSRRD/CSRWR/
 //! CSRXCHG・ERTN 等の特権入口。LSX/LASX/LBT は LA13 の範囲。
 //! Ref: SPEC-LOONGARCH-RM §2（基本命令）, §3（FP 命令）,
-//! §4（CSR・例外・特権命令）.
+//! §4（CSR・例外・特権命令）。
 
 use polyisa_mem::{Access, AccessKind, Align, Endian};
 use polyisa_sem::{
@@ -1104,7 +1104,7 @@ fn vbin<B: Backend>(
 /// `x[12]==1` は `x[11:8]` が 0–12 の展開パターンを選ぶ
 /// （13–15 は INE 例外 → 呼び出し側で ILL に畳む）。
 /// Ref: SPEC-LOONGARCH-VEXT Vol.2 §2.2.47（Set_Value）,
-/// §1.2.1.24（[X]VLDI）.
+/// §1.2.1.24（[X]VLDI）。
 fn vldi_value(imm13: u64) -> Option<u64> {
     let x = imm13 & 0x1fff;
     let t = x & 0xff;

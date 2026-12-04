@@ -1,16 +1,14 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! SuperH のゲスト ISA。段階18の骨格。
+//! SuperH のゲスト ISA。
 //!
-//! `CpuState` と機能・モデル宣言、ISADL から生成した命令集合・
-//! デコード・逆アセンブルの殻を提供する。命令の意味論は `sem`
-//! 層として後続の段階で足す。
+//! `CpuState`、機能・モデル宣言、ISADL 生成デコーダ／逆アセンブラ、および命令意味論（`sem`）を提供する。
 //!
 //! 対象モデルは SH-1・SH-2・SH-2E・SH-2A（SH2A-FPU を含む）・
-//! SH-3・SH-3E・SH-4・SH-4A・J-core（J2）。SH3-DSP は範囲外。
+//! SH-3・SH-3E・SH-4・SH-4A・J-core（J2）。SH3-DSP は対象外。
 //! フェッチは常に 16 ビットパーセルだが、SH-2A の 32 ビット命令は
 //! 2 パーセルから構成される。リトルエンディアン（SH-4）と
-//! ビッグエンディアン（SH-4EB）の両方の並びを扱う。
+//! ビッグエンディアン（SH-4EB）の両方を扱う。
 //! 出典は SPEC-SUPERH-SH2・SPEC-SUPERH-SH3・SPEC-SUPERH-SH4・
 //! SPEC-SUPERH-SH2A・SPEC-SUPERH-SH4A・SPEC-SUPERH-JCORE である。
 //! Ref: SPEC-SUPERH-SH2, SPEC-SUPERH-SH3, SPEC-SUPERH-SH4,

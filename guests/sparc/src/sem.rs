@@ -1851,7 +1851,7 @@ fn dreg_num<B: Backend>(b: &mut B, x: u8) -> u8 {
 /// 32 ビット、奇数=下位 32 ビット）をゼロ拡張して返す。
 /// 偶数 %fN が倍精度レジスタの上位半分を成すエイリアスは
 /// Ref: SPEC-SPARC-V9 §Floating-Point Registers（単精度と倍精度の
-///      レジスタ配置図）.
+///      レジスタ配置図）。
 fn fget_single<B: Backend>(b: &mut B, n: u8) -> Result<B::V<W64>, B::Exit> {
     let v: B::V<W64> = b.get(Fpr(n >> 1).state());
     if n & 1 == 0 {

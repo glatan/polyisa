@@ -71,7 +71,7 @@ pub trait DebugTarget {
     fn detach(&mut self);
 
     /// ソフトブレークポイント `Z0` を登録する。ゲストのメモリは
-    /// 書き換えず、実装側の表に登録する形（observability.md どおり）。
+    /// 書き換えず、実装側の表に登録する（`docs/architecture/tooling.md` を参照）。
     /// 登録できなければ偽。
     fn add_bp(&mut self, addr: u64) -> bool;
 

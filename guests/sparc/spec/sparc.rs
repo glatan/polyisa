@@ -108,7 +108,7 @@ pub fn build_model() -> polyisa_isadl::Model {
     }
 
     // 整数レジスタはウィンドウ付きの動的クラス。物理位置は CWP と
-    // nwindows から sem が計算する（semantics.md の動的なレジスタ参照）。
+    // nwindows から sem が計算する（docs/architecture/execution.md の動的配列参照）。
     m.regclasses.push(RegClass {
         name: "gpr".to_string(),
         dynamic: true,

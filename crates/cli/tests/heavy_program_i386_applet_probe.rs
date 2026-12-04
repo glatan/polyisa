@@ -37,9 +37,9 @@ fn applet_coverage_probe() {
         let argv = [name.clone()];
         match polyisa_cli::run_x86::run_elf_x86_32_captured(path.to_str().unwrap(), &argv) {
             Ok(_) => ok += 1,
-            Err(e) if e.starts_with("unimplemented") => unimpl.push((name.clone(), e)),
-            Err(e) if e.starts_with("step limit") => limit.push(name.clone()),
-            Err(e) if e == "deadlock" => dead.push(name.clone()),
+            Err(e) if e.starts_with("未実装命令") => unimpl.push((name.clone(), e)),
+            Err(e) if e.starts_with("ステップ上限") => limit.push(name.clone()),
+            Err(e) if e.starts_with("デッドロック") => dead.push(name.clone()),
             Err(e) => other.push((name.clone(), e)),
         }
     }

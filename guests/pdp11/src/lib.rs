@@ -126,7 +126,7 @@ impl Default for PartialInsn {
 /// オプションに対応する状態（FP11・MMU）は機能旗の有無に関わらず
 /// 器として常に持ち、旗がないモデルでは読み書きされない。
 /// Ref: SPEC-PDP11-ARCH83（レジスタ・PSW・浮動小数点・メモリ管理の
-/// 各章）, SPEC-PDP11-J11（第1章）.
+/// 各章）, SPEC-PDP11-J11（第1章）。
 #[repr(C)]
 #[derive(Clone, Debug)]
 pub struct CpuState {

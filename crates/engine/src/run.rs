@@ -30,6 +30,20 @@ pub enum Outcome {
     Breakpoint { pc: u64 },
 }
 
+impl core::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::Exit(code) => write!(f, "終了（code={code}）"),
+            Self::Unimplemented { pc, word } => {
+                write!(f, "未実装命令（pc={pc:#x} word={word:#x}）")
+            }
+            Self::StepLimit { pc } => write!(f, "ステップ上限に到達（pc={pc:#x}）"),
+            Self::Deadlock => f.write_str("デッドロック（実行可能なスレッドがない）"),
+            Self::Breakpoint { pc } => write!(f, "ブレークポイント到達（pc={pc:#x}）"),
+        }
+    }
+}
+
 /// トラップの処理結果。OS パーソナリティが `handle_trap` の戻り値として返す。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrapOutcome {

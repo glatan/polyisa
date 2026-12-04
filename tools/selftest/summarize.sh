@@ -1,8 +1,12 @@
 #!/bin/bash
-# shard-run の出力ディレクトリを集計し、native baseline との対称性を報告する。
+# shard-run の出力ディレクトリを集計し、ネイティブ基準結果との対称性を報告する。
 # 使い方: summarize.sh <shard-outdir> [native-log]
 set -u
-OUT=${1:?outdir}
+if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
+  echo "使い方: summarize.sh <shard-outdir> [native-log]" >&2
+  exit 2
+fi
+OUT=$1
 NATIVE=${2:-.local/selftest/native-baseline-full.txt}
 cd "$(dirname "$0")/../.."
 

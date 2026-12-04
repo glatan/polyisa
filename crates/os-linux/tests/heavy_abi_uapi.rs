@@ -7,7 +7,7 @@
 //! `<asm-generic/unistd.h>` を clang で展開し、番号表と突き合わせる。
 //! clang がなければ `devtool test:plan` がこのバイナリを実行対象から外す。
 //!
-//! 対象は台帳 SRC-LINUX（用途F・確認済み）と TOOL-RUST（用途X・確認済み）.
+//! 対象は台帳 SRC-LINUX（用途F・確認済み）と TOOL-RUST（用途X・確認済み）。
 
 use std::process::{Command, Stdio};
 
@@ -26,7 +26,7 @@ fn uapi_numbers(clang: &str, macros: &[&str]) -> Option<Vec<u64>> {
     src.push_str(&macros.join(" "));
     src.push('\n');
     // ホストの asm/bitsperlong.h は __x86_64__ で 64 品を決める。
-    // 汎用ヘッダの 64 ビット分岐を通すための苦肉の策であり、他には影響しない.
+    // 汎用ヘッダの 64 ビット分岐を通すための苦肉の策であり、他には影響しない。
     let mut child = Command::new(clang)
         .args([
             "--target=riscv64-unknown-linux-gnu",

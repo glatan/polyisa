@@ -13,7 +13,7 @@
 //! の time32 レイアウト）である。
 //! Ref: SRC-LINUX-OPENRISC-UAPI — scripts/syscall.tbl,
 //! arch/openrisc/kernel/Makefile.syscalls,
-//! arch/openrisc/kernel/entry.S（l.sys 発行点と r3-r8/r11 規約）.
+//! arch/openrisc/kernel/entry.S（l.sys 発行点と r3-r8/r11 規約）。
 
 /// OpenRISC Linux の syscall 処理。`guest-openrisc` 機能で有効になる。
 #[cfg(feature = "guest-openrisc")]

@@ -23,12 +23,14 @@ pub enum PatternError {
 impl core::fmt::Display for PatternError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Empty => write!(f, "empty pattern"),
-            Self::TooLong => write!(f, "pattern longer than 128 bits"),
-            Self::BadChar(c) => write!(f, "bad pattern char {c:?}"),
+            Self::Empty => f.write_str("空のビットパターン"),
+            Self::TooLong => f.write_str("ビットパターンが 128 ビットを超えている"),
+            Self::BadChar(c) => write!(f, "不正なビットパターン文字: {c:?}"),
         }
     }
 }
+
+impl core::error::Error for PatternError {}
 
 impl Pattern {
     /// 文字列から作る。`0`、`1`、`.` のみを数える。

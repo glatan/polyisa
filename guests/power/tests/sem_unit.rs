@@ -1,3 +1,7 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Power 命令意味論の単体テスト。
+
 use polyisa_engine::bare::BareEnv;
 use polyisa_guest_power::sem::{self, Gpr};
 use polyisa_mem::{Perms, VirtAddr};

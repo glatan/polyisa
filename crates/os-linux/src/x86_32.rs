@@ -92,7 +92,7 @@ pub const RENAME: u64 = 38;
 pub const SYMLINK: u64 = 83;
 pub const SYMLINKAT: u64 = 304;
 // statfs 系。busybox の `df` が呼ぶ。statfs/fstatfs (99/100) と
-// 64 系 (268/269) を持つ。GETGROUPS=80 と区別する.
+// 64 系 (268/269) を持つ。GETGROUPS=80 と区別する。
 // Ref: SRC-LINUX (7.3).
 pub const STATFS: u64 = 99;
 pub const FSTATFS: u64 = 100;

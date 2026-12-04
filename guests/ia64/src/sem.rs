@@ -2228,7 +2228,7 @@ pub fn exec(b: &mut InterpBackend, insn: Insn, word: u128, ip: u64) -> Result<bo
     }
     // br.ia は非述語命令（符号化上 qp=0）で IA-32 モードへの
     // 移行を行う。IA-32 は Linux ia64 ユーザーモードの対象外
-    // （gaps.md）なので、qp 場の真偽に関わらず常に不正命令。
+    // （docs/guests/ia64.md）なので、qp 場の真偽に関わらず常に不正命令。
     if insn == Insn::BrIa {
         return Err(trap(TRAP_ILL));
     }
@@ -2874,7 +2874,7 @@ pub fn exec(b: &mut InterpBackend, insn: Insn, word: u128, ip: u64) -> Result<bo
         // ---- B 系分岐（IA7）。ターゲットはバンドル基準 IP 相対
         // （tgt25c/tgt60 は <<4 済み）または BR 間接。Itanium 分岐
         // は下位 4 ビットを捨てる。予測ヒント（bwh/ih/dh/p）は
-        // 受理するが無視する（gaps.md）。
+        // 受理するが無視する（docs/guests/ia64.md）。
         Insn::BrCond => {
             b.ctrl = Ctrl::Jump((ip & !0xf).wrapping_add(sext(ops[1], 25)));
         }

@@ -136,7 +136,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("en_hlt", "F1", "11110100", "hlt", "system"),
         ("en_cld", "F1", "11111100", "cld", "alu"),
         ("en_std", "F1", "11111101", "std", "alu"),
-        // BSWAP r32/r64 (0F C8+rd)。REX.B で拡張、REX.W で64bit。F3/66 剥がし済み.
+        // BSWAP r32/r64 (0F C8+rd)。REX.B で拡張、REX.W で64bit。F3/66 剥がし済み。
         ("bswap", "F1", "00001111 11001...", "bswap", "alu"),
         ("inc_eax", "F1", "01000000", "inc eax", "alu"),
         ("inc_ecx", "F1", "01000001", "inc ecx", "alu"),
@@ -174,7 +174,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("mov_abs_eax", "F1", "10001001 00...101 ................................", "mov [disp32], eax", "store"),
         ("mul_rm32", "F1", "11110111 11100...", "mul eax, r/m32", "mult"),
         // MUL eax, [disp32] (F7 25 + disp32)。64bit では RIP 相対、i386 では絶対番地。
-        // makemime 0x8103307 対応.
+        // makemime 0x8103307 対応。
         ("mul_rm32_rip", "F1", "11110111 00100101 ................................", "mul eax, m32", "mult"),
         ("imul_rm32", "F1", "11110111 11101...", "imul eax, r/m32", "mult"),
         ("div_rm32", "F1", "11110111 11110...", "div eax, r/m32", "div"),
@@ -189,7 +189,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("push_ebp", "F1", "01010101", "push ebp", "store"),
         ("push_esi", "F1", "01010110", "push esi", "store"),
         ("push_edi", "F1", "01010111", "push edi", "store"),
-        // MOV moffs32 (A1/A3)。i386 musl のグローバル変数アクセス。x64 は moffs64 で長さが違う.
+        // MOV moffs32 (A1/A3)。i386 musl のグローバル変数アクセス。x64 は moffs64 で長さが違う。
         (
             "mov_eax_moffs",
             "F1",
@@ -204,7 +204,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov [moffs32], eax",
             "store",
         ),
-        // MOV moffs8 (A0/A2)。i386 musl のバイト単位グローバルアクセス.
+        // MOV moffs8 (A0/A2)。i386 musl のバイト単位グローバルアクセス。
         (
             "mov_al_moffs",
             "F1",
@@ -219,9 +219,9 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov [moffs32], al",
             "store",
         ),
-        // PUSH imm32 (68 id)。64ビットでは符号拡張して8バイト積む.
+        // PUSH imm32 (68 id)。64ビットでは符号拡張して8バイト積む。
         ("push_imm32", "F1", "01101000 ................................", "push {imm}", "store"),
-        // PUSH imm8 (6A ib)。64ビットでは符号拡張して8バイト積む.
+        // PUSH imm8 (6A ib)。64ビットでは符号拡張して8バイト積む。
         ("push_imm8", "F1", "01101010 ........", "push {imm}", "store"),
         // MOV r8,imm8 (B0+r ib)。REX.B で拡張、REX ありは低8・なしの4-7は上位8.
         ("mov_r8_imm", "F1", "10110... ........", "mov r8, {imm}", "load"),
@@ -245,7 +245,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("pop_m64_mem8", "M8", "10001111 01000... ........", "pop m64", "load"),
         ("call_rel32", "F1", "11101000 ................................", "call {imm}", "jump"),
         ("en_ret", "F1", "11000011", "ret", "jump"),
-        // RET imm16 (C2 iw)。i386 musl の stdcall 風呼出しで多用される.
+        // RET imm16 (C2 iw)。i386 musl の stdcall 風呼出しで多用される。
         ("ret_imm", "F1", "11000010 ................", "ret {imm}", "jump"),
         ("cmp_eax", "F1", "00111101 ................................", "cmp eax, {imm}", "alu"),
         ("cmp_al_imm", "F1", "00111100 ........", "cmp al, {imm}", "alu"),
@@ -304,18 +304,18 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("cmp_rm32_imm", "F1", "10000001 11111... ................................", "cmp r/m32, {imm}", "alu"),
         ("cmp_rm64_imm", "F1", "01001000 10000001 11111... ................................", "cmp r/m64, {imm}", "alu"),
         ("movsxd", "F1", "01100011 11......", "movsxd r, r/m32", "alu"),
-        // MOVSXD r, m32 mod=00/01/10 (63 /r)。SIBなし。REX.W で64bit符号拡張.
+        // MOVSXD r, m32 mod=00/01/10 (63 /r)。SIBなし。REX.W で64bit符号拡張。
         ("movsxd_memnd", "MR", "01100011 00......", "movsxd r, m32", "load"),
         ("movsxd_mem8", "M8", "01100011 01...... ........", "movsxd r, m32", "load"),
         ("movsxd_mem32", "M32", "01100011 10...... ................................", "movsxd r, m32", "load"),
-        // MOVSXD r, m32 RIP (63 05 + disp32)。REX.W で64bit符号拡張.
+        // MOVSXD r, m32 RIP (63 05 + disp32)。REX.W で64bit符号拡張。
         ("movsxd_rip", "F1", "01100011 00...101 ................................", "movsxd r, m32", "load"),
         ("movsb", "F1", "10100100", "movsb", "load"),
         ("movsd", "F1", "10100101", "movsd", "load"),
         ("stosb", "F1", "10101010", "stosb", "store"),
         ("stosd", "F1", "10101011", "stosd", "store"),
         ("endbr64", "F1", "00001111 00011110 11111010", "endbr64", "alu"),
-        // RDSSPQ r64 (F3 REX.W 0F 1E /1)。CETシャドースタック未実装のためNOP扱い.
+        // RDSSPQ r64 (F3 REX.W 0F 1E /1)。CETシャドースタック未実装のためNOP扱い。
         // F3/REX.W は剥がし済みのため 0F 1E C8 の3Bで受ける。
         ("rdsspq", "F1", "00001111 00011110 11001000", "rdsspq", "system"),
         // RDTSCP (0F 01 F9)。RDTSC + ECX <- TSC_AUX（0 固定）。
@@ -324,9 +324,9 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("monitor", "F1", "00001111 00000001 11001000", "monitor", "system"),
         ("mwait", "F1", "00001111 00000001 11001001", "mwait", "system"),
         ("nopl", "F1", "00001111 00011111 00000000", "nopl", "alu"),
-        // NOPL [base+disp8] (0F 1F mod=01)。何もしない.
+        // NOPL [base+disp8] (0F 1F mod=01)。何もしない。
         ("nopl_mem8", "F1", "00001111 00011111 01...... ........", "nopl [r/m+disp8]", "alu"),
-        // NOPL [base+disp32] (0F 1F mod=10)。何もしない.
+        // NOPL [base+disp32] (0F 1F mod=10)。何もしない。
         ("nopl_mem32", "F1", "00001111 00011111 10...... ................................", "nopl [r/m+disp32]", "alu"),
         // XMM 最小セット（66 接頭辞は実行側で剥がす。REX.W は dispatch で見る）。
         // MOVD xmm,r32 (66 0F 6E /r)。reg-direct のみ。
@@ -339,7 +339,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("punpcklwd", "F1", "00001111 01100001 11......", "punpcklwd xmm, xmm", "alu"),
         // PSHUFD xmm,xmm,imm8 (66 0F 70 /r ib)。reg-direct のみ。
         ("pshufd", "F1", "00001111 01110000 11...... ........", "pshufd xmm, xmm", "alu"),
-        // PSHUFLW (F2 0F 70 /r ib) はバイト列共有のため Insn::Pshufd を共用し dispatch で切替.
+        // PSHUFLW (F2 0F 70 /r ib) はバイト列共有のため Insn::Pshufd を共用し dispatch で切替。
         // MOVQ r64,xmm (66 REX.W 0F 7E /r)。reg-direct のみ。
         ("movq_r64_xmm", "F1", "00001111 01111110 11......", "movq r64, xmm", "load"),
         // MOVUPS xmm,xmm / m128,xmm (0F 10 / 0F 11)。reg-direct は F1。
@@ -365,18 +365,18 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("nopl_sibd32", "F1", "00001111 00011111 10000100 ........ ................................", "nopl [r/m+sib+disp32]", "alu"),
         // MOVZX r32,m16 mod=10 [base+disp32] (0F B7)。SIBなし、REX.W で64bit.
         ("movzx_r32_m16_mem32", "M32", "00001111 10110111 10...... ................................", "movzx r32, m16", "load"),
-        // CMOVB r32/r64, r/m32/r/m64 (0F 42 /r)。reg-direct のみ。REX.W で切替.
+        // CMOVB r32/r64, r/m32/r/m64 (0F 42 /r)。reg-direct のみ。REX.W で切替。
         ("cmovb", "F1", "00001111 01000010 11......", "cmovb r, r/m", "alu"),
         ("cmovo", "F1", "00001111 01000000 11......", "cmovo r, r/m", "alu"),
         ("cmovno", "F1", "00001111 01000001 11......", "cmovno r, r/m", "alu"),
-        // CMOVNE r32/r64, r/m32/r/m64 (0F 45 /r)。reg-direct のみ.
+        // CMOVNE r32/r64, r/m32/r/m64 (0F 45 /r)。reg-direct のみ。
         ("cmovne", "F1", "00001111 01000101 11......", "cmovne r, r/m", "alu"),
-        // CMOVE r32/r64, r/m32/r/m64 (0F 44 /r)。reg-direct のみ.
+        // CMOVE r32/r64, r/m32/r/m64 (0F 44 /r)。reg-direct のみ。
         ("cmove", "F1", "00001111 01000100 11......", "cmove r, r/m", "alu"),
-        // CMOVNS r32/r64, r/m32/r/m64 (0F 49 /r)。reg-direct のみ.
+        // CMOVNS r32/r64, r/m32/r/m64 (0F 49 /r)。reg-direct のみ。
         ("cmovns", "F1", "00001111 01001001 11......", "cmovns r, r/m", "alu"),
         ("cmovbe", "F1", "00001111 01000110 11......", "cmovbe r, r/m", "alu"),
-        // CMOVBE r, [base+disp8] (0F 46 mod=01 rm!=4)。test 0x4d2874 対応.
+        // CMOVBE r, [base+disp8] (0F 46 mod=01 rm!=4)。test 0x4d2874 対応。
         ("cmovbe_mem8", "F1", "00001111 01000110 01...... ........", "cmovbe r, m", "load"),
         // CMOVBE r, [base] (0F 46 mod=00 rm!=4,5)。gunzip 0x48a025 対応。
         ("cmovbe_memnd", "F1", "00001111 01000110 00......", "cmovbe r, m", "load"),
@@ -410,9 +410,9 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("setge", "F1", "00001111 10011101 11......", "setge r/m8", "alu"),
         ("setle", "F1", "00001111 10011110 11......", "setle r/m8", "alu"),
         ("setg", "F1", "00001111 10011111 11......", "setg r/m8", "alu"),
-        // SETNE m8 SIB+disp8 (0F 95 SIB mod=01)。ls -l 0x42a294 対応。REX.X/B は dispatch で見る.
+        // SETNE m8 SIB+disp8 (0F 95 SIB mod=01)。ls -l 0x42a294 対応。REX.X/B は dispatch で見る。
         ("setne_m8_sibd", "F1", "00001111 10010101 01...100 ........ ........", "setne m8", "alu"),
-        // SETE m8 SIB+disp8 (0F 94 SIB mod=01)。df 0x5a797e 対応。index有無は問わずdispatchで切替.
+        // SETE m8 SIB+disp8 (0F 94 SIB mod=01)。df 0x5a797e 対応。index有無は問わずdispatchで切替。
         (
             "sete_m8_sibd",
             "F1",
@@ -421,7 +421,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "alu",
         ),
         ("cmove_m64", "M32", "00001111 01000100 10...... ................................", "cmove r64, m64", "load"),
-        // CMOVNE r64,m64 mod=10 [base+disp32] (0F 45)。grep 0x442f5f 対応.
+        // CMOVNE r64,m64 mod=10 [base+disp32] (0F 45)。grep 0x442f5f 対応。
         ("cmovne_m64", "M32", "00001111 01000101 10...... ................................", "cmovne r64, m64", "load"),
         ("cmovne_r64_sibd", "F1", "00001111 01000101 01...100 ..100... ........", "cmovne r, m64", "load"),
         // CMOVNE r32, [base+disp32] SIB no_index (0F 45 mod=10)。free 0x44801c の cmovne 0x88(%rsp), %ecx。
@@ -435,21 +435,21 @@ pub fn build_model() -> polyisa_isadl::Model {
         // CMOVBE r64, [base+disp8] SIB no_index (0F 46)。softlimit -m 0x44eece の cmovbe 0x18(%rsp), %rbx。
         ("cmovbe_r64_sibd", "F1", "00001111 01000110 01...100 ..100... ........", "cmovbe r, m64", "load"),
         ("cmovge_r32_sibd", "F1", "00001111 01001101 01...100 ..100... ........", "cmovge r, m32", "load"),
-        // CMOVL r32, [SIB] mod=00 no_index。cut 0x492257 の 44 0F 4C 14 24。変位なし。base=5 は長さが違う.
+        // CMOVL r32, [SIB] mod=00 no_index。cut 0x492257 の 44 0F 4C 14 24。変位なし。base=5 は長さが違う。
         ("cmovl_r32_sib", "F1", "00001111 01001100 00...100 ..100...", "cmovl r, m32", "load"),
-        // CMOVS r32, [SIB] mod=00 no_index。sed 0x4c9eb0 の 0F 48 0C 24。base=5 は長さが違う.
+        // CMOVS r32, [SIB] mod=00 no_index。sed 0x4c9eb0 の 0F 48 0C 24。base=5 は長さが違う。
         ("cmovs_r32_sib", "F1", "00001111 01001000 00...100 ..100...", "cmovs r, m32", "load"),
         ("cmove_r64_sibd", "F1", "00001111 01000100 01...100 ..100... ........", "cmove r, m64", "load"),
-        // SUB r32/r64, m32/m64 SIB+disp8 (2B mod=01)。index有無は問わずdispatchで切替.
+        // SUB r32/r64, m32/m64 SIB+disp8 (2B mod=01)。index有無は問わずdispatchで切替。
         ("sub_r_sibd", "F1", "00101011 01...100 ........ ........", "sub r, m", "alu"),
         // SUB r32/r64, m32/m64 SIB+disp32 (2B mod=10)。iostat 0x448b8e の 4A 2B AC 2C。
         ("sub_r_sibd32", "F1", "00101011 10...100 ........ ................................", "sub r, m", "alu"),
-        // ADD r32/r64, m32/m64 SIB+disp8 (03 mod=01)。index有無は問わずdispatchで切替.
+        // ADD r32/r64, m32/m64 SIB+disp8 (03 mod=01)。index有無は問わずdispatchで切替。
         // sha1sum 0x5cab68 対応。REX.W で64bit.
         ("add_r_sibd", "F1", "00000011 01...100 ........ ........", "add r, m", "alu"),
         // OR r32/r64, m32/m64 SIB+disp8 (0B mod=01)。sed 0x4c9424 対応。REX.W で64bit.
         ("or_r_sibd", "F1", "00001011 01...100 ........ ........", "or r, m", "alu"),
-        // ADD m32,r32 SIB+disp32 (01 mod=10)。basename 0x48995c 対応.
+        // ADD m32,r32 SIB+disp32 (01 mod=10)。basename 0x48995c 対応。
         ("add_m32_r32_sibd32", "D32", "00000001 10...100 ........ ................................", "add m, r", "alu"),
         // SUB m32/m64,r32/r64 SIB+disp8 (29 mod=01)。wc 0x49e1db 対応。REX.W で64bit.
         ("sub_m_r_sibd", "F1", "00101001 01...100 ........ ........", "sub m, r", "alu"),
@@ -457,12 +457,12 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("add_m32_r32_sibd", "F1", "00000001 01...100 ........ ........", "add m, r", "alu"),
         // CMP m32,r32 SIB+disp8 (39 mod=01)。
         ("cmp_m32_r32_sibd", "F1", "00111001 01...100 ........ ........", "cmp m, r", "alu"),
-        // ADD m16,imm8 SIB mod=00 [base+index*scale] (66 83 /0)。66 接頭辞は実行側で剥がす.
+        // ADD m16,imm8 SIB mod=00 [base+index*scale] (66 83 /0)。66 接頭辞は実行側で剥がす。
         ("add_m16_imm_sib", "F1", "10000011 00000100 ........ ........", "add m16, {imm}", "alu"),
-        // CMP m32,imm8 SIB mod=01 [base+index*scale+disp8] (83 /7)。seq 10 の停止点 0x45bbd8 対応.
+        // CMP m32,imm8 SIB mod=01 [base+index*scale+disp8] (83 /7)。seq 10 の停止点 0x45bbd8 対応。
         // index 固定を外し dispatch で no_index/索引を切替 (AND/OR/ADD sibd と同型)。
         ("cmp_rm_imm8_sibd", "F1", "10000011 01111100 ........ ........ ........", "cmp r/m, {imm}", "alu"),
-        // CMP m32/m64,imm8 SIB+disp32 (83 /7 mod=10)。true 0x4bed16 対応.
+        // CMP m32/m64,imm8 SIB+disp32 (83 /7 mod=10)。true 0x4bed16 対応。
         (
             "cmp_rm_imm8_sibd32",
             "F1",
@@ -470,9 +470,9 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp r/m, {imm}",
             "alu",
         ),
-        // CMP m32,imm8 SIB mod=00 (83 /7、no_index non-abs)。index=100 固定.
+        // CMP m32,imm8 SIB mod=00 (83 /7、no_index non-abs)。index=100 固定。
         ("cmp_rm_imm8_sib", "F1", "10000011 00111100 ........ ........", "cmp r/m, {imm}", "alu"),
-        // CMP m,imm8 [index*scale+disp32] (83 /7 SIB mod=00 base=直接番地)。id 0x4c0a78 対応.
+        // CMP m,imm8 [index*scale+disp32] (83 /7 SIB mod=00 base=直接番地)。id 0x4c0a78 対応。
         (
             "cmp_rm_imm8_sibabs",
             "F1",
@@ -482,28 +482,28 @@ pub fn build_model() -> polyisa_isadl::Model {
         ),
         // CMP r32/r64, m32/m64 SIB mod=00 [base+index*scale] (3B /r)。
         ("cmp_r_sib", "F1", "00111011 00...100 ........", "cmp r, m", "alu"),
-        // XADD r32, m32 [base] (0F C1 mod=00)。LOCK 接頭辞は実行側で無視する.
+        // XADD r32, m32 [base] (0F C1 mod=00)。LOCK 接頭辞は実行側で無視する。
         ("xadd_r32_memnd", "MR", "00001111 11000001 00......", "xadd r32, m32", "alu"),
-        // INC m32 [base] (FF /0 mod=00)。CF 以外の 5 旗を更新する.
+        // INC m32 [base] (FF /0 mod=00)。CF 以外の 5 旗を更新する。
         ("inc_rm_memnd", "MR", "11111111 00000...", "inc r/m", "alu"),
-        // INC m32 [base+index*scale] (FF /0 SIB mod=00)。sed 0x4ca2c7 対応。base=5 は長さが違う.
+        // INC m32 [base+index*scale] (FF /0 SIB mod=00)。sed 0x4ca2c7 対応。base=5 は長さが違う。
         ("inc_rm_sib", "F1", "11111111 00000100 ........", "inc r/m", "alu"),
         // INC m32 [base+index*scale+disp8] (FF /0 SIB mod=01)。
         ("inc_rm_sibd", "S8", "11111111 01000100 ........ ........", "inc r/m", "alu"),
-        // INC m32 [base+index*scale+disp32] (FF /0 SIB mod=10)。basename 0x4899d0 対応.
+        // INC m32 [base+index*scale+disp32] (FF /0 SIB mod=10)。basename 0x4899d0 対応。
         ("inc_rm_sibd32", "D32", "11111111 10000100 ........ ................................", "inc r/m", "alu"),
         ("dec_rm_sibd32", "D32", "11111111 10001100 ........ ................................", "dec r/m", "alu"),
-        // DEC m32 [base+index*scale] (FF /1 SIB mod=00)。xxd 0x4b2bee 対応。base=5 は長さが違う.
+        // DEC m32 [base+index*scale] (FF /1 SIB mod=00)。xxd 0x4b2bee 対応。base=5 は長さが違う。
         ("dec_rm_sib", "F1", "11111111 00001100 ........", "dec r/m", "alu"),
         // DEC m32 [base+index*scale+disp8] (FF /1 SIB mod=01)。
         ("dec_rm_sibd", "S8", "11111111 01001100 ........ ........", "dec r/m", "alu"),
         // INC m32 [base+disp8] (FF /0 mod=01、SIBなし)。
         ("inc_rm_mem8", "M8", "11111111 01000... ........", "inc r/m", "alu"),
-        // INC m32 [RIP+disp32] (FF /0 mod=00 rm=101)。sed 0x5bdcc0 対応.
+        // INC m32 [RIP+disp32] (FF /0 mod=00 rm=101)。sed 0x5bdcc0 対応。
         ("inc_rm_rip", "F1", "11111111 00000101 ................................", "inc r/m", "alu"),
         // DEC m32 [base+disp8] (FF /1 mod=01、SIBなし)。
         ("dec_rm_mem8", "M8", "11111111 01001... ........", "dec r/m", "alu"),
-        // DEC m32 [RIP+disp32] (FF /1 mod=00 rm=101)。du -s 0x5a7fe7 対応.
+        // DEC m32 [RIP+disp32] (FF /1 mod=00 rm=101)。du -s 0x5a7fe7 対応。
         ("dec_rm_rip", "F1", "11111111 00001101 ................................", "dec r/m", "alu"),
         // OR r8,m8 SIB mod=01 [base+index*scale+disp8] (0A /r)。dst は reg.
         ("or_r8_m8_sibd", "S8", "00001010 01...100 ........ ........", "or r8, m8", "load"),
@@ -515,19 +515,19 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("or_r8_m8_mem8", "M8", "00001010 01...... ........", "or r8, m8", "alu"),
         // OR r8,r/m8 reg-direct (0A /r mod=11)。
         ("or_r8_r8", "F1", "00001010 11......", "or r8, r/m8", "alu"),
-        // SHR r/m8,imm8 (C0 /5 mod=11)。REX なしの 4-7 は上位8ビット.
+        // SHR r/m8,imm8 (C0 /5 mod=11)。REX なしの 4-7 は上位8ビット。
         ("shr_rm8_imm8", "F1", "11000000 11101... ........", "shr r/m8, {imm}", "alu"),
-        // SHR r/m8,1 (D0 /5 mod=11)。sed 0x5bdd7d (41 D0 ED) 対応.
+        // SHR r/m8,1 (D0 /5 mod=11)。sed 0x5bdd7d (41 D0 ED) 対応。
         ("shr_rm8_1", "F1", "11010000 11101...", "shr r/m8, 1", "alu"),
-        // XADD r32, m32 [RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視.
+        // XADD r32, m32 [RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視。
         ("xadd_r32_rip", "F1", "00001111 11000001 00...101 ................................", "xadd r32, m32", "alu"),
-        // SHLD r/m32,r32,CL (0F A5 /r mod=11)。REX.W で64ビット.
+        // SHLD r/m32,r32,CL (0F A5 /r mod=11)。REX.W で64ビット。
         ("shld_r32_cl", "F1", "00001111 10100101 11......", "shld r/m, r, cl", "alu"),
-        // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 対応。REX.W で64ビット.
+        // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 対応。REX.W で64ビット。
         ("shrd_r32_cl", "F1", "00001111 10101101 11......", "shrd r/m, r, cl", "alu"),
-        // SHRD r/m32,r32,imm8 (0F AC /r ib mod=11)。i386 musl の 64bit 値分解.
+        // SHRD r/m32,r32,imm8 (0F AC /r ib mod=11)。i386 musl の 64bit 値分解。
         ("shrd_r32_imm8", "F1", "00001111 10101100 11...... ........", "shrd r/m, r, {imm}", "alu"),
-        // SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。i386 sha 系の 64bit シフト.
+        // SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。i386 sha 系の 64bit シフト。
         ("shld_r32_imm8", "F1", "00001111 10100100 11...... ........", "shld r/m, r, {imm}", "alu"),
         // CMOVE r64/r32, m64/m32 [RIP+disp32] (0F 44 05/0D... + disp32)。REX.W で64bit.
         ("cmove_rip", "F1", "00001111 01000100 00...101 ................................", "cmove r, m", "load"),
@@ -546,19 +546,19 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("imul_r_imm8_sibd", "F1", "01101011 01...100 ..100... ........ ........", "imul r, m, {imm}", "alu"),
         // IMUL r, [base+disp8], imm8 (6B /r mod=01 rm≠4)。nmeter 0x44a5eb の 6B 48 1C 0A。
         ("imul_r_imm8_mem8", "F1", "01101011 01...... ........ ........", "imul r, m, {imm}", "alu"),
-        // IMUL r, [base+disp32], imm8 (6B /r mod=10 rm≠4)。i386 iostat 0x808b648 対応.
+        // IMUL r, [base+disp32], imm8 (6B /r mod=10 rm≠4)。i386 iostat 0x808b648 対応。
         ("imul_r_imm8_mem32", "F1", "01101011 10...... ................................ ........", "imul r, m, {imm}", "alu"),
-        // IMUL r, [SIB], imm8 (6B /r mod=00)。mpstat 0x449c01 の 48 6B 2C 24 48。索引なし。base=5 は長さが違う.
+        // IMUL r, [SIB], imm8 (6B /r mod=00)。mpstat 0x449c01 の 48 6B 2C 24 48。索引なし。base=5 は長さが違う。
         ("imul_r_imm8_sib", "F1", "01101011 00...100 ..100... ........", "imul r, m, {imm}", "alu"),
         // IMUL r64,r/m64,imm8 RIP (6B /r ib + disp32 + imm8)。REX.W で64bit.
         ("imul_r_imm8_rip", "F1", "01101011 00...101 ................................ ........", "imul r, r/m, {imm}", "alu"),
         // IMUL r32/r64, [rip+disp32], imm32 (69 /r)。nslookup 0x42bb05 対応。
         ("imul_r_imm_rip", "F1", "01101001 00...101 ................................ ................................", "imul r, r/m, {imm}", "alu"),
-        // OR m32,imm32 RIP (81 0D + disp32 + imm32)。64ビット RIP相対.
+        // OR m32,imm32 RIP (81 0D + disp32 + imm32)。64ビット RIP相対。
         ("or_rm32_rip", "F1", "10000001 00001101 ................................ ................................", "or r/m32, {imm}", "alu"),
-        // AND m32,imm32 RIP (81 25 + disp32 + imm32)。64ビット RIP相対.
+        // AND m32,imm32 RIP (81 25 + disp32 + imm32)。64ビット RIP相対。
         ("and_rm32_rip", "F1", "10000001 00100101 ................................ ................................", "and r/m32, {imm}", "alu"),
-        // CMP m32,imm32 RIP (81 3D + disp32 + imm32)。udhcpd 0x445747 対応.
+        // CMP m32,imm32 RIP (81 3D + disp32 + imm32)。udhcpd 0x445747 対応。
         ("cmp_rm32_imm_rip", "F1", "10000001 00111101 ................................ ................................", "cmp r/m32, {imm}", "alu"),
         // OR r32,m32 RIP (0B 15 + disp32)。
         ("or_r_rip", "F1", "00001011 00...101 ................................", "or r32, m32", "alu"),
@@ -574,19 +574,19 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("sbb_r_rip", "F1", "00011011 00...101 ................................", "sbb r32, m32", "alu"),
         // SUB r32,m32 RIP (2B 1D/05 + disp32)。2B 05 は mod=00 rm=101.
         ("sub_r_rip", "F1", "00101011 00...101 ................................", "sub r32, m32", "alu"),
-        // CALL r/m64 mod=01 [base+disp8] (FF /2)。64ビット間接コール.
+        // CALL r/m64 mod=01 [base+disp8] (FF /2)。64ビット間接コール。
         ("call_r_mem8", "M8", "11111111 01010... ........", "call r/m64", "jump"),
-        // CALL r/m64 mod=00 [base] (FF /2)。SIBなし.
+        // CALL r/m64 mod=00 [base] (FF /2)。SIBなし。
         ("call_r_memnd", "MR", "11111111 00010...", "call r/m64", "jump"),
-        // CALL r/m64 reg-direct (FF /2 mod=11)。レジスタ間接コール.
+        // CALL r/m64 reg-direct (FF /2 mod=11)。レジスタ間接コール。
         ("call_r_rm", "F1", "11111111 11010...", "call r/m64", "jump"),
-        // MOV Sreg,r16 (8E /r mod=11)。フラットモデルで no-op。i386 musl の mov gs,eax 対応.
+        // MOV Sreg,r16 (8E /r mod=11)。フラットモデルで no-op。i386 musl の mov gs,eax 対応。
         ("mov_sreg_r", "F1", "10001110 11......", "mov sreg, r16", "alu"),
-        // CALL [base+index*scale] (FF /2 SIB mod=00)。64ビット間接コール.
+        // CALL [base+index*scale] (FF /2 SIB mod=00)。64ビット間接コール。
         ("call_r_sib", "N8", "11111111 00010100 ........", "call r/m64", "jump"),
-        // JMP [base+index*scale] (FF /4 SIB mod=00)。64ビット間接ジャンプ.
+        // JMP [base+index*scale] (FF /4 SIB mod=00)。64ビット間接ジャンプ。
         ("jmp_r_sib", "N8", "11111111 00100100 ........", "jmp r/m64", "jump"),
-        // CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。64ビット間接コール.
+        // CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。64ビット間接コール。
         ("call_r_sibd32", "F1", "11111111 10010100 ........ ................................", "call r/m64", "jump"),
         // XCHG r32,r/m32 (87 /r)。reg-direct・mod=00/01/10/RIP (SIBなし).
         ("xchg_r_rm", "F1", "10000111 11......", "xchg r32, r/m32", "alu"),
@@ -659,7 +659,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("or_m_rip", "F1", "00001001 00...101 ................................", "or m32, r32", "alu"),
         // ADD m32,imm32 RIP (81 05 + disp32 + imm32).
         ("add_rm32_rip", "F1", "10000001 00000101 ................................ ................................", "add r/m32, {imm}", "alu"),
-        // C7 /0 RIP+disp32+imm32 (10バイト)。REX.W で64ビット.
+        // C7 /0 RIP+disp32+imm32 (10バイト)。REX.W で64ビット。
         ("mov_rm_imm_rip", "F1", "11000111 00000101 ................................ ................................", "mov r/m, {imm}", "alu"),
         // 81 /r imm32 群 (ADD/OR/ADC/SBB/AND/XOR)。reg-direct のみ。REX.W で64切替 (ADDのみ64あり).
         ("add_rm32_imm", "F1", "10000001 11000... ................................", "add r/m32, {imm}", "alu"),
@@ -667,9 +667,9 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("or_rm32_imm", "F1", "10000001 11001... ................................", "or r/m32, {imm}", "alu"),
         // OR m32,imm32 mod=00 [base] (81 /1)。REX.W で64bit.
         ("or_rm32_imm_memnd", "MR", "10000001 00001... ................................", "or r/m32, {imm}", "alu"),
-        // OR m32,imm32 SIB mod=00 [base+index*scale] (81 /1)。awk 0x4a4354 対応。base=5 は長さが違う.
+        // OR m32,imm32 SIB mod=00 [base+index*scale] (81 /1)。awk 0x4a4354 対応。base=5 は長さが違う。
         ("or_rm32_imm_sib", "F1", "10000001 00001100 ........ ................................", "or r/m32, {imm}", "alu"),
-        // ADD m32,imm32 SIB mod=00 [base+index*scale] (81 /0)。i386 musl の _start 対応。base=5 は長さが違う.
+        // ADD m32,imm32 SIB mod=00 [base+index*scale] (81 /0)。i386 musl の _start 対応。base=5 は長さが違う。
         (
             "add_rm32_imm_sib",
             "F1",
@@ -697,10 +697,10 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("cmp_rm32_imm_memnd", "MR", "10000001 00111... ................................", "cmp r/m32, {imm}", "alu"),
         // CMP m32,imm32 SIB mod=00 [base+index*scale] (81 /7)。awk 0x4a205a の cmpl $0x25072000, (%r12)。
         ("cmp_rm32_imm_sib", "F1", "10000001 00111100 ........ ................................", "cmp r/m32, {imm}", "alu"),
-        // OR m32,imm32 mod=01 [base+disp8] (81 /1)。SIB は fetch で弾く.
+        // OR m32,imm32 mod=01 [base+disp8] (81 /1)。SIB は fetch で弾く。
         ("or_rm32_imm_mem8", "M8", "10000001 01001... ........ ................................", "or r/m32, {imm}", "alu"),
         ("adc_m32_imm8_mem8", "M8", "10000011 01010... ........ ........", "adc r/m32, {imm}", "alu"),
-        // ADC m32,imm8 SIB+disp8 (83 /2 mod=01)。i386 strings 0x806359d 対応.
+        // ADC m32,imm8 SIB+disp8 (83 /2 mod=01)。i386 strings 0x806359d 対応。
         ("adc_m32_imm8_sibd", "F1", "10000011 01010100 ........ ........ ........", "adc r/m32, {imm}", "alu"),
         ("sub_m32_imm8_sibd32", "F1", "10000011 10101100 ........ ................................ ........", "sub [sib+disp32], {imm}", "alu"),
         // OR m32/m64,imm32 SIB+disp8 (81 /1 mod=01)。resize 0x490ea6 の orl $0x880, 0x1c(%rsp)。
@@ -711,7 +711,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "or r/m32, {imm}",
             "alu",
         ),
-        // AND m32/m64,imm32 mod=01 [base+disp8] (81 /4)。echo/id 0x4c08a2 対応.
+        // AND m32/m64,imm32 mod=01 [base+disp8] (81 /4)。echo/id 0x4c08a2 対応。
         (
             "and_rm32_imm_mem8",
             "M8",
@@ -727,7 +727,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "and r/m32, {imm}",
             "alu",
         ),
-        // AND m32,imm32 mod=10 [base+disp32] (81 /4)。i386 script 0x80baad6 対応.
+        // AND m32,imm32 mod=10 [base+disp32] (81 /4)。i386 script 0x80baad6 対応。
         (
             "and_rm32_imm_mem32",
             "F1",
@@ -735,7 +735,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "and r/m32, {imm}",
             "alu",
         ),
-        // ADD m32,imm32 mod=10 [base+disp32] (81 /0)。i386 script 0x80baae0 対応.
+        // ADD m32,imm32 mod=10 [base+disp32] (81 /0)。i386 script 0x80baae0 対応。
         (
             "add_rm32_imm_mem32",
             "F1",
@@ -759,7 +759,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp r/m32, {imm}",
             "alu",
         ),
-        // CMP m32,imm32 mod=01 [base+disp8] (81 /7)。SIBなし.
+        // CMP m32,imm32 mod=01 [base+disp8] (81 /7)。SIBなし。
         (
             "cmp_rm32_imm_mem8",
             "M8",
@@ -767,7 +767,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp r/m32, {imm}",
             "alu"
         ),
-        // CMP m32,imm32 mod=10 [base+disp32] (81 /7)。SIBなし.
+        // CMP m32,imm32 mod=10 [base+disp32] (81 /7)。SIBなし。
         (
             "cmp_rm32_imm_mem32",
             "M32",
@@ -789,12 +789,12 @@ pub fn build_model() -> polyisa_isadl::Model {
         // AND m32,imm32 mod=00 [base] (81 /4)。vi 0x40511c の andl $0xfffffaff, (%rbx)。
         ("and_rm32_imm_memnd", "F1", "10000001 00100... ................................", "and r/m32, {imm}", "alu"),
         ("xor_rm32_imm", "F1", "10000001 11110... ................................", "xor r/m32, {imm}", "alu"),
-        // C7 /0 SIB+disp32+imm32 (11バイト)。REX.W で64切替は dispatch で.
+        // C7 /0 SIB+disp32+imm32 (11バイト)。REX.W で64切替は dispatch で。
         ("mov_rm_imm_sibd32", "F1", "11000111 10...100 ........ ................................ ................................", "mov r/m, {imm}", "alu"),
-        // C7 /0 SIB 直接番地+disp32+imm32 (11バイト、mod=00)。idx=100・base=101 固定以外は fetch で弾く.
+        // C7 /0 SIB 直接番地+disp32+imm32 (11バイト、mod=00)。idx=100・base=101 固定以外は fetch で弾く。
         // index は任意。base=101 が直接番地。echo/id 0x4bfc0e は RCX*8+disp32.
         ("mov_rm_imm_sibabs", "F1", "11000111 00000100 .....101 ................................ ................................", "mov r/m, {imm}", "alu"),
-        // C7 /0 SIB mod=00 [base+index*scale]+imm32 (7バイト)。SIB 直接番地なし.
+        // C7 /0 SIB mod=00 [base+index*scale]+imm32 (7バイト)。SIB 直接番地なし。
         ("mov_rm_imm_sib", "F1", "11000111 00...100 ........ ................................", "mov r/m, {imm}", "alu"),
         // C7 /0 SIB mod=01 [base+index*scale+disp8]+imm32 (8バイト).
         ("mov_rm_imm_sibd", "F1", "11000111 01...100 ........ ........ ................................", "mov r/m, {imm}", "alu"),
@@ -807,11 +807,11 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("movaps_store_sibd32", "F1", "00001111 00101001 10...100 ........ ................................", "movaps [r/m+sib+disp32], xmm", "store"),
         // MOVZX r32,m16 RIP (0F B7 05 + disp32)。
         ("movzx_r32_m16_rip", "F1", "00001111 10110111 00...101 ................................", "movzx r32, m16", "load"),
-        // MOVZX r32,m8 RIP (0F B6 05 + disp32)。F3/66 接頭辞なし.
+        // MOVZX r32,m8 RIP (0F B6 05 + disp32)。F3/66 接頭辞なし。
         ("movzx_r32_m8_rip", "F1", "00001111 10110110 00...101 ................................", "movzx r32, m8", "load"),
         // MOVSX r32,m8 RIP (0F BE 05 + disp32)。
         ("movsx_r32_m8_rip", "F1", "00001111 10111110 00...101 ................................", "movsx r32, m8", "load"),
-        // MOVSX r32/r64,r/m8 reg-direct (0F BE /r mod=11)。REX.R/B で 8-15 に拡張.
+        // MOVSX r32/r64,r/m8 reg-direct (0F BE /r mod=11)。REX.R/B で 8-15 に拡張。
         ("movsx_r32_r8", "F1", "00001111 10111110 11......", "movsx r32, r/m8", "load"),
         // MOVZX r32,r/m8 reg-direct (0F B6 /r mod=11)。REX ありは低8、なしの4-7は上位8.
         ("movzx_r32_r8", "F1", "00001111 10110110 11......", "movzx r32, r/m8", "load"),
@@ -821,55 +821,55 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("movsx_r32_r16", "F1", "00001111 10111111 11......", "movsx r32, r16", "load"),
         // BT r32,imm8 (0F BA /4 ib reg-direct)。
         ("bt_r32_imm", "F1", "00001111 10111010 11100... ........", "bt r32, {imm}", "alu"),
-        // BT m32,imm8 mod=00 [base] (0F BA /4)。SIB/RIP は取得長で分離するため固定不要.
+        // BT m32,imm8 mod=00 [base] (0F BA /4)。SIB/RIP は取得長で分離するため固定不要。
         ("bt_m32_imm", "F1", "00001111 10111010 00100... ........", "bt m32, {imm}", "alu"),
         // BT m32,imm8 SIB mod=01 [base+disp8] (0F BA /4 + ModRM + SIB + disp8 + imm8)。
         ("bt_m32_imm_sibd", "F1", "00001111 10111010 01100100 ........ ........ ........", "bt m32, {imm}", "alu"),
-        // BT m32,imm8 SIB mod=00 [base] または [base+index*scale] (0F BA /4)。base=5 は disp32 なので取得長で除外.
+        // BT m32,imm8 SIB mod=00 [base] または [base+index*scale] (0F BA /4)。base=5 は disp32 なので取得長で除外。
         ("bt_m32_imm_sib", "F1", "00001111 10111010 00100100 ........ ........", "bt m32, {imm}", "alu"),
-        // BTS r32/r64,imm8 (0F BA /5 ib reg-direct)。REX.W で64ビット.
+        // BTS r32/r64,imm8 (0F BA /5 ib reg-direct)。REX.W で64ビット。
         ("bts_r32_imm", "F1", "00001111 10111010 11101... ........", "bts r32, {imm}", "alu"),
-        // BT r/m32,r32 (0F A3 /r mod=11)。REX.R/B で 8-15 に拡張.
+        // BT r/m32,r32 (0F A3 /r mod=11)。REX.R/B で 8-15 に拡張。
         ("bt_r32_rm", "F1", "00001111 10100011 11......", "bt r/m32, r32", "alu"),
-        // BTS r/m32,r32 (0F AB /r mod=11)。REX.W で64ビット.
+        // BTS r/m32,r32 (0F AB /r mod=11)。REX.W で64ビット。
         ("bts_r32_rm", "F1", "00001111 10101011 11......", "bts r/m32, r32", "alu"),
         // PXOR xmm,xmm (66 0F EF /r)。
         ("pxor", "F1", "00001111 11101111 11......", "pxor xmm, xmm", "alu"),
-        // XORPS xmm,xmm (0F 57 /r)。PXOR と等価のため意味論を共有する.
+        // XORPS xmm,xmm (0F 57 /r)。PXOR と等価のため意味論を共有する。
         ("xorps", "F1", "00001111 01010111 11......", "xorps xmm, xmm", "alu"),
         ("punpckldq", "F1", "00001111 01100010 11......", "punpckldq xmm, xmm", "alu"),
         // PUNPCKLQDQ xmm,xmm (66 0F 6C /r)。reg-direct のみ。
         ("punpcklqdq", "F1", "00001111 01101100 11......", "punpcklqdq xmm, xmm", "alu"),
         // PAND xmm,xmm (66 0F DB /r)。reg-direct のみ。
         ("pand", "F1", "00001111 11011011 11......", "pand xmm, xmm", "alu"),
-        // ANDPD xmm,xmm (66 0F 54 /r mod=11)。PAND と等価のため意味論を共有する.
+        // ANDPD xmm,xmm (66 0F 54 /r mod=11)。PAND と等価のため意味論を共有する。
         ("andpd", "F1", "00001111 01010100 11......", "andpd xmm, xmm", "alu"),
         // ANDPD xmm,[RIP+disp32] (66 0F 54 /r mod=00 rm=101)。
         ("andpd_rip", "F1", "00001111 01010100 00...101 ................................", "andpd xmm, m128", "load"),
-        // PSLLDQ xmm,imm8 (66 0F 73 /7 ib)。reg-direct のみ、66必須.
+        // PSLLDQ xmm,imm8 (66 0F 73 /7 ib)。reg-direct のみ、66必須。
         ("pslldq", "F1", "00001111 01110011 11111... ........", "pslldq xmm, {imm}", "alu"),
-        // PSRLDQ xmm,imm8 (66 0F 73 /3 ib)。reg-direct のみ、66必須.
+        // PSRLDQ xmm,imm8 (66 0F 73 /3 ib)。reg-direct のみ、66必須。
         ("psrldq", "F1", "00001111 01110011 11011... ........", "psrldq xmm, {imm}", "alu"),
-        // PSUBB xmm,xmm (66 0F F8 /r)。reg-direct のみ.
+        // PSUBB xmm,xmm (66 0F F8 /r)。reg-direct のみ。
         ("psubb", "F1", "00001111 11111000 11......", "psubb xmm, xmm", "alu"),
-        // PADDB xmm,xmm (66 0F FC /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する.
+        // PADDB xmm,xmm (66 0F FC /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する。
         ("paddb", "F1", "00001111 11111100 11......", "paddb xmm, xmm", "alu"),
-        // PCMPGTB xmm,xmm (66 0F 64 /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する.
+        // PCMPGTB xmm,xmm (66 0F 64 /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する。
         ("pcmpgtb", "F1", "00001111 01100100 11......", "pcmpgtb xmm, xmm", "alu"),
-        // PANDN xmm,xmm (66 0F DF /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する.
+        // PANDN xmm,xmm (66 0F DF /r)。reg-direct のみ、REX.R/B で 8-15 に拡張する。
         ("pandn", "F1", "00001111 11011111 11......", "pandn xmm, xmm", "alu"),
-        // CVTSI2SD xmm,r64 (F2 REX.W 0F 2A /r reg-direct)。F2 接頭辞は実行側で剥がす.
+        // CVTSI2SD xmm,r64 (F2 REX.W 0F 2A /r reg-direct)。F2 接頭辞は実行側で剥がす。
         ("cvtsi2sd_r64", "F1", "00001111 00101010 11......", "cvtsi2sd xmm, r64", "load"),
-        // ADDSD xmm,xmm (F2 0F 58 /r reg-direct)。F2 接頭辞は実行側で剥がす.
+        // ADDSD xmm,xmm (F2 0F 58 /r reg-direct)。F2 接頭辞は実行側で剥がす。
         ("addsd", "F1", "00001111 01011000 11......", "addsd xmm, xmm", "alu"),
-        // ADDSD xmm,m64 SIB mod=00 [base+index*scale] (F2 0F 58)。F2 は剥がし済み.
+        // ADDSD xmm,m64 SIB mod=00 [base+index*scale] (F2 0F 58)。F2 は剥がし済み。
         ("addsd_m64_sib", "F1", "00001111 01011000 00...100 ........", "addsd xmm, m64", "load"),
         ("addsd_xmm_m64_sibd", "F1", "00001111 01011000 01...100 ........ ........", "addsd xmm, m64", "load"),
-        // ADDSD xmm,m64 RIP (F2 0F 58 05 + disp32)。F2 接頭辞は実行側で剥がす.
+        // ADDSD xmm,m64 RIP (F2 0F 58 05 + disp32)。F2 接頭辞は実行側で剥がす。
         ("addsd_xmm_m64_rip", "F1", "00001111 01011000 00...101 ................................", "addsd xmm, m64", "load"),
         // ADDSD xmm,m64 [base+disp32] (F2 0F 58 mod=10)。awk log 0x4c163e 対応。
         ("addsd_xmm_m64_mem32", "M32", "00001111 01011000 10...... ................................", "addsd xmm, m64", "load"),
-        // SUBSD xmm,xmm (F2 0F 5C /r reg-direct)。F2 接頭辞は実行側で剥がす.
+        // SUBSD xmm,xmm (F2 0F 5C /r reg-direct)。F2 接頭辞は実行側で剥がす。
         ("subsd", "F1", "00001111 01011100 11......", "subsd xmm, xmm", "alu"),
         // SUBSD xmm,m64 RIP (F2 0F 5C 05 + disp32)。awk substr 0x4a3cbb 対応。
         ("subsd_xmm_m64_rip", "F1", "00001111 01011100 00...101 ................................", "subsd xmm, m64", "load"),
@@ -885,13 +885,13 @@ pub fn build_model() -> polyisa_isadl::Model {
             "subsd xmm, m64",
             "load",
         ),
-        // MULSD xmm,m64 RIP (F2 0F 59 05 + disp32)。F2 接頭辞は実行側で剥がす.
+        // MULSD xmm,m64 RIP (F2 0F 59 05 + disp32)。F2 接頭辞は実行側で剥がす。
         ("mulsd_xmm_m64_rip", "F1", "00001111 01011001 00...101 ................................", "mulsd xmm, m64", "load"),
         // MULSD xmm,m64 [base+disp32] (F2 0F 59 mod=10)。awk log 0x4c1636 対応。
         ("mulsd_xmm_m64_mem32", "M32", "00001111 01011001 10...... ................................", "mulsd xmm, m64", "load"),
-        // DIVSD xmm,m64 RIP (F2 0F 5E 05 + disp32)。F2 接頭辞は実行側で剥がす。dd 0x4928e8 対応.
+        // DIVSD xmm,m64 RIP (F2 0F 5E 05 + disp32)。F2 接頭辞は実行側で剥がす。dd 0x4928e8 対応。
         ("divsd_xmm_m64_rip", "F1", "00001111 01011110 00...101 ................................", "divsd xmm, m64", "load"),
-        // DIVSD xmm,xmm (F2 0F 5E /r reg-direct)。F2 接頭辞は実行側で剥がす。dd 0x492911 対応.
+        // DIVSD xmm,xmm (F2 0F 5E /r reg-direct)。F2 接頭辞は実行側で剥がす。dd 0x492911 対応。
         ("divsd", "F1", "00001111 01011110 11......", "divsd xmm, xmm", "alu"),
         // SQRTSD xmm,xmm (F2 0F 51 /r reg-direct)。awk sqrt 0x4c1dd9 対応。F2 なしは SQRTPS。
         ("sqrtsd", "F1", "00001111 01010001 11......", "sqrtsd xmm, xmm", "alu"),
@@ -902,66 +902,66 @@ pub fn build_model() -> polyisa_isadl::Model {
         // MINSD xmm,xmm (F2 0F 5D /r reg-direct)。F2 は剥がし済み。ping 0x42e6d9 対応。
         ("minsd", "F1", "00001111 01011101 11......", "minsd xmm, xmm", "alu"),
         ("mulsd_xmm_m64_sibd", "F1", "00001111 01011001 01...100 ........ ........", "mulsd xmm, m64", "load"),
-        // MULSD xmm,m64 SIB mod=00。awk 乗算 0x4a327c の mulsd xmm1, [rsp]。base=5 は長さが違う.
+        // MULSD xmm,m64 SIB mod=00。awk 乗算 0x4a327c の mulsd xmm1, [rsp]。base=5 は長さが違う。
         ("mulsd_m64_sib", "F1", "00001111 01011001 00...100 ........", "mulsd xmm, m64", "load"),
-        // MULSD xmm,xmm (F2 0F 59 /r reg-direct)。F2 は剥がし済み.
+        // MULSD xmm,xmm (F2 0F 59 /r reg-direct)。F2 は剥がし済み。
         ("mulsd", "F1", "00001111 01011001 11......", "mulsd xmm, xmm", "alu"),
         // COMISD xmm,xmm (66 0F 2F /r reg-direct)。
         ("comisd", "F1", "00001111 00101111 11......", "comisd xmm, xmm", "alu"),
-        // UCOMISD xmm,xmm (66 0F 2E /r mod=11)。順序なしの旗は COMISD と等価のため意味論を共有する.
+        // UCOMISD xmm,xmm (66 0F 2E /r mod=11)。順序なしの旗は COMISD と等価のため意味論を共有する。
         ("ucomisd", "F1", "00001111 00101110 11......", "ucomisd xmm, xmm", "alu"),
-        // UCOMISD xmm,m64 mod=00/01/10/RIP (66 0F 2E)。COMISD と等価のため意味論を共有する.
+        // UCOMISD xmm,m64 mod=00/01/10/RIP (66 0F 2E)。COMISD と等価のため意味論を共有する。
         ("ucomisd_memnd", "MR", "00001111 00101110 00......", "ucomisd xmm, m64", "load"),
         ("ucomisd_mem8", "M8", "00001111 00101110 01...... ........", "ucomisd xmm, m64", "load"),
         ("ucomisd_mem32", "M32", "00001111 00101110 10...... ................................", "ucomisd xmm, m64", "load"),
         ("ucomisd_rip", "F1", "00001111 00101110 00...101 ................................", "ucomisd xmm, m64", "load"),
-        // CVTTSD2SI r64,xmm (F2 REX.W 0F 2C /r reg-direct)。F2 接頭辞は実行側で剥がす.
+        // CVTTSD2SI r64,xmm (F2 REX.W 0F 2C /r reg-direct)。F2 接頭辞は実行側で剥がす。
         ("cvttsd2si_r64", "F1", "00001111 00101100 11......", "cvttsd2si r64, xmm", "load"),
-        // CVTTSD2SI r,m64 SIB mod=00。awk int 0x4a345e の cvttsd2si rax, [rsp]。base=5 は長さが違う.
+        // CVTTSD2SI r,m64 SIB mod=00。awk int 0x4a345e の cvttsd2si rax, [rsp]。base=5 は長さが違う。
         ("cvttsd2si_m64_sib", "F1", "00001111 00101100 00...100 ........", "cvttsd2si r64, m64", "load"),
-        // PMINUB xmm,xmm (66 0F DA /r)。reg-direct のみ.
+        // PMINUB xmm,xmm (66 0F DA /r)。reg-direct のみ。
         ("pminub", "F1", "00001111 11011010 11......", "pminub xmm, xmm", "alu"),
-        // PMAXUB xmm,xmm (66 0F DE /r)。df 0x4d0bcd 対応。reg-direct のみ.
+        // PMAXUB xmm,xmm (66 0F DE /r)。df 0x4d0bcd 対応。reg-direct のみ。
         ("pmaxub", "F1", "00001111 11011110 11......", "pmaxub xmm, xmm", "alu"),
-        // PCMPEQD xmm,xmm (66 0F 76 /r)。reg-direct のみ.
+        // PCMPEQD xmm,xmm (66 0F 76 /r)。reg-direct のみ。
         ("pcmpeqd", "F1", "00001111 01110110 11......", "pcmpeqd xmm, xmm", "alu"),
         // PMOVMSKB r32,xmm (66 0F D7 /r)。reg-direct のみ、REX.W で64bit.
         ("pmovmskb", "F1", "00001111 11010111 11......", "pmovmskb r32, xmm", "load"),
-        // PCMPEQB xmm,xmm (66 0F 74 /r)。reg-direct のみ.
+        // PCMPEQB xmm,xmm (66 0F 74 /r)。reg-direct のみ。
         ("pcmpeqb", "F1", "00001111 01110100 11......", "pcmpeqb xmm, xmm", "alu"),
-        // POR xmm,xmm (66 0F EB /r)。reg-direct のみ.
+        // POR xmm,xmm (66 0F EB /r)。reg-direct のみ。
         ("por", "F1", "00001111 11101011 11......", "por xmm, xmm", "alu"),
-        // CWDE/CDQE (0x98)。AX→EAX / EAX→RAX 符号拡張。REX.W で切替.
+        // CWDE/CDQE (0x98)。AX→EAX / EAX→RAX 符号拡張。REX.W で切替。
         ("en_cwde", "F1", "10011000", "cwde", "alu"),
-        // CDQ/CQO (0x99)。EAX→EDX:EAX / RAX→RDX:RAX 符号拡張。od 0x5acde6 対応。REX.W で切替.
+        // CDQ/CQO (0x99)。EAX→EDX:EAX / RAX→RDX:RAX 符号拡張。od 0x5acde6 対応。REX.W で切替。
         ("en_cdq", "F1", "10011001", "cdq", "alu"),
         ("movq_m64_xmm_rip", "F1", "00001111 11010110 00...101 ................................", "movq m64, xmm", "store"),
         // MOVQ xmm,m64 RIP (F3 0F 7E 05 + disp32)。F3 接頭辞は実行側で剥がす。
         ("movq_xmm_m64_rip", "F1", "00001111 01111110 00...101 ................................", "movq xmm, m64", "load"),
         // MOVDQU xmm,xmm (F3 0F 6F reg-direct)。16B 非整列転送は MOVUPS と等価のため意味論を共有する。
-        // MOVDQA xmm,xmm (66 0F 6F reg-direct) も等価のため MovdquLoadXmm を共用する.
+        // MOVDQA xmm,xmm (66 0F 6F reg-direct) も等価のため MovdquLoadXmm を共用する。
         ("movdqu_load_xmm", "F1", "00001111 01101111 11......", "movdqu xmm, xmm", "load"),
-        // MOVDQU m128,xmm (F3 0F 7F /r)。16B 非整列転送は MOVUPS と等価のため意味論を共有する.
-        // MOVDQA m128,xmm (66 0F 7F /r) も等価のため共用する.
+        // MOVDQU m128,xmm (F3 0F 7F /r)。16B 非整列転送は MOVUPS と等価のため意味論を共有する。
+        // MOVDQA m128,xmm (66 0F 7F /r) も等価のため共用する。
         ("movdqu_store_xmm", "F1", "00001111 01111111 11......", "movdqu m128, xmm", "store"),
-        // MOVDQA xmm,m128 RIP (66 0F 6F 05 + disp32)。66必須、アライメントは問わない.
+        // MOVDQA xmm,m128 RIP (66 0F 6F 05 + disp32)。66必須、アライメントは問わない。
         ("movdqa_load_rip", "F1", "00001111 01101111 00...101 ................................", "movdqa xmm, m128", "load"),
-        // MOVQ m64,xmm mod=00/01/10 (66 0F D6 /r)。SIBなし.
+        // MOVQ m64,xmm mod=00/01/10 (66 0F D6 /r)。SIBなし。
         ("movq_m64_xmm_memnd", "MR", "00001111 11010110 00......", "movq m64, xmm", "store"),
         ("movq_m64_xmm_mem8", "M8", "00001111 11010110 01...... ........", "movq m64, xmm", "store"),
         ("movq_m64_xmm_mem32", "M32", "00001111 11010110 10...... ................................", "movq m64, xmm", "store"),
-        // MOVQ xmm,m64 mod=01 [base+disp8] (F3 0F 7E /r)。F3 接頭辞は実行側で剥がす。SIBなし.
+        // MOVQ xmm,m64 mod=01 [base+disp8] (F3 0F 7E /r)。F3 接頭辞は実行側で剥がす。SIBなし。
         ("movq_xmm_m64_mem8", "M8", "00001111 01111110 01...... ........", "movq xmm, m64", "load"),
-        // MOVHPS xmm,m64 mod=01 [base+disp8] (0F 16 /r)。SIBなし.
+        // MOVHPS xmm,m64 mod=01 [base+disp8] (0F 16 /r)。SIBなし。
         ("movhps_xmm_m64_mem8", "M8", "00001111 00010110 01...... ........", "movhps xmm, m64", "load"),
-        // MOVLPD xmm,m64 mod=00 [base] (66 0F 12 /r)。SIBなし.
+        // MOVLPD xmm,m64 mod=00 [base] (66 0F 12 /r)。SIBなし。
         ("movlpd_xmm_m64_memnd", "MR", "00001111 00010010 00......", "movlpd xmm, m64", "load"),
-        // MOVAPS xmm,m128 mod=00/01/10/RIP (0F 28 /r)。SIBなし、MOVUPS と等価.
+        // MOVAPS xmm,m128 mod=00/01/10/RIP (0F 28 /r)。SIBなし、MOVUPS と等価。
         ("movaps_load_memnd", "MR", "00001111 00101000 00......", "movaps xmm, m128", "load"),
         ("movaps_load_mem8", "M8", "00001111 00101000 01...... ........", "movaps xmm, m128", "load"),
         ("movaps_load_mem32", "M32", "00001111 00101000 10...... ................................", "movaps xmm, m128", "load"),
         ("movaps_load_rip", "F1", "00001111 00101000 00...101 ................................", "movaps xmm, m128", "load"),
-        // MOVAPS xmm,xmm reg-direct (0F 28 /r mod=11)。MOVUPS と等価.
+        // MOVAPS xmm,xmm reg-direct (0F 28 /r mod=11)。MOVUPS と等価。
         ("movaps_load_xmm", "F1", "00001111 00101000 11......", "movaps xmm, xmm", "load"),
         // MOVAPS [RIP+disp32],xmm (0F 29 05 + disp32)。
         ("movaps_store_rip", "F1", "00001111 00101001 00...101 ................................", "movaps [rip], xmm", "store"),
@@ -978,7 +978,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("imul_r_memnd", "MR", "00001111 10101111 00......", "imul r, [r/m]", "load"),
         ("imul_r_mem8", "M8", "00001111 10101111 01...... ........", "imul r, m32", "load"),
         ("imul_r_mem32", "M32", "00001111 10101111 10...... ................................", "imul r, m32", "load"),
-        // IMUL r32/r64, m32/m64 SIB+disp8 (0F AF mod=01)。index有無は問わずdispatchで切替.
+        // IMUL r32/r64, m32/m64 SIB+disp8 (0F AF mod=01)。index有無は問わずdispatchで切替。
         // hexdump 0x5c8ca2 (41 0F AF 6C 24 14) 対応。REX.W で64bit.
         (
             "imul_r_sibd",
@@ -999,10 +999,10 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("test_rm32_imm", "F1", "11110111 11000... ................................", "test r/m32, {imm}", "alu"),
         // TEST r16,imm16 (66 F7 /0 mod=11)。gunzip 0x48b06a 対応。66 は実行側で剥がす。
         ("test_rm16_imm", "F1", "11110111 11000... ................", "test r/m16, {imm}", "alu"),
-        // TEST m16,imm16 mod=00 [base] (66 F7 /0)。66 接頭辞は実行側で剥がす.
+        // TEST m16,imm16 mod=00 [base] (66 F7 /0)。66 接頭辞は実行側で剥がす。
         ("test_m16_imm_memnd", "F1", "11110111 00000... ................", "test m16, {imm}", "alu"),
-        // TEST m16,imm16 mod=01 [base+disp8] (66 F7 /0)。hexdump 0x5c8822 対応.
-        // 66 41 F7 45 08 02 04 は TESTW $0x402,[R13+0x8]。66 剥がし済み.
+        // TEST m16,imm16 mod=01 [base+disp8] (66 F7 /0)。hexdump 0x5c8822 対応。
+        // 66 41 F7 45 08 02 04 は TESTW $0x402,[R13+0x8]。66 剥がし済み。
         (
             "test_m16_imm_mem8",
             "F1",
@@ -1010,13 +1010,13 @@ pub fn build_model() -> polyisa_isadl::Model {
             "test m16, {imm}",
             "alu",
         ),
-        // TEST m16,imm16 RIP (66 F7 05 + disp32 + imm16)。66 接頭辞は実行側で剥がす.
+        // TEST m16,imm16 RIP (66 F7 05 + disp32 + imm16)。66 接頭辞は実行側で剥がす。
         ("test_m16_imm_rip", "F1", "11110111 00000101 ................................ ................", "test m16, {imm}", "alu"),
-        // TEST m32,imm32 RIP (F7 05 + disp32 + imm32)。ls 0x4963b6 対応.
+        // TEST m32,imm32 RIP (F7 05 + disp32 + imm32)。ls 0x4963b6 対応。
         ("test_rm32_imm_rip", "F1", "11110111 00000101 ................................ ................................", "test m32, {imm}", "alu"),
-        // TEST m32,imm32 mod=00 [base] (F7 /0)。tac 0x5b0ca8 対応.
+        // TEST m32,imm32 mod=00 [base] (F7 /0)。tac 0x5b0ca8 対応。
         ("test_rm32_imm_memnd", "F1", "11110111 00000... ................................", "test m32, {imm}", "alu"),
-        // TEST m32/m64,imm32 mod=01 [base+disp8] (F7 /0)。echo 0x4bfb84 対応.
+        // TEST m32/m64,imm32 mod=01 [base+disp8] (F7 /0)。echo 0x4bfb84 対応。
         (
             "test_rm32_imm_mem8",
             "F1",
@@ -1024,9 +1024,9 @@ pub fn build_model() -> polyisa_isadl::Model {
             "test m32, {imm}",
             "alu",
         ),
-        // TEST m32,imm32 SIB mod=00 [base+index*scale] (F7 /0)。i386 ls 0x80d11e0 対応.
+        // TEST m32,imm32 SIB mod=00 [base+index*scale] (F7 /0)。i386 ls 0x80d11e0 対応。
         ("test_rm32_imm_sib", "F1", "11110111 00000100 ........ ................................", "test m32, {imm}", "alu"),
-        // TEST m32,imm32 SIB mod=01 [base+index*scale+disp8] (F7 /0)。i386 musl 0x80fe3a9 対応.
+        // TEST m32,imm32 SIB mod=01 [base+index*scale+disp8] (F7 /0)。i386 musl 0x80fe3a9 対応。
         ("test_rm32_imm_sibd", "F1", "11110111 01000100 ........ ........ ................................", "test m32, {imm}", "alu"),
         ("not_rm32", "F1", "11110111 11010...", "not r/m32", "alu"),
         ("neg_rm32", "F1", "11110111 11011...", "neg r/m32", "alu"),
@@ -1034,40 +1034,40 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("and_rm8_imm", "F1", "10000000 11100... ........", "and r/m8, {imm}", "alu"),
         ("or_rm8_imm", "F1", "10000000 11001... ........", "or r/m8, {imm}", "alu"),
         ("cmp_rm8_imm", "F1", "10000000 11111... ........", "cmp r/m8, {imm}", "alu"),
-        // XOR r/m8,imm8 (80 /6 mod=11)。i386 musl の 80 F4 (xor ah,imm) 対応.
+        // XOR r/m8,imm8 (80 /6 mod=11)。i386 musl の 80 F4 (xor ah,imm) 対応。
         ("xor_rm8_imm", "F1", "10000000 11110... ........", "xor r/m8, {imm}", "alu"),
-        // CMPB [base],imm8 SIB mod=00 (80 /7)。index有無は問わずdispatchで切替.
+        // CMPB [base],imm8 SIB mod=00 (80 /7)。index有無は問わずdispatchで切替。
         // grep 0x43e0e4 (indexed) 対応。80 3C 13 00 は CMPB $0x00,(%rbx,%rdx).
         ("cmp_rm8_imm_sib", "F1", "10000000 00111100 ........ ........", "cmp r/m8, {imm}", "alu"),
-        // AND m32/m64,imm8 SIB mod=01 [base+disp8] (83 /4)。index有無は問わずdispatchで切替.
+        // AND m32/m64,imm8 SIB mod=01 [base+disp8] (83 /4)。index有無は問わずdispatchで切替。
         ("and_rm_imm8_sibd", "F1", "10000011 01100100 ........ ........ ........", "and r/m, {imm}", "alu"),
-        // SUB m32/m64,imm8 SIB mod=01 [base+disp8] (83 /5)。index有無は問わずdispatchで切替.
+        // SUB m32/m64,imm8 SIB mod=01 [base+disp8] (83 /5)。index有無は問わずdispatchで切替。
         // seq 0x4d0bfa の 83 6C 24 58 1C は subl $0x1c, 0x58(%rsp).
         ("sub_rm_imm8_sibd", "F1", "10000011 01101100 ........ ........ ........", "sub r/m, {imm}", "alu"),
         // SBB m32/m64,imm8 SIB mod=01 [base+disp8] (83 /3)。fsck 0x4d272f の 83 5C 24 14 FF。
         ("sbb_rm_imm8_sibd", "F1", "10000011 01011100 ........ ........ ........", "sbb r/m, {imm}", "alu"),
         ("xor_rm_imm8_sibd", "F1", "10000011 01110100 ........ ........ ........", "xor r/m, {imm}", "alu"),
-        // OR m32/m64,imm8 SIB mod=01 [base+disp8] (83 /1)。index有無は問わずdispatchで切替.
+        // OR m32/m64,imm8 SIB mod=01 [base+disp8] (83 /1)。index有無は問わずdispatchで切替。
         ("or_rm_imm8_sibd", "F1", "10000011 01001100 ........ ........ ........", "or r/m, {imm}", "alu"),
-        // OR m32/m64,imm8 SIB mod=00 [base+index*scale] (83 /1)。awk 0x4a1704 対応。base=5 は長さが違う.
+        // OR m32/m64,imm8 SIB mod=00 [base+index*scale] (83 /1)。awk 0x4a1704 対応。base=5 は長さが違う。
         ("or_rm_imm8_sib", "F1", "10000011 00001100 ........ ........", "or r/m, {imm}", "alu"),
-        // AND m32/m64,imm8 SIB mod=00 [base] (83 /4)。index有無は問わずdispatchで切替.
+        // AND m32/m64,imm8 SIB mod=00 [base] (83 /4)。index有無は問わずdispatchで切替。
         ("and_rm_imm8_sib", "F1", "10000011 00100100 ........ ........", "and r/m, {imm}", "alu"),
         ("cmp_rm8_imm_sibd", "F1", "10000000 01111100 ........ ........ ........", "cmp r/m8, {imm}", "alu"),
         // XORB [SIB+disp8],imm8 (80 /6)。iostat 0x448a1f の 80 74 24 1B 01。
         ("xor_rm8_imm_sibd", "F1", "10000000 01110100 ........ ........ ........", "xor r/m8, {imm}", "alu"),
-        // XOR m8,imm8 mod=10 [base+disp32] (80 /6)。i386 iostat 0x808b743 対応.
+        // XOR m8,imm8 mod=10 [base+disp32] (80 /6)。i386 iostat 0x808b743 対応。
         ("xor_rm8_imm_mem32", "F1", "10000000 10110... ................................ ........", "xor r/m8, {imm}", "alu"),
-        // XORB [base+index*scale],imm8 (80 /6 SIB mod=00)。sha3sum 0x4b4f14 の 80 34 07 06。base=5 は長さが違う.
+        // XORB [base+index*scale],imm8 (80 /6 SIB mod=00)。sha3sum 0x4b4f14 の 80 34 07 06。base=5 は長さが違う。
         ("xor_rm8_imm_sib", "F1", "10000000 00110100 ........ ........", "xor r/m8, {imm}", "alu"),
-        // ADDB [base+index*scale],imm8 (80 /0 SIB mod=00)。sha3sum 0x4b4f20 の 80 04 07 80。base=5 は長さが違う.
+        // ADDB [base+index*scale],imm8 (80 /0 SIB mod=00)。sha3sum 0x4b4f20 の 80 04 07 80。base=5 は長さが違う。
         ("add_rm8_imm_sib", "F1", "10000000 00000100 ........ ........", "add r/m8, {imm}", "alu"),
-        // ADDB [base+index*scale+disp8],imm8 (80 /0 SIB mod=01)。i386 sha3sum 0x80f0868 対応.
+        // ADDB [base+index*scale+disp8],imm8 (80 /0 SIB mod=01)。i386 sha3sum 0x80f0868 対応。
         ("add_rm8_imm_sibd", "F1", "10000000 01000100 ........ ........ ........", "add r/m8, {imm}", "alu"),
         // CMPB m8,imm8 SIB mod=10 [base+index*scale+disp32] (80 /7)。stat 0x429875 対応.8B.
         ("cmp_rm8_imm_sibd32", "F1", "10000000 10111100 ........ ................................ ........", "cmp r/m8, {imm}", "alu"),
         ("test_m8_imm_rip", "F1", "11110110 00000101 ................................ ........", "test m8, {imm}", "alu"),
-        // TEST m8,imm8 mod=00 [base] (F6 /0)。SIBなし.
+        // TEST m8,imm8 mod=00 [base] (F6 /0)。SIBなし。
         ("test_m8_imm_memnd", "MR", "11110110 00000... ........", "test m8, {imm}", "alu"),
         // TEST m8,imm8 mod=01 [base+disp8] (F6 /0)。
         ("test_m8_imm_mem8", "M8", "11110110 01000... ........ ........", "test m8, {imm}", "alu"),
@@ -1084,28 +1084,28 @@ pub fn build_model() -> polyisa_isadl::Model {
         // CMP r/m32, r32 RIP (39 05 + disp32)。dst=mem.
         ("cmp_rm_rip", "F1", "00111001 00...101 ................................", "cmp r/m32, r32", "alu"),
         ("or_rm_imm8_rip", "F1", "10000011 00001101 ................................ ........", "or r/m, {imm}", "alu"),
-        // AND m32,imm8 RIP (83 25 + disp32 + imm8)。64ビット RIP相対.
+        // AND m32,imm8 RIP (83 25 + disp32 + imm8)。64ビット RIP相対。
         ("and_rm_imm8_rip", "F1", "10000011 00100101 ................................ ........", "and r/m, {imm}", "alu"),
-        // SUB m32,imm8 RIP (83 2D + disp32 + imm8)。64ビット RIP相対.
+        // SUB m32,imm8 RIP (83 2D + disp32 + imm8)。64ビット RIP相対。
         ("sub_rm_imm8_rip", "F1", "10000011 00101101 ................................ ........", "sub r/m, {imm}", "alu"),
         ("test_al_imm", "F1", "10101000 ........", "test al, {imm}", "alu"),
         ("test_eax_imm", "F1", "10101001 ................................", "test eax, {imm}", "alu"),
         // TEST AX,imm16 (66 A9 + imm16)。blkid 0x47d8f3 の 66 A9 FF FD。
         ("test_ax_imm16", "F1", "10101001 ................", "test ax, {imm}", "alu"),
-        // AND AX,imm16 (66 25 + imm16)。66 接頭辞は実行側で剥がす.
+        // AND AX,imm16 (66 25 + imm16)。66 接頭辞は実行側で剥がす。
         ("and_ax_imm16", "F1", "00100101 ................", "and ax, {imm}", "alu"),
-        // CMP AX,imm16 (66 3D + imm16)。66 接頭辞は実行側で剥がす.
+        // CMP AX,imm16 (66 3D + imm16)。66 接頭辞は実行側で剥がす。
         ("cmp_ax_imm16", "F1", "00111101 ................", "cmp ax, {imm}", "alu"),
         // OR AX,imm16 (66 0D + imm16)。66 接頭辞は実行側で剥がす。seq 0x4d74c9。
         ("or_ax_imm16", "F1", "00001101 ................", "or ax, {imm}", "alu"),
-        // ADD r/m16,imm16 (66 81 /0 mod=11)。66 接頭辞は実行側で剥がす.
+        // ADD r/m16,imm16 (66 81 /0 mod=11)。66 接頭辞は実行側で剥がす。
         ("add_rm16_imm", "F1", "10000001 11000... ................", "add r/m16, {imm}", "alu"),
-        // AND r/m16,imm16 (66 81 /4 mod=11)。66 接頭辞は実行側で剥がす.
+        // AND r/m16,imm16 (66 81 /4 mod=11)。66 接頭辞は実行側で剥がす。
         ("and_rm16_imm", "F1", "10000001 11100... ................", "and r/m16, {imm}", "alu"),
         // AND m16,imm16 (66 81 /4 mod=00 [base])。mim 0x458c3a の andw $0xfb00,(%rbx)。
         // rm=4/5 は長さが違うため実行側の fetch_len で弾く。
         ("and_rm16_imm_memnd", "F1", "10000001 00100... ................", "and r/m16, {imm}", "alu"),
-        // CMP r/m16,imm16 (66 81 /7 mod=11)。66 接頭辞は実行側で剥がす。basename 0x4bfaa8 対応.
+        // CMP r/m16,imm16 (66 81 /7 mod=11)。66 接頭辞は実行側で剥がす。basename 0x4bfaa8 対応。
         ("cmp_rm16_imm", "F1", "10000001 11111... ................", "cmp r/m16, {imm}", "alu"),
         // CMP m16,imm16 mod=01 [base+disp8] (66 81 /7)。blkid 0x47d6bf の 66 81 7D 38 53 EF。
         // rm=4 は SIB で長さが違うため実行側の fetch_len で弾く。
@@ -1116,13 +1116,13 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp m16, {imm}",
             "alu",
         ),
-        // ADD r32, m32 (03 /r)。RIP/abs のみ。REX.W で64ビット.
+        // ADD r32, m32 (03 /r)。RIP/abs のみ。REX.W で64ビット。
         ("add_r_rip", "F1", "00000011 00...101 ................................", "add r, [rip]", "alu"),
-        // CMP [RIP+disp32],imm8 (83 3D + disp32 + imm8)。64ビット RIP相対.
+        // CMP [RIP+disp32],imm8 (83 3D + disp32 + imm8)。64ビット RIP相対。
         ("cmp_rm_imm8_rip", "F1", "10000011 00111101 ................................ ........", "cmp r/m, {imm}", "alu"),
-        // CMPB [RIP+disp32],imm8 (80 3D + disp32 + imm8)。8ビット比較.
+        // CMPB [RIP+disp32],imm8 (80 3D + disp32 + imm8)。8ビット比較。
         ("cmp_rm8_imm_rip", "F1", "10000000 00111101 ................................ ........", "cmp r/m8, {imm}", "alu"),
-        // MOVB [RIP+disp32],imm8 (C6 05 + disp32 + imm8)。8ビット書き込み.
+        // MOVB [RIP+disp32],imm8 (C6 05 + disp32 + imm8)。8ビット書き込み。
         ("mov_rm8_imm_rip", "F1", "11000110 00000101 ................................ ........", "mov r/m8, {imm}", "store"),
         // ADD m32/m64,imm8 mod=01 [base+disp8] (83 /0)。REX.W で64bit.
         ("add_rm_imm8_mem8", "F1", "10000011 01000... ........ ........", "add r/m, {imm}", "alu"),
@@ -1138,7 +1138,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         ("or_rm_imm8_mem8", "F1", "10000011 01001... ........ ........", "or r/m, {imm}", "alu"),
         // OR m32/m64,imm8 mod=10 [base+disp32] (83 /1)。
         ("or_rm_imm8_mem32", "F1", "10000011 10001... ................................ ........", "or r/m, {imm}", "alu"),
-        // ADD m32,imm8 RIP (83 05 + disp32 + imm8)。REX.W で64bit切替.
+        // ADD m32,imm8 RIP (83 05 + disp32 + imm8)。REX.W で64bit切替。
         ("add_rm32_imm8_rip", "F1", "10000011 00000101 ................................ ........", "add r/m, {imm}", "alu"),
         // SUB m32/m64,imm8 mod=01 [base+disp8] (83 /5)。REX.W で64bit.
         ("sub_rm_imm8_mem8", "F1", "10000011 01101... ........ ........", "sub r/m, {imm}", "alu"),
@@ -1163,7 +1163,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         // MOVW [base],imm16 (66 C7 /0 mod=00)。xxd 0x4b240f 対応.4B+66.
         ("mov_rm16_imm_memnd", "F1", "11000111 00000... ................", "mov r/m16, {imm}", "alu"),
         // MOVW [base+disp8],imm16 (66 C7 /0 mod=01)。hexdump 0x5c84f9 対応.5B+66.
-        // 66 C7 43 5C 01 01 は [RBX+0x5C]=0x0101。66 剥がし済み.
+        // 66 C7 43 5C 01 01 は [RBX+0x5C]=0x0101。66 剥がし済み。
         (
             "mov_rm16_imm_mem8",
             "F1",
@@ -1176,7 +1176,7 @@ pub fn build_model() -> polyisa_isadl::Model {
         // MOVW [base+index*scale+disp32],imm16 (66 C7 /0 SIB mod=10)。gzip 0x485910 の 66 C7 84 03。
         ("mov_rm16_imm_sibd32", "F1", "11000111 10000100 ........ ................................ ................", "mov r/m16, {imm}", "alu"),
         // MOVW [base+index*scale],imm16 (66 C7 /0 SIB mod=00)。hexdump 0x5c82dd 対応.5B+66.
-        // index有無は問わずdispatchで切替.
+        // index有無は問わずdispatchで切替。
         (
             "mov_rm16_imm_sib",
             "F1",
@@ -1302,7 +1302,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov [r/m+disp32], r32",
             "store",
         ),
-        // C7 /0 m32/m64,imm32 mod=10 (SIBなし)。REX.W で64bit。base 任意.
+        // C7 /0 m32/m64,imm32 mod=10 (SIBなし)。REX.W で64bit。base 任意。
         (
             "mov_rm_imm_m32",
             "M32",
@@ -1594,7 +1594,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "xor r32, [r/m+sib+disp32]",
             "alu",
         ),
-        // ADD r32,[base+index*scale] (03 /r mod=00 SIB)。md5sum 0x5ca46d 対応.
+        // ADD r32,[base+index*scale] (03 /r mod=00 SIB)。md5sum 0x5ca46d 対応。
         (
             "add_r_sib",
             "N8",
@@ -1603,7 +1603,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "add r32, [r/m+sib]",
             "alu",
         ),
-        // CMP m32,r32 SIB [base+index*scale] (39 /r mod=00)。paste 0x5ad26b 対応.
+        // CMP m32,r32 SIB [base+index*scale] (39 /r mod=00)。paste 0x5ad26b 対応。
         (
             "cmp_m32_r32_sib",
             "N8",
@@ -1620,7 +1620,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp r32, [r/m+sib+disp32]",
             "alu",
         ),
-        // ADD r32/r64, m32/m64 SIB+disp32 (03 /r mod=10)。id 0x4d31d6 対応.
+        // ADD r32/r64, m32/m64 SIB+disp32 (03 /r mod=10)。id 0x4d31d6 対応。
         (
             "add_r_sibd32",
             "D32",
@@ -1629,7 +1629,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "add r, m",
             "alu",
         ),
-        // CMP m32/m64, r32/r64 SIB+disp32 (39 /r mod=10)。true 0x4bed0c 対応.
+        // CMP m32/m64, r32/r64 SIB+disp32 (39 /r mod=10)。true 0x4bed0c 対応。
         (
             "cmp_m32_r32_sibd32",
             "D32",
@@ -1688,7 +1688,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "and r32, [r/m+sib+disp32]",
             "alu",
         ),
-        // INC m32 mod=10 [base+disp32] (FF /0)。uname 0x4b3c4a 対応.
+        // INC m32 mod=10 [base+disp32] (FF /0)。uname 0x4b3c4a 対応。
         (
             "inc_rm_mem32",
             "M32",
@@ -1839,7 +1839,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movsx r32, m8",
             "load",
         ),
-        // MOVSX r32,m8 mod=10 [base+disp32] (0F BE)。echo 0x4c00d6 対応.
+        // MOVSX r32,m8 mod=10 [base+disp32] (0F BE)。echo 0x4c00d6 対応。
         (
             "movsx_r32_m8_mem32",
             "M32",
@@ -1923,7 +1923,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movzx r32, m16",
             "load",
         ),
-        // MOVSX r32/r64, m16 mod=01。lpq 0x4c336d の 48 0F BF 45 50。SIB は長さが違う.
+        // MOVSX r32/r64, m16 mod=01。lpq 0x4c336d の 48 0F BF 45 50。SIB は長さが違う。
         (
             "movsx_r32_m16_mem8",
             "M8",
@@ -2084,7 +2084,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "push m",
             "store",
         ),
-        // PUSH m [index*scale+disp32] (FF /6 SIB mod=00 base=直接番地)。i386 ifconfig 対応.
+        // PUSH m [index*scale+disp32] (FF /6 SIB mod=00 base=直接番地)。i386 ifconfig 対応。
         (
             "push_rm_sibabs",
             "D32",
@@ -2436,7 +2436,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movzx r32, m16",
             "load",
         ),
-        // MOVZX r32,m16 SIB+disp32 (0F B7 mod=10)。echo 0x4c05ba 対応.
+        // MOVZX r32,m16 SIB+disp32 (0F B7 mod=10)。echo 0x4c05ba 対応。
         (
             "movzx_r32_m16_sibd32",
             "D32",
@@ -2519,7 +2519,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "sub m32, r32",
             "alu",
         ),
-        // SUB m32,r32 [base+index*scale+disp32] (29 /r SIB mod=10)。i386 deluser 0x804fce9 対応.
+        // SUB m32,r32 [base+index*scale+disp32] (29 /r SIB mod=10)。i386 deluser 0x804fce9 対応。
         (
             "sub_m32_r32_sibd32",
             "F1",
@@ -2528,7 +2528,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "sub m32, r32",
             "alu",
         ),
-        // OR r8, [base+disp32] (0A /r mod=10、SIBなし)。i386 showkey 0x810d301 対応.
+        // OR r8, [base+disp32] (0A /r mod=10、SIBなし)。i386 showkey 0x810d301 対応。
         (
             "or_r8_m8_mem32",
             "M32",
@@ -2578,7 +2578,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "or r32, [r/m+sib+disp32]",
             "alu",
         ),
-        // OR r32,[base+index*scale] (0B /r mod=00 SIB)。sed 0x5be0c9 対応.
+        // OR r32,[base+index*scale] (0B /r mod=00 SIB)。sed 0x5be0c9 対応。
         (
             "or_r_sib",
             "N8",
@@ -2765,7 +2765,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "or [r/m+sib+disp32], r32",
             "alu",
         ),
-        // OR m32/m64, r32/r64 [index*scale+disp32] (09 /r SIB mod=00 base=直接番地)。dd 0x4cde65 対応.
+        // OR m32/m64, r32/r64 [index*scale+disp32] (09 /r SIB mod=00 base=直接番地)。dd 0x4cde65 対応。
         (
             "or_m32_r32_sibabs",
             "D32",
@@ -2792,8 +2792,8 @@ pub fn build_model() -> polyisa_isadl::Model {
             "imul r, m, {imm}",
             "alu",
         ),
-        // ADD m32,r32 [index*scale+disp32] (01 /r SIB mod=00 base=直接番地)。echo 0x4c08d1 対応.
-        // CMP m32,r32 [index*scale+disp32] (39 /r SIB mod=00 base=直接番地)。id 0x4bfd44 対応.
+        // ADD m32,r32 [index*scale+disp32] (01 /r SIB mod=00 base=直接番地)。echo 0x4c08d1 対応。
+        // CMP m32,r32 [index*scale+disp32] (39 /r SIB mod=00 base=直接番地)。id 0x4bfd44 対応。
         (
             "cmp_m32_r32_sibabs",
             "D32",
@@ -2826,7 +2826,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "call r/m64",
             "jump",
         ),
-        // JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。uname 0x4d05e8 対応.
+        // JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。uname 0x4d05e8 対応。
         (
             "jmp_r_sibabs",
             "D32",
@@ -2899,7 +2899,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov r8, [r/m]",
             "load",
         ),
-        // XOR r8,[base] (32 /r mod=00)。cksum 0x5c7fc7 対応.
+        // XOR r8,[base] (32 /r mod=00)。cksum 0x5c7fc7 対応。
         (
             "xor_r8_m8_memnd",
             "MR",
@@ -2964,7 +2964,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov r8, [rip]",
             "load",
         ),
-        // OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応.
+        // OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応。
         (
             "or_r8_m8_rip",
             "F1",
@@ -3286,7 +3286,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "cmp r/m8, {imm}",
             "alu",
         ),
-        // CMPB m8,imm8 mod=00 [base] (80 /7)。SIBなし.
+        // CMPB m8,imm8 mod=00 [base] (80 /7)。SIBなし。
         (
             "cmp_rm8_imm_memnd",
             "F1",
@@ -3434,7 +3434,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "mov_rm8_imm_mem32",
             "M32",
             "11000110 10000... ................................ ........",
-            // SIB は取得長64で分岐するためここでは除外しない.
+            // SIB は取得長64で分岐するためここでは除外しない。
             vec![],
             "mov r/m8, {imm}",
             "store",
@@ -3480,7 +3480,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movdqu xmm, m128",
             "load",
         ),
-        // MOVDQU xmm,m128 mod=00 [base] (F3 0F 6F)。SIB/絶対番地なし.
+        // MOVDQU xmm,m128 mod=00 [base] (F3 0F 6F)。SIB/絶対番地なし。
         (
             "movdqu_load_memnd",
             "MR",
@@ -3489,7 +3489,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movdqu xmm, m128",
             "load",
         ),
-        // MOVDQU xmm,m128 mod=10 [base+disp32] (F3 0F 6F)。SIBなし.
+        // MOVDQU xmm,m128 mod=10 [base+disp32] (F3 0F 6F)。SIBなし。
         (
             "movdqu_load_mem32",
             "M32",
@@ -3499,7 +3499,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "load",
         ),
         // MOVDQU xmm,m128 SIB mod=00 [base+index*scale] (F3 0F 6F / 66 0F 6F)。
-        // MOVDQA とバイト列共有のため意味論は MOVUPS と等価で共用する.
+        // MOVDQA とバイト列共有のため意味論は MOVUPS と等価で共用する。
         (
             "movdqu_load_sib",
             "N8",
@@ -3508,7 +3508,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movdqu xmm, m128",
             "load",
         ),
-        // MOVDQU m128,xmm mod=00 [base] (F3 0F 7F)。SIB/絶対番地なし。MOVUPS と等価.
+        // MOVDQU m128,xmm mod=00 [base] (F3 0F 7F)。SIB/絶対番地なし。MOVUPS と等価。
         (
             "movdqu_store_memnd",
             "MR",
@@ -3517,7 +3517,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movdqu m128, xmm",
             "store",
         ),
-        // MOVDQU m128,xmm mod=01 [base+disp8] (F3 0F 7F)。SIBなし。MOVUPS と等価.
+        // MOVDQU m128,xmm mod=01 [base+disp8] (F3 0F 7F)。SIBなし。MOVUPS と等価。
         (
             "movdqu_store_mem8",
             "M8",
@@ -3526,7 +3526,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "movdqu m128, xmm",
             "store",
         ),
-        // MOVDQU m128,xmm mod=10 [base+disp32] (F3 0F 7F)。SIBなし。MOVUPS と等価.
+        // MOVDQU m128,xmm mod=10 [base+disp32] (F3 0F 7F)。SIBなし。MOVUPS と等価。
         (
             "movdqu_store_mem32",
             "M32",
@@ -3536,7 +3536,7 @@ pub fn build_model() -> polyisa_isadl::Model {
             "store",
         ),
         // MOVDQU m128,xmm SIB mod=00 [base+index*scale] (F3 0F 7F / 66 0F 7F)。
-        // MOVDQA とバイト列共有のため意味論は MOVUPS と等価で共用する.
+        // MOVDQA とバイト列共有のため意味論は MOVUPS と等価で共用する。
         (
             "movdqu_store_sib",
             "N8",

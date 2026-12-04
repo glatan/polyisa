@@ -2396,7 +2396,7 @@ impl TrapHandler for Linux {
                 let nm = name(nr_val).unwrap_or("?");
                 if !self.reported.contains(&nr_val) {
                     self.reported.push(nr_val);
-                    eprintln!("alpha: unimplemented syscall {nr_val} ({nm})");
+                    eprintln!("alpha: 未実装の syscall {nr_val}（{nm}）");
                 }
                 set_reg(env, 0, u64::from(errno::ENOSYS));
                 set_reg(env, 19, 1);

@@ -7,7 +7,7 @@
 //! 出力と終了コードを確かめる。動的リンク・VFS・シグナルは後の段階。
 //!
 //! 使う資料は台帳 SPEC-ELF-GABI（配置）、SPEC-RISCV-PSABI（初期状態の考え方）、
-//! SRC-LINUX（番号表・用途Fはos-linux側で注記）。ここでは自前の符号化のみ使う.
+//! SRC-LINUX（番号表・用途Fはos-linux側で注記）。ここでは自前の符号化のみ使う。
 
 use polyisa_engine::bare::BareEnv;
 use polyisa_guest_riscv::sem::Gpr;
@@ -37,7 +37,7 @@ fn addi(rd: u32, rs1: u32, imm: i32) -> u32 {
     (((imm as u32) & 0xfff) << 20) | ((rs1 & 31) << 15) | ((rd & 31) << 7) | 0x13
 }
 
-/// 手組み ELF（64LE・LOAD1件）。コードの後に "hi\n" を置く.
+/// 手組み ELF（64LE・LOAD1件）。コードの後に "hi\n" を置く。
 fn image() -> Vec<u8> {
     // addi a0,zero,1 / auipc a1,0 / addi a1,a1,32 / addi a2,zero,3
     // addi a7,zero,64 / ecall / addi a0,zero,0 / addi a7,zero,94 / ecall

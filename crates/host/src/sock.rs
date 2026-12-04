@@ -382,10 +382,12 @@ mod imp {
     }
 
     pub fn connect(fd: RawFd, addr: &SockAddr) -> io::Result<()> {
+        // SAFETY: addr.bytes は呼び出し中生存し、addr.len バイトの有効な sockaddr バッファを指す。
         cvt(unsafe { c::connect(fd, addr.bytes.as_ptr() as *const c_void, addr.len) }).map(|_| ())
     }
 
     pub fn listen(fd: RawFd, backlog: i32) -> io::Result<()> {
+        // SAFETY: ポインタ引数を取らない listen 呼び出しで、fd は借用中の SockFd に由来する。
         cvt(unsafe { c::listen(fd, backlog) }).map(|_| ())
     }
 
@@ -422,6 +424,7 @@ mod imp {
     }
 
     pub fn sendto(fd: RawFd, buf: &[u8], flags: i32, addr: &SockAddr) -> io::Result<usize> {
+        // SAFETY: buf は buf.len() バイト、addr.bytes は addr.len バイト有効で呼び出し中生存する。
         let r = unsafe {
             c::sendto(
                 fd,
@@ -436,6 +439,7 @@ mod imp {
     }
 
     pub fn recv(fd: RawFd, buf: &mut [u8], flags: i32) -> io::Result<usize> {
+        // SAFETY: buf は buf.len() バイト書き込み可能で呼び出し中排他に借用されている。
         let r = unsafe { c::recv(fd, buf.as_mut_ptr() as *mut c_void, buf.len(), flags) };
         if r < 0 { Err(last()) } else { Ok(r as usize) }
     }
@@ -450,6 +454,7 @@ mod imp {
             len: 0,
         };
         let mut len: u32 = 128;
+        // SAFETY: buf は buf.len() バイト、addr.bytes は len(=128) バイト書き込み可能で、&mut len も呼び出し中有効。
         let r = unsafe {
             c::recvfrom(
                 fd,
@@ -469,6 +474,7 @@ mod imp {
     }
 
     pub fn shutdown(fd: RawFd, how: i32) -> io::Result<()> {
+        // SAFETY: ポインタ引数を取らない shutdown 呼び出しで、fd は借用中の SockFd に由来する。
         cvt(unsafe { c::shutdown(fd, how) }).map(|_| ())
     }
 
@@ -488,6 +494,7 @@ mod imp {
     pub fn getopt(fd: RawFd, level: i32, name: i32) -> io::Result<u32> {
         let mut v: u32 = 0;
         let mut len: u32 = 4;
+        // SAFETY: v は 4 バイト書き込み可能な u32 で、len に 4 を渡して呼び出し中のみ書き込ませる。
         cvt(unsafe {
             c::getsockopt(fd, level, name, &mut v as *mut u32 as *mut c_void, &mut len)
         })?;
@@ -495,11 +502,13 @@ mod imp {
     }
 
     pub fn setopt(fd: RawFd, level: i32, name: i32, value: u32) -> io::Result<()> {
+        // SAFETY: value は 4 バイト読み取り可能な u32 で、呼び出し中のみ読まれる。
         cvt(unsafe { c::setsockopt(fd, level, name, &value as *const u32 as *const c_void, 4) })
             .map(|_| ())
     }
 
     pub fn getfl(fd: RawFd) -> io::Result<i32> {
+        // SAFETY: F_GETFL はポインタ引数を取らない fcntl 呼び出しで、fd は借用中の SockFd に由来する。
         cvt(unsafe { c::fcntl(fd, F_GETFL, 0) })
     }
 
@@ -510,6 +519,7 @@ mod imp {
         } else {
             fl & !O_NONBLOCK
         };
+        // SAFETY: F_SETFL は整数フラグのみを取る fcntl 呼び出しで、fd は借用中の SockFd に由来する。
         cvt(unsafe { c::fcntl(fd, F_SETFL, fl) }).map(|_| ())
     }
 
@@ -534,9 +544,9 @@ mod imp {
                 revents: 0,
             })
             .collect();
-        // SAFETY: p は nfds 要素のバッファ。EINTR はやり直し
-        // （呼び出し側へは成功で返す）。
+        // EINTR はやり直し（呼び出し側へは成功で返す）。
         let r = loop {
+            // SAFETY: p は p.len() 要素の有効な PollFd 配列で、呼び出し中のみ読み書きされる。
             let r = unsafe { c::poll(p.as_mut_ptr(), p.len() as u64, timeout_ms) };
             if r < 0 && last().kind() == io::ErrorKind::Interrupted {
                 continue;

@@ -41,17 +41,6 @@ pub fn run(env: &mut BareEnv, entry: u64, model: Ia64Model, sys: &mut impl TrapH
     )
 }
 
-/// `Outcome` を実行結果へ写す。
-fn finish(o: Outcome) -> Result<u64, String> {
-    match o {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::StepLimit { pc } => Err(format!("ステップ数を超過（pc={pc:#x}）")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント（pc={pc:#x}）")),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-    }
-}
-
 /// Linux ELF64（EM_IA_64）を実行する。
 pub fn run_elf_ia64(path: &str, argv: &[String]) -> Result<u64, String> {
     run_elf_ia64_sel(path, argv, None)
@@ -103,7 +92,7 @@ pub fn run_elf_ia64_sys(
     sys.exe_path = std::fs::canonicalize(path)
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| path.to_string());
-    finish(run(&mut env, entry, model, sys))
+    crate::outcome_to_result(run(&mut env, entry, model, sys))
 }
 
 /// ユーザスタックの上端（TASK_SIZE = RGN 5 の先頭）。
@@ -130,8 +119,9 @@ fn setup_ia64_elf(
     use polyisa_os_linux::ia64::{at, gate};
     use polyisa_sem::{Backend as _, StateRef, W64};
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_IA_64=50。Ref: SRC-LINUX-66 — kernel-asm/elf.h
     // (elf_check_arch は EM_IA_64)。
     if ehdr.machine != 50 {
@@ -140,8 +130,8 @@ fn setup_ia64_elf(
     if !ehdr.little {
         return Err("IA-64 はリトルエンディアンのみ対応".to_string());
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある IA-64 ELF は未対応（静的のみ）".to_string());
     }
@@ -180,7 +170,7 @@ fn setup_ia64_elf(
         0
     };
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 主像の phdr 表のゲスト内番地（AT_PHDR）。表は先頭の PT_LOAD が
     // 覆うのが普通で、覆っていなければ像の直前に1ページ置く。
     let phdr_addr = match phdrs
@@ -235,7 +225,7 @@ fn setup_ia64_elf(
     env.backend
         .mem
         .map(VirtAddr(stack_lo), STACK_WINDOW / PAGE_SIZE, Perms::RW)
-        .map_err(|_| "スタック窓の写像に失敗".to_string())?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     // 初期スタック像は窓の上端いっぱいに置く（sp は argc を指す）。
     let mut arg_bytes = vec![path.as_bytes().to_vec()];
     for a in argv {
@@ -261,7 +251,7 @@ fn setup_ia64_elf(
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|_| "スタックの書き込みに失敗".to_string())?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
 
     // start_thread の初期状態。
     // Ref: SRC-LINUX-66 — kernel-asm/processor.h（start_thread）。

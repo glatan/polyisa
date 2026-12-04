@@ -109,22 +109,23 @@ fn run_elf_hexagon_impl(
 
     let host_elf = match root {
         Some(root) => polyisa_os_linux::guest_path::resolve_guest_path_links(root, "/", path)
-            .ok_or_else(|| format!("{path}: ゲストルートの外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host_elf).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(&host_elf).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if *bytes.get(5).unwrap_or(&0) != 1 {
         return Err("hexagon はリトルエンディアンのみ".to_string());
     }
     // EM_HEXAGON=164（EM_QDSP6 の別名）。Ref: SRC-LINUX-HEXAGON-UAPI
     // — kernel-asm/elf.h elf_check_arch.
     const EM_HEXAGON: u16 = 164;
-    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     if ehdr.machine != EM_HEXAGON {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     let (file_type, ehdr_entry, phoff, phnum) =
         (ehdr.file_type, ehdr.entry, ehdr.phoff, ehdr.phnum);
     // モデルは `--cpu` があれば従い、なければ v73（配布物の
@@ -170,7 +171,7 @@ fn run_elf_hexagon_impl(
     };
     let image_end = image_end.wrapping_add(main_bias);
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // PT_INTERP の動的ローダを像として読み、その入口から始める。
     let interp_path = polyisa_loader::elf::parse_interp(&bytes, &phdrs);
     if let Some(r) = root {
@@ -184,18 +185,21 @@ fn run_elf_hexagon_impl(
     let (run_entry, interp_bias) = if let Some(gpath) = interp_path {
         let host =
             polyisa_os_linux::guest_path::resolve_guest_path(root.unwrap_or(""), "/", &gpath)
-                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?;
-        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+                .ok_or_else(|| {
+                    format!("動的リンカ {gpath}: ゲストルート（--root）外を指している")
+                })?;
+        let ibytes =
+            std::fs::read(&host).map_err(|e| format!("動的リンカ {host} を読み込めない: {e}"))?;
         if *ibytes.get(5).unwrap_or(&0) != 1 {
-            return Err(format!("interp {host} はリトルエンディアンではない"));
+            return Err(format!("動的リンカ {host} はリトルエンディアンではない"));
         }
         let iehdr = polyisa_loader::elf::parse_ehdr32(&ibytes)
-            .map_err(|e| format!("interp ehdr: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
         if iehdr.machine != EM_HEXAGON {
-            return Err(format!("interp {host} は Hexagon の ELF ではない"));
+            return Err(format!("動的リンカ {host} は Hexagon の ELF ではない"));
         }
         let iphdrs = polyisa_loader::elf::parse_phdrs32(&ibytes, &iehdr)
-            .map_err(|e| format!("interp phdrs: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF プログラムヘッダ解析に失敗: {e}"))?;
         let imin = iphdrs
             .iter()
             .filter(|p| p.seg_type == 1)
@@ -208,7 +212,7 @@ fn run_elf_hexagon_impl(
             0
         };
         polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
-            .map_err(|e| format!("interp load: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF セグメント配置に失敗: {e}"))?;
         (ibias.wrapping_add(iehdr.entry), ibias)
     } else {
         (main_bias.wrapping_add(ehdr_entry), 0)
@@ -284,11 +288,11 @@ fn run_elf_hexagon_impl(
     env.backend
         .mem
         .map(VirtAddr(stack_base), stack_pages, Perms::RW)
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // Hexagon ABI の初期 SP は r29（`pt_psp`）。
     // Ref: SRC-LINUX-HEXAGON-UAPI — kernel-asm/elf.h.
     env.backend
@@ -305,11 +309,5 @@ fn run_elf_hexagon_impl(
             hi: top,
         },
     );
-    match outcome {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("実行予算を使い切った: pc={pc:#x}")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント: pc={pc:#x}")),
-    }
+    crate::outcome_to_result(outcome)
 }

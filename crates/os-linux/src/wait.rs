@@ -390,7 +390,7 @@ fn rd_fdset(
     Ok((mask, list))
 }
 
-/// 準備の立った fd だけが立った fd_set を書き戻す。
+/// 準備が整った fd のみビットを立てた fd_set を書き戻す。
 fn wr_fdset(env: &mut BareEnv, abi: &WaitAbi, addr: u64, ready: &[u64; 16]) -> Result<(), u32> {
     if addr == 0 {
         return Ok(());

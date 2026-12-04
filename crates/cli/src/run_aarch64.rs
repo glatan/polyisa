@@ -720,14 +720,15 @@ fn run_elf_aarch64_impl(
     // `/bin/sh` のような絶対リンクは root 内で解決される。
     let host_elf = match root {
         Some(root) => polyisa_os_linux::guest_path::resolve_guest_path_links(root, "/", path)
-            .ok_or_else(|| format!("{path}: ゲストルートの外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host_elf).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(&host_elf).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if !matches!(bytes.get(4), Some(2)) {
         return Err("AArch64 は ELFCLASS64 のみ対応".to_string());
     }
-    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_AARCH64=183。Ref: SPEC-AARCH64-ELF（AAELF64）§4.2。
     const EM_AARCH64: u16 = 183;
     // EI_DATA でデータアクセスのエンディアンを決める。AArch64 BE は
@@ -736,8 +737,8 @@ fn run_elf_aarch64_impl(
     if ehdr.machine != EM_AARCH64 {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     let interp_path = polyisa_loader::elf::parse_interp(&bytes, &phdrs);
     if let Some(r) = root {
         sys.set_guest_root(r);
@@ -767,7 +768,7 @@ fn run_elf_aarch64_impl(
         .unwrap_or(0)
         + main_bias;
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 主像の phdr 表のゲスト内番地（AT_PHDR）。表は先頭の PT_LOAD が覆うのが
     // 普通だが、覆わない最小像は像の直後へ表だけ別置きする。
     // Ref: SPEC-ELF-GABI (Edition 4.1＋2001-04-24 DRAFT).
@@ -801,18 +802,21 @@ fn run_elf_aarch64_impl(
     let (entry, interp_bias) = if let Some(gpath) = interp_path {
         let host =
             polyisa_os_linux::guest_path::resolve_guest_path(root.unwrap_or(""), "/", &gpath)
-                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?;
-        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+                .ok_or_else(|| {
+                    format!("動的リンカ {gpath}: ゲストルート（--root）外を指している")
+                })?;
+        let ibytes =
+            std::fs::read(&host).map_err(|e| format!("動的リンカ {host} を読み込めない: {e}"))?;
         if !matches!(ibytes.get(4), Some(2)) {
-            return Err(format!("interp {host} は ELFCLASS64 ではない"));
+            return Err(format!("動的リンカ {host} は ELFCLASS64 ではない"));
         }
-        let iehdr =
-            polyisa_loader::elf::parse_ehdr(&ibytes).map_err(|e| format!("interp ehdr: {e:?}"))?;
+        let iehdr = polyisa_loader::elf::parse_ehdr(&ibytes)
+            .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
         if !iehdr.little || iehdr.machine != EM_AARCH64 {
-            return Err(format!("interp {host} は aarch64 の ELF ではない"));
+            return Err(format!("動的リンカ {host} は aarch64 の ELF ではない"));
         }
         let iphdrs = polyisa_loader::elf::parse_phdrs(&ibytes, &iehdr)
-            .map_err(|e| format!("interp phdrs: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF プログラムヘッダ解析に失敗: {e}"))?;
         let imin = iphdrs
             .iter()
             .filter(|p| p.seg_type == 1)
@@ -825,7 +829,7 @@ fn run_elf_aarch64_impl(
             0
         };
         polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
-            .map_err(|e| format!("interp load: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF セグメント配置に失敗: {e}"))?;
         (ibias + iehdr.entry, ibias)
     } else {
         (main_bias + ehdr.entry, 0)
@@ -876,11 +880,11 @@ fn run_elf_aarch64_impl(
             stack_pages,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     env.backend.set(sem::sp_ref(), sp);
     sys.set_exe_path(path);
     sys.set_endian(data_endian);
@@ -894,13 +898,7 @@ fn run_elf_aarch64_impl(
         Some(jit) => run_ex_jit(&mut env, entry, feats, data_endian, growth, sys, jit),
         None => run_ex(&mut env, entry, feats, data_endian, growth, sys),
     };
-    match out {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(out)
 }
 
 // ---- JIT（段階 9）----

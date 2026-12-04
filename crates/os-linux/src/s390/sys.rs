@@ -6,7 +6,7 @@
 //! r2 に負の errno を直接書く（CR0.SO のようなフラグは使わない）。
 //! errno は asm-generic 値。
 //!
-//! 試作の合意事項は他 ABI と同じ: ホストのファイルに直接触る。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! 信頼できないゲストバイナリには使わないこと。
 //! fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3), SPEC-S390-ABI.
@@ -740,7 +740,7 @@ impl Linux {
             }
             s390::FUTEX => Self::fail_ret(errno::EAGAIN),
             s390::UMASK => {
-                // umask(2): 返回旧值并记新值。chmod 语义未模拟（GAP）。
+                // umask(2): 旧値を返して新値を記録する。chmod への反映は未実装。
                 let old = self.umask;
                 self.umask = arg(env, 0) as u32 & 0o777;
                 ret(old as u64)
@@ -801,7 +801,7 @@ impl TrapHandler for Linux {
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
                     let name = s390::name(nr).unwrap_or("?");
-                    eprintln!("s390: unimplemented syscall {nr} ({name})");
+                    eprintln!("s390: 未実装の syscall {nr}（{name}）");
                 }
                 env.backend
                     .set(Gpr(2).state(), (-(errno::ENOSYS as i64)) as u64);

@@ -2,11 +2,11 @@
 
 polyisa は、19 の CPU アーキテクチャ向けにビルドされたユーザープログラムを実行するエミュレータです。Rust で実装しており、`dependencies`・`dev-dependencies`・`build-dependencies` を含めて外部クレートには一切依存していません。
 
-- **19 の ISA ファミリに対応**：x86、AArch64、ARM、RISC-V、MIPS、Power、s390、WebAssembly、m68k、SPARC、Alpha、PA-RISC、SuperH、LoongArch、OpenRISC、IA-64、Hexagon、VAX、PDP-11（詳細は [対応 ISA 一覧](docs/guests/README.md) を参照してください）
-- **実行時の CPU モデル選択**：ISA のバージョン・拡張・世代差を CPU モデルとして定義し、`--cpu` で切り替えます
-- **プロセス内の仮想カーネルと 5 つの OS パーソナリティ**：Linux、Unix V7、4.3BSD-Reno、WASI preview1、Semihosting 2.0 を提供します
-- **インタプリタと x86-64 JIT**：共通の命令意味論からインタプリタと JIT（`POLYISA_JIT` で有効化）を動かします
-- **タイミングモデルと GDB 接続**：CPU モデルごとに宣言した忠実度でサイクル数を数え、`-g` オプションで GDB からデバッグできます
+- **19 の ISA ファミリに対応**：x86、AArch64、ARM、RISC-V、MIPS、Power、s390、WebAssembly、m68k、SPARC、Alpha、PA-RISC、SuperH、LoongArch、OpenRISC、IA-64、Hexagon、VAX、PDP-11 に対応しています（詳細は [対応 ISA 一覧](docs/guests/README.md) を参照してください）。
+- **実行時の CPU モデル選択**：ISA のバージョン・拡張・世代差を CPU モデルとして定義し、`--cpu` で切り替えます。
+- **プロセス内の仮想カーネルと 5 つの OS パーソナリティ**：Linux、Unix V7、4.3BSD-Reno、WASI preview1、Semihosting 2.0 を提供します。
+- **インタプリタと x86-64 JIT**：共通の命令意味論を用いてインタプリタと JIT（`POLYISA_JIT=1` で有効化）を実行します。
+- **タイミングモデルと GDB 接続**：CPU モデルごとに宣言した忠実度でサイクル数を数え、`-g` オプションで GDB からデバッグできます。
 
 ## クイックスタート
 
@@ -23,7 +23,7 @@ cargo run -p polyisa-cli -- run ./path/to/binary [args...]
 cargo run -p polyisa-cli -- run --cpu riscv:sifive_u74 --os semihost ./prog.elf
 cargo run -p polyisa-cli -- run --cpu pdp11:pdp11_70 --root ./v7root /bin/echo hello
 
-# 開発チェックと標準テスト（軽量テスト＋doctest）
+# 開発チェックと標準テスト（軽量テストと doctest）
 task check
 task test
 ```

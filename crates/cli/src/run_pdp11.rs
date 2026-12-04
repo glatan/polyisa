@@ -74,18 +74,7 @@ pub fn run_aout_v7_sys(
     gargv.extend(argv.iter().cloned());
     let entry = sys.load_exec(&mut env, bytes, &gargv)?;
     let m = Pdp11Model::named(model);
-    finish_v7(run(&mut env, u64::from(entry), m, sys))
-}
-
-/// `Outcome` を cli の戻り値に写す。
-fn finish_v7(o: Outcome) -> Result<u64, String> {
-    match o {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(run(&mut env, u64::from(entry), m, sys))
 }
 
 /// 標準出力を集めたいテスト用（戻り値は終了コードと stdout）。
@@ -97,7 +86,7 @@ pub fn run_aout_v7_captured_in(
     root: &str,
     input: &[u8],
 ) -> Result<(u64, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = polyisa_os_v7::pdp11::sys::V7::new(root);
     sys.io.stdin = input.to_vec();
     // ゲスト側から見える実行パスは root 相対のパス。

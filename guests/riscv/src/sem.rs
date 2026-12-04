@@ -1,11 +1,12 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! RV64I の命令意味論。バックエンドに対して総称的に書く.
+//! RISC-V（RV64/RV32・M・A・F・D・C・ビット操作・暗号・半精度拡張）の命令意味論。
+//! `Backend` トレイトに対してジェネリックに記述する。
 //!
 //! デコード済みのオペランドは Rust の値で受け、実行時の値は `B::V` で扱う。
-//! 出典の版は SPEC-RISCV-UNPRIV (20250508) である（`// Ref:` は `build.rs` に集約）。
+//! 出典は SPEC-RISCV-UNPRIV である（`// Ref:` は `build.rs` にも集約）。
 //!
-//! - 即値は組み立て済みの値を `i64` で受ける。切り出しと符号拡張はデコーダの仕事であり、後の段階で生成する。
+//! - 即値は組み立て済みの値を `i64` で受ける。切り出しと符号拡張は生成デコーダが担う。
 //! - シフト量は ISA の規則どおりに下位ビットだけ使う（RV64 で 6 ビット、W 接尾辞で 5 ビット）。
 //! - バックエンドの呼び出しは必ず文で分け、引数の中で借用を重ねない。
 
@@ -37,7 +38,7 @@ const DATA_READ: Access = Access {
     // 非整列を許す実装を選ぶ。RISC-V は非整列の扱いを実装に委ねており、
     // ユーザーモードの実行器はバイト単位で正値を返す（`ma_data` が通る）。
     // 不可分操作（LR/SC/AMO）は整列を要求するので別の属性のままである。
-    // Ref: SPEC-RISCV-UNPRIV (20250508), arch-requirements.md §RISC-V.
+    // Ref: SPEC-RISCV-UNPRIV (v20260120). docs/guests/riscv.md も参照。
     align: Align::Unaligned,
     kind: AccessKind::DataRead,
 };

@@ -69,7 +69,7 @@ fn fetch_len(
         | 0xFC
         | 0xFD => Some(1),
         0x6A | 0xB0..=0xB7 => Some(2),
-        // RET imm16 (C2 iw)。i386 musl の stdcall 風呼出し.
+        // RET imm16 (C2 iw)。i386 musl の stdcall 風呼出し。
         0xC2 => Some(3),
         0x68 => Some(5),
         0xEB | 0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 | 0x77 | 0x78 | 0x79 | 0x7A
@@ -176,7 +176,7 @@ fn fetch_len(
                     Some(7)
                 } else if md == 1 && rm == 4 {
                     let t = fourth?;
-                    // no_index (index=100) のみ.
+                    // no_index (index=100) のみ。
                     if (t >> 3) & 7 == 4 { Some(5) } else { None }
                 } else if md == 2 && rm == 4 {
                     let t = fourth?;
@@ -245,14 +245,14 @@ fn fetch_len(
             } else if s == 0x6F {
                 // MOVDQU xmm,m128 (F3 0F 6F /r) と MOVDQA xmm,m128 RIP (66 0F 6F)。
                 // reg-direct と mod=00/01/10、SIB mod=00、RIP (mod=00 rm=101) 7B.
-                // F3/66 接頭辞は剥がし済み。16B転送は MOVUPS と等価のため意味論を共有する.
+                // F3/66 接頭辞は剥がし済み。16B転送は MOVUPS と等価のため意味論を共有する。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
                 if md == 3 {
                     Some(3)
                 } else if rm == 4 {
-                    // SIB 付き。fourth が SIB バイトである.
+                    // SIB 付き。fourth が SIB バイトである。
                     let t = fourth?;
                     let disp = match md {
                         1 => 1,
@@ -276,7 +276,7 @@ fn fetch_len(
                 }
             } else if s == 0x7F {
                 // MOVDQU m128,xmm (F3 0F 7F /r) と MOVDQA m128,xmm (66 0F 7F)。
-                // reg-direct と mod=00/01/10、SIB mod=00。16B転送は MOVUPS と等価.
+                // reg-direct と mod=00/01/10、SIB mod=00。16B転送は MOVUPS と等価。
                 // F3/66 接頭辞は剥がし済み。
                 let m = third?;
                 let md = m >> 6;
@@ -306,7 +306,7 @@ fn fetch_len(
                 }
             } else if s == 0x2A {
                 // CVTSI2SD xmm,m32 (F2 0F 2A /r mod=01 [base+disp8]、4B、SIBなし)。
-                // reg-direct (3B) は Cvtsi2sdR64 が使う.
+                // reg-direct (3B) は Cvtsi2sdR64 が使う。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
@@ -456,7 +456,7 @@ fn fetch_len(
                 } else if md == 0 && rm == 5 {
                     Some(7)
                 } else if md == 1 && rm != 4 {
-                    // SIB (rm=100) は未対応.
+                    // SIB (rm=100) は未対応。
                     Some(4)
                 } else {
                     None
@@ -480,7 +480,7 @@ fn fetch_len(
                 let m = third?;
                 if m >> 6 == 3 { Some(3) } else { None }
             } else if s == 0xD6 {
-                // MOVQ m64,xmm (66 0F D6 /r)。mod=00/01/10 (SIBなし) と RIP。reg-direct/SIB は未対応.
+                // MOVQ m64,xmm (66 0F D6 /r)。mod=00/01/10 (SIBなし) と RIP。reg-direct/SIB は未対応。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
@@ -494,13 +494,13 @@ fn fetch_len(
                     Some(3)
                 }
             } else if s == 0x16 {
-                // MOVHPS xmm,m64 (0F 16 /r)。mod=01 [base+disp8] (4B) のみ。SIBなし.
+                // MOVHPS xmm,m64 (0F 16 /r)。mod=01 [base+disp8] (4B) のみ。SIBなし。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
                 if md == 1 && rm != 4 { Some(4) } else { None }
             } else if s == 0x12 {
-                // MOVLPD xmm,m64 (66 0F 12 /r)。mod=00 [base] (3B) のみ。SIB・RIPなし.
+                // MOVLPD xmm,m64 (66 0F 12 /r)。mod=00 [base] (3B) のみ。SIB・RIPなし。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
@@ -514,7 +514,7 @@ fn fetch_len(
                 let m = third?;
                 if m >> 6 == 3 { Some(3) } else { None }
             } else if s == 0x5E {
-                // DIVSD xmm,m64 RIP (F2 0F 5E 05 + disp32、7B)。dd 0x4928e8 対応.
+                // DIVSD xmm,m64 RIP (F2 0F 5E 05 + disp32、7B)。dd 0x4928e8 対応。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
@@ -548,7 +548,7 @@ fn fetch_len(
                     None
                 }
             } else if s == 0xC1 {
-                // XADD r32,m32 (0F C1 /r)。mod=00 [base] (3B) と RIP (7B)。SIBなし.
+                // XADD r32,m32 (0F C1 /r)。mod=00 [base] (3B) と RIP (7B)。SIBなし。
                 let m = third?;
                 let md = m >> 6;
                 let rm = m & 7;
@@ -560,7 +560,7 @@ fn fetch_len(
                     None
                 }
             } else if s == 0xA5 || s == 0xAD {
-                // SHLD/SHRD r/m32,r32,CL (0F A5/AD /r mod=11)。REX.W で64ビット.
+                // SHLD/SHRD r/m32,r32,CL (0F A5/AD /r mod=11)。REX.W で64ビット。
                 let m = third?;
                 if m >> 6 == 3 { Some(3) } else { None }
             } else if s == 0xAC || s == 0xA4 {
@@ -572,12 +572,12 @@ fn fetch_len(
                 let m = third?;
                 if m >> 6 == 3 { Some(3) } else { None }
             } else if s == 0xAB {
-                // BTS r/m32,r32 (0F AB /r mod=11)。REX.W で64ビット.
+                // BTS r/m32,r32 (0F AB /r mod=11)。REX.W で64ビット。
                 let m = third?;
                 if m >> 6 == 3 { Some(3) } else { None }
             } else if s == 0xBA {
-                // BT/BTS r32/r64,imm8 (0F BA /4 ib と /5 ib reg-direct、4B)。REX.W で64ビット.
-                // BT m32,imm8 mod=00 [base] (0F BA /4 + ModRM + imm8、4B)。SIB/RIP 除外.
+                // BT/BTS r32/r64,imm8 (0F BA /4 ib と /5 ib reg-direct、4B)。REX.W で64ビット。
+                // BT m32,imm8 mod=00 [base] (0F BA /4 + ModRM + imm8、4B)。SIB/RIP 除外。
                 // BT m32,imm8 SIB mod=01 [base+disp8] (0F BA /4 + ModRM + SIB + disp8 + imm8、6B).
                 let m = third?;
                 let md = m >> 6;
@@ -617,7 +617,7 @@ fn fetch_len(
                 if md == 3 {
                     if s == 0xE7 { None } else { Some(3) }
                 } else if rm == 4 {
-                    // SIB 付き。fourth が SIB バイトである.
+                    // SIB 付き。fourth が SIB バイトである。
                     let t = fourth?;
                     let disp = match md {
                         1 => 1,
@@ -647,10 +647,10 @@ fn fetch_len(
                     )
                 }
             } else if (0x80..=0x8F).contains(&s) {
-                // near Jcc (0F 80-8F + disp32)。6バイト.
+                // near Jcc (0F 80-8F + disp32)。6バイト。
                 Some(6)
             } else if (0xC8..=0xCF).contains(&s) {
-                // BSWAP r32/r64 (0F C8+rd)。ModRMなし2B。REX.B/W は dispatch で見る.
+                // BSWAP r32/r64 (0F C8+rd)。ModRMなし2B。REX.B/W は dispatch で見る。
                 Some(2)
             } else {
                 None
@@ -740,7 +740,7 @@ fn fetch_len(
             } else if md == 1 {
                 Some(4)
             } else if md == 2 && rm != 4 {
-                // mod=10 [base+disp32]+imm8 (7B)。i386 iostat 0x808b648 対応.
+                // mod=10 [base+disp32]+imm8 (7B)。i386 iostat 0x808b648 対応。
                 Some(7)
             } else {
                 None
@@ -764,7 +764,7 @@ fn fetch_len(
             if s >> 6 == 3 { Some(2) } else { None }
         }
         // 0x81 /r id (算術 imm32 群)。
-        // has66 (66 81) は imm16 のため 2B 短くなる.
+        // has66 (66 81) は imm16 のため 2B 短くなる。
         0x81 => {
             let s = second?;
             let md = s >> 6;
@@ -773,7 +773,7 @@ fn fetch_len(
             if md == 3 {
                 Some(6 - sub)
             } else if rm == 4 {
-                // mod=00 SIB+imm32 (7B)。base=5 は disp32 が付く。awk 0x4a4354 対応.
+                // mod=00 SIB+imm32 (7B)。base=5 は disp32 が付く。awk 0x4a4354 対応。
                 // mod=01 は SIB+disp8+imm32 (8B)。bzip2 0x480dcd の addq $0x102, 0x28(%rsp)。
                 if has66 {
                     None
@@ -803,7 +803,7 @@ fn fetch_len(
                 )
             }
         }
-        // 0x83 /r ib (算術 imm8 群)。SIB は mod=01 no_index の /4 AND のみ.
+        // 0x83 /r ib (算術 imm8 群)。SIB は mod=01 no_index の /4 AND のみ。
         0x83 => {
             let s = second?;
             let md = s >> 6;
@@ -825,13 +825,13 @@ fn fetch_len(
                     return Some(5);
                 }
                 // SIB 付き。mod=01 SIB+disp8+imm8 (5B) の /4 AND と /7 CMP と /1 OR と /0 ADD、
-                // mod=00 SIB+imm8 (4B) の /4 AND と /7 CMP、66 mod=00 SIB+imm8 (4B) の /0 ADD のみ.
+                // mod=00 SIB+imm8 (4B) の /4 AND と /7 CMP、66 mod=00 SIB+imm8 (4B) の /0 ADD のみ。
                 let t = third?;
                 if md == 2 {
                     // mod=10 SIB+disp32+imm8 (8B)。/7 cmp は true 0x4bed16、/5 sub は i386 ls 0x810e732。
                     Some(8)
                 } else if md == 0 && reg == 7 && t & 7 == 5 {
-                    // mod=00 base=直接番地 + disp32 + imm8 (8B)。id 0x4c0a78 対応.
+                    // mod=00 base=直接番地 + disp32 + imm8 (8B)。id 0x4c0a78 対応。
                     Some(8)
                 } else if (reg == 4 || reg == 7 || reg == 1 || reg == 0 || reg == 2)
                     && (md == 1 || (md == 0 && t & 7 != 5))
@@ -940,8 +940,8 @@ fn fetch_len(
                 None
             }
         }
-        // 0x08 /r (OR r/m8,r8)。reg-direct 2B、SIB mod=01 +disp8 4B。sed 0x4a87dd 対応.
-        // mod=10 base+disp32 6B。udhcpc 0x44426d 対応.
+        // 0x08 /r (OR r/m8,r8)。reg-direct 2B、SIB mod=01 +disp8 4B。sed 0x4a87dd 対応。
+        // mod=10 base+disp32 6B。udhcpc 0x44426d 対応。
         0x08 => {
             let s = second?;
             let md = s >> 6;
@@ -996,7 +996,7 @@ fn fetch_len(
                 Some(2)
             }
         }
-        // 0x32 /r (XOR r8,r/m8)。mod=00 [base] 2B のみ。cksum 0x5c7fc7 対応.
+        // 0x32 /r (XOR r8,r/m8)。mod=00 [base] 2B のみ。cksum 0x5c7fc7 対応。
         // reg-direct・SIB・RIP は未対応で None.
         0x32 => {
             let s = second?;
@@ -1021,19 +1021,19 @@ fn fetch_len(
                 // OR r8, [base+disp8] (0A /r mod=01、3B)。uudecode 0x49da3e の or sil, [rcx-1]。
                 Some(3)
             } else if md == 0 && rm == 5 {
-                // OR r8,[RIP+disp32] (0A 05 + disp32)。find 0x5c44a7 対応.
+                // OR r8,[RIP+disp32] (0A 05 + disp32)。find 0x5c44a7 対応。
                 Some(6)
             } else if md == 2 && rm == 4 {
                 // OR r8,m8 SIB+disp32。tar -tf 0x48e5f4 の or al, [rsp+disp32]。7B.
                 Some(7)
             } else if md == 2 && rm != 4 {
-                // OR r8, [base+disp32] (0A /r mod=10、6B)。i386 showkey 0x810d301 対応.
+                // OR r8, [base+disp32] (0A /r mod=10、6B)。i386 showkey 0x810d301 対応。
                 Some(6)
             } else {
                 None
             }
         }
-        // 0xC0 /r ib (シフト r/m8,imm8)。reg-direct 3B のみ。SIB・メモリは未対応.
+        // 0xC0 /r ib (シフト r/m8,imm8)。reg-direct 3B のみ。SIB・メモリは未対応。
         0xC0 => {
             let s = second?;
             if s >> 6 == 3 { Some(3) } else { None }
@@ -1106,7 +1106,7 @@ fn fetch_len(
                 return None;
             }
             if md == 3 || rm == 4 {
-                // reg-direct の x87 レジスタ操作と SIB は未対応.
+                // reg-direct の x87 レジスタ操作と SIB は未対応。
                 None
             } else if md == 1 {
                 Some(3)
@@ -1222,7 +1222,7 @@ fn fetch_len(
                 None
             }
         }
-        // DD D8+i (FSTP ST(i))。reg-direct 2B のみ。seq 0x4024ee 対応.
+        // DD D8+i (FSTP ST(i))。reg-direct 2B のみ。seq 0x4024ee 対応。
         0xDD => {
             let s = second?;
             let md = s >> 6;
@@ -1245,7 +1245,7 @@ fn fetch_len(
             }
         }
         // C7 /0 (MOV r/m,imm32 系)。SIB mod=00 は直接番地 (base=101) のみ。
-        // has66 (66 C7) は imm16 のため 2B 短くなる.
+        // has66 (66 C7) は imm16 のため 2B 短くなる。
         0xC7 => {
             let s = second?;
             let md = s >> 6;
@@ -1315,25 +1315,25 @@ fn fetch_len(
                 // mod=01 [base+disp8],imm8 (4B) の /7 CMPB のみ (SIBなし).
                 Some(4)
             } else if md == 1 && reg == 1 {
-                // mod=01 [base+disp8],imm8 (4B) の /1 ORB。sed 0x5bde04 対応.
+                // mod=01 [base+disp8],imm8 (4B) の /1 ORB。sed 0x5bde04 対応。
                 Some(4)
             } else if md == 1 && reg == 4 {
-                // mod=01 [base+disp8],imm8 (4B) の /4 ANDB。grep 0x442d1d 対応.
+                // mod=01 [base+disp8],imm8 (4B) の /4 ANDB。grep 0x442d1d 対応。
                 Some(4)
             } else if md == 2 && reg == 1 {
-                // mod=10 [base+disp32],imm8 (7B) の /1 ORB のみ.
+                // mod=10 [base+disp32],imm8 (7B) の /1 ORB のみ。
                 Some(7)
             } else if md == 2 && reg == 4 {
-                // mod=10 [base+disp32],imm8 (7B) の /4 ANDB のみ.
+                // mod=10 [base+disp32],imm8 (7B) の /4 ANDB のみ。
                 Some(7)
             } else if md == 2 && reg == 7 {
-                // mod=10 [base+disp32],imm8 (7B) の /7 CMPB のみ.
+                // mod=10 [base+disp32],imm8 (7B) の /7 CMPB のみ。
                 Some(7)
             } else if md == 2 && reg == 6 {
-                // mod=10 [base+disp32],imm8 (7B) の /6 XORB。i386 iostat 0x808b743 対応.
+                // mod=10 [base+disp32],imm8 (7B) の /6 XORB。i386 iostat 0x808b743 対応。
                 Some(7)
             } else if md == 0 && rm == 5 && reg == 7 {
-                // mod=00 RIP [RIP+disp32],imm8 (7B) の /7 CMPB のみ.
+                // mod=00 RIP [RIP+disp32],imm8 (7B) の /7 CMPB のみ。
                 Some(7)
             } else if md == 0 && reg == 1 && rm != 4 && rm != 5 {
                 // mod=00 [base],imm8 (3B) の /1 ORB のみ (SIBなし).
@@ -1367,7 +1367,7 @@ fn fetch_len(
                 Some(7)
             } else if rm == 4 {
                 // SIB 付き。mod=01 SIB+disp8+imm8 (5B) と mod=00 SIB+imm8 (4B) の /0 TEST.
-                // mod=00 は base!=101 (non-abs) のみ。abs は disp32付き7Bで未対応.
+                // mod=00 は base!=101 (non-abs) のみ。abs は disp32付き7Bで未対応。
                 if md == 1 {
                     Some(5)
                 } else if md == 0 {
@@ -1400,25 +1400,25 @@ fn fetch_len(
                 if has66 && md == 0 && reg == 0 && rm != 4 && rm != 5 {
                     Some(4)
                 } else if has66 && md == 1 && reg == 0 && rm != 4 {
-                    // TEST m16,imm16 mod=01 [base+disp8] (66剥離後5B)。hexdump 0x5c8822 対応.
+                    // TEST m16,imm16 mod=01 [base+disp8] (66剥離後5B)。hexdump 0x5c8822 対応。
                     Some(5)
                 } else if has66 && md == 0 && reg == 0 && rm == 5 {
                     Some(8)
                 } else if md == 0 && reg == 0 && rm == 5 {
-                    // TEST m32,imm32 RIP (F7 05 + disp32 + imm32、10B)。ls 0x4963b6 対応.
+                    // TEST m32,imm32 RIP (F7 05 + disp32 + imm32、10B)。ls 0x4963b6 対応。
                     Some(10)
                 } else if md == 0 && reg == 0 && rm != 4 && rm != 5 {
-                    // TEST m32,imm32 mod=00 [base] (6B: F7 /0 + ModRM + imm32)。tac 0x5b0ca8 対応.
+                    // TEST m32,imm32 mod=00 [base] (6B: F7 /0 + ModRM + imm32)。tac 0x5b0ca8 対応。
                     Some(6)
                 } else if md == 1 && reg == 0 && rm != 4 {
-                    // TEST m32,imm32 mod=01 [base+disp8] (7B)。echo 0x4bfb84 対応.
+                    // TEST m32,imm32 mod=01 [base+disp8] (7B)。echo 0x4bfb84 対応。
                     Some(7)
                 } else if md == 0 && reg == 0 && rm == 4 {
-                    // TEST m32,imm32 SIB mod=00 (F7 /0 + ModRM + SIB + imm32、7B)。i386 ls 0x80d11e0 対応.
+                    // TEST m32,imm32 SIB mod=00 (F7 /0 + ModRM + SIB + imm32、7B)。i386 ls 0x80d11e0 対応。
                     let t = third?;
                     if t & 7 == 5 { None } else { Some(7) }
                 } else if md == 1 && reg == 0 && rm == 4 {
-                    // TEST m32,imm32 SIB mod=01 (+SIB+disp8+imm32、8B)。i386 musl 0x80fe3a9 対応.
+                    // TEST m32,imm32 SIB mod=01 (+SIB+disp8+imm32、8B)。i386 musl 0x80fe3a9 対応。
                     let _ = third?;
                     Some(8)
                 } else if md == 1 && reg == 6 && rm != 4 {
@@ -1429,7 +1429,7 @@ fn fetch_len(
                     let _ = third?;
                     Some(4)
                 } else if md == 0 && reg == 6 && rm == 4 {
-                    // DIV r/m32 SIB mod=00 (3B)。base=5 は disp32。xxd 0x473876 対応.
+                    // DIV r/m32 SIB mod=00 (3B)。base=5 は disp32。xxd 0x473876 対応。
                     let t = third?;
                     if t & 7 != 5 { Some(3) } else { None }
                 } else if reg != 0 {
@@ -1465,7 +1465,7 @@ fn fetch_len(
                 }
             }
         }
-        // 0x22 /r (AND r8,m8)。mod=10 [base+disp32] 6B のみ.
+        // 0x22 /r (AND r8,m8)。mod=10 [base+disp32] 6B のみ。
         0x22 => {
             let s = second?;
             let md = s >> 6;
@@ -1590,7 +1590,7 @@ fn fetch_len(
                 return Some(2);
             }
             if rm == 4 {
-                // SUB m,r SIB+disp8 (29 /r mod=01)。wc 0x49e1db 対応.
+                // SUB m,r SIB+disp8 (29 /r mod=01)。wc 0x49e1db 対応。
                 // mod=01 は SIB の base に依らず disp8 が付く。
                 if first == 0x29 && md == 1 {
                     return Some(4);
@@ -1649,10 +1649,10 @@ fn fetch_len(
                 if md == 1 {
                     Some(4)
                 } else if md == 2 {
-                    // SIB+disp32 (85 /r mod=10 rm=100)。grep 0x43d250 対応.
+                    // SIB+disp32 (85 /r mod=10 rm=100)。grep 0x43d250 対応。
                     Some(7)
                 } else {
-                    // mod=00 SIB。base=5 は disp32 で 7B。lsattr 0x49f5e5 対応.
+                    // mod=00 SIB。base=5 は disp32 で 7B。lsattr 0x49f5e5 対応。
                     let t = third?;
                     if t & 7 != 5 { Some(3) } else { Some(7) }
                 }
@@ -1961,10 +1961,10 @@ fn decode_x86(
         if head[0] == 0xF3 && !rep {
             rep = true;
         } else if head[0] == 0xF2 && !has_f2 {
-            // REPNE 接頭辞。string 反復と SSE (PSHUFLW) で使う.
+            // REPNE 接頭辞。string 反復と SSE (PSHUFLW) で使う。
             has_f2 = true;
         } else if head[0] == 0xF0 {
-            // LOCK 接頭辞。単一スレッドのため無視する.
+            // LOCK 接頭辞。単一スレッドのため無視する。
         } else if is64 && (0x40..=0x4F).contains(&head[0]) && rex == 0 {
             rex = head[0];
         } else if head[0] == 0x66 {
@@ -2480,7 +2480,7 @@ fn decode_x86(
                 | Insn::MovqM64XmmMemnd
                 | Insn::MovqM64XmmMem8
                 | Insn::MovqM64XmmMem32
-                // MOVHPD (66 0F 16) は MOVHPS (0F 16) と等価のため Insn を共用する.
+                // MOVHPD (66 0F 16) は MOVHPS (0F 16) と等価のため Insn を共用する。
                 | Insn::MovhpsXmmM64Mem8
                 | Insn::Pshufd
                 | Insn::Pslldq
@@ -2517,7 +2517,7 @@ fn decode_x86(
                 | Insn::MovqR64Xmm
                 | Insn::MovupsLoadXmm
                 | Insn::MovupsStoreXmm
-                // MOVAPD (66 0F 28) は MOVAPS と等価のため Insn を共用する.
+                // MOVAPD (66 0F 28) は MOVAPS と等価のため Insn を共用する。
                 | Insn::MovapsLoadXmm
                 | Insn::MovupsLoadMemnd
                 | Insn::MovupsStoreMemnd
@@ -2550,7 +2550,7 @@ fn decode_x86(
                 | Insn::UcomisdRip
                 | Insn::Andpd
                 | Insn::AndpdRip
-                // MOV [base],r16 (66 89 mod=00) は MovMemndEax を共用する.
+                // MOV [base],r16 (66 89 mod=00) は MovMemndEax を共用する。
                 | Insn::MovMemndEax
                 | Insn::MovdquLoadXmm
                 | Insn::MovdquLoadMemnd
@@ -2586,16 +2586,16 @@ fn decode_x86(
                 | Insn::CmpRm16ImmMem8
                 // ROL r16,imm8 (66 C1 /0)。httpd 0x4be767 の rol $8, %bp。
                 | Insn::RolRm32Imm8
-                // CMP r/m16, r16 (66 39 /r mod=11) は CmpRm32 を共用する.
+                // CMP r/m16, r16 (66 39 /r mod=11) は CmpRm32 を共用する。
                 | Insn::CmpRm32
                 // SUB m16, r16 (66 29 /r mod=01)。lpq 0x4c3385 の subw %bx, 0x52(%rbp)。
                 | Insn::SubM32R32Mem8
                 // XOR r16, r16 (66 31 /r mod=11)。pgrep 0x44b572 の xor %r13w, %r13w。
                 | Insn::XorRm32
                 | Insn::CmpRmImm8Rip
-                // MOV [base+disp32],r16 (66 89 mod=10) は MovMemEax32 を共用する.
+                // MOV [base+disp32],r16 (66 89 mod=10) は MovMemEax32 を共用する。
                 | Insn::MovMemEax32
-                // MOV [base+disp8],r16 (66 89 mod=01) は MovMemEax8 を共用する.
+                // MOV [base+disp8],r16 (66 89 mod=01) は MovMemEax8 を共用する。
                 | Insn::MovMemEax8
                 // ADD m16,imm8 SIB (66 83 /0 mod=00).
                 | Insn::AddM16ImmSib
@@ -2630,7 +2630,7 @@ fn decode_x86(
         return Err(Outcome::Unimplemented { pc, word });
     }
     // XMM 系は 0x66 が必須（MOVUPS を除く）。剥がし忘れを防ぐ。
-    // PSHUFD は F2 (PSHUFLW) でも有効のため、ここでは除いて後段で判定する.
+    // PSHUFD は F2 (PSHUFLW) でも有効のため、ここでは除いて後段で判定する。
     if !has66
         && matches!(
             insn,
@@ -2686,7 +2686,7 @@ fn decode_x86(
     if matches!(insn, Insn::Pshufd) && !has66 && !has_f2 {
         return Err(Outcome::Unimplemented { pc, word });
     }
-    // CVTSI2SD (F2 0F 2A) と SUBPS (0F 2A) は符号化を共用する。F2 なしは未対応.
+    // CVTSI2SD (F2 0F 2A) と SUBPS (0F 2A) は符号化を共用する。F2 なしは未対応。
     // CVTSD2SS/CVTSS2SD (0F 5A mod=11) は F2/F3 のいずれかが必須。
     if matches!(
         insn,
@@ -10186,7 +10186,10 @@ fn x87_scalar_underflow_response(env: &mut BareEnv, value: (u64, u16)) -> (u64, 
 /// transcendental の通常経路で得られた tiny 結果に #U を記録する。
 /// unmasked では denormal quantum で丸めた値ではなく、normal precision で
 /// 丸めた significand と exponent+24576 を register response として返す。
-fn x87_scalar_tiny_meta(env: &mut BareEnv, meta: crate::x87_trans::ExtRounded) -> (u64, u16) {
+fn x87_scalar_tiny_meta(
+    env: &mut BareEnv,
+    meta: polyisa_guest_x86::x87_trans::ExtRounded,
+) -> (u64, u16) {
     if !meta.tiny || meta.sig == 0 {
         return (meta.sig, meta.exp);
     }
@@ -10206,7 +10209,7 @@ fn x87_trans_linear_input(sig: u64, exp: u16) -> bool {
     if (exp & 0x7fff) == 0x7fff || sig == 0 {
         return false;
     }
-    let (_, input_exp) = crate::x87_trans::ext_mantissa_exp_dd(sig, exp);
+    let (_, input_exp) = polyisa_guest_x86::x87_trans::ext_mantissa_exp_dd(sig, exp);
     input_exp <= -70
 }
 
@@ -10519,32 +10522,32 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             let rc = (fcw >> 10) & 3;
             let xneg = e0 & 0x8000 != 0;
             let yneg = e1 & 0x8000 != 0;
-            let half = crate::x87_trans::Dd::from_f64(0.5);
-            let three_quarter = crate::x87_trans::Dd::from_f64(0.75);
+            let half = polyisa_guest_x86::x87_trans::Dd::from_f64(0.5);
+            let three_quarter = polyisa_guest_x86::x87_trans::Dd::from_f64(0.75);
             let (angle, exact) = if yzero {
                 if xneg {
-                    (crate::x87_trans::PI, false)
+                    (polyisa_guest_x86::x87_trans::PI, false)
                 } else {
-                    (crate::x87_trans::Dd::from_f64(0.0), true)
+                    (polyisa_guest_x86::x87_trans::Dd::from_f64(0.0), true)
                 }
             } else if xzero {
-                (crate::x87_trans::PI2, false)
+                (polyisa_guest_x86::x87_trans::PI2, false)
             } else if yinf {
                 let angle = if xinf {
                     if xneg {
-                        crate::x87_trans::PI.mul(three_quarter)
+                        polyisa_guest_x86::x87_trans::PI.mul(three_quarter)
                     } else {
-                        crate::x87_trans::PI2.mul(half)
+                        polyisa_guest_x86::x87_trans::PI2.mul(half)
                     }
                 } else {
-                    crate::x87_trans::PI2
+                    polyisa_guest_x86::x87_trans::PI2
                 };
                 (angle, false)
             } else if xinf {
                 if xneg {
-                    (crate::x87_trans::PI, false)
+                    (polyisa_guest_x86::x87_trans::PI, false)
                 } else {
-                    (crate::x87_trans::Dd::from_f64(0.0), true)
+                    (polyisa_guest_x86::x87_trans::Dd::from_f64(0.0), true)
                 }
             } else {
                 unreachable!()
@@ -10553,7 +10556,7 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             if !exact {
                 x87_scalar_exception_flag(env, 1 << 5);
             }
-            x87_write_st(env, 1, crate::x87_trans::dd_to_ext(signed, rc));
+            x87_write_st(env, 1, polyisa_guest_x86::x87_trans::dd_to_ext(signed, rc));
             x87_pop(env);
             return;
         }
@@ -10619,10 +10622,15 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
         if op == 0xF0 {
             // 2^x-1 ≈ x ln2。ln2 の 64 bit significand は exponent -1
             // なので 2^64 で割る。
-            let units =
-                crate::x87_trans::mul_denormal_units(s0, 0xb172_17f7_d1cf_79ab, 64, rc, neg);
+            let units = polyisa_guest_x86::x87_trans::mul_denormal_units(
+                s0,
+                0xb172_17f7_d1cf_79ab,
+                64,
+                rc,
+                neg,
+            );
             x87_scalar_exception_flag(env, (1 << 4) | (1 << 5));
-            let value = crate::x87_trans::denormal_units_to_ext(units, neg);
+            let value = polyisa_guest_x86::x87_trans::denormal_units_to_ext(units, neg);
             let adjusted = x87_scalar_underflow_response(env, value);
             x87_write_st(env, 0, adjusted);
             return;
@@ -10641,9 +10649,15 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
         let neg = e0 & 0x8000 != 0;
         // log2(1+x) ≈ x/ln2。log2(e) は exponent 0 の 64 bit
         // significand なので 2^63 で割る。
-        let units = crate::x87_trans::mul_denormal_units(s0, 0xb8aa_3b29_5c17_f0bc, 63, rc, neg);
+        let units = polyisa_guest_x86::x87_trans::mul_denormal_units(
+            s0,
+            0xb8aa_3b29_5c17_f0bc,
+            63,
+            rc,
+            neg,
+        );
         x87_scalar_exception_flag(env, (1 << 4) | (1 << 5));
-        let value = crate::x87_trans::denormal_units_to_ext(units, neg);
+        let value = polyisa_guest_x86::x87_trans::denormal_units_to_ext(units, neg);
         let adjusted = x87_scalar_underflow_response(env, value);
         x87_write_st(env, 1, adjusted);
         x87_pop(env);
@@ -10657,9 +10671,9 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             let y = if small_linear {
                 None
             } else if op == 0xFE {
-                Some(crate::x87_trans::sin_reduced_ext(s0, e0))
+                Some(polyisa_guest_x86::x87_trans::sin_reduced_ext(s0, e0))
             } else {
-                Some(crate::x87_trans::cos_reduced_ext(s0, e0))
+                Some(polyisa_guest_x86::x87_trans::cos_reduced_ext(s0, e0))
             };
             let fcw: u16 = env.backend.get(polyisa_guest_x86::sem::fcw_ref());
             let rc = (fcw >> 10) & 3;
@@ -10673,7 +10687,7 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
                     (1u64 << 63, 0x3fff)
                 }
             } else {
-                let meta = crate::x87_trans::dd_to_ext_scaled_meta(y.unwrap(), 0, rc);
+                let meta = polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(y.unwrap(), 0, rc);
                 x87_scalar_tiny_meta(env, meta)
             };
             x87_write_st(env, 0, value);
@@ -10689,8 +10703,8 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             let sin_value = if small_linear {
                 (s0, e0)
             } else {
-                let sin_meta = crate::x87_trans::dd_to_ext_scaled_meta(
-                    crate::x87_trans::sin_reduced_ext(s0, e0),
+                let sin_meta = polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(
+                    polyisa_guest_x86::x87_trans::sin_reduced_ext(s0, e0),
                     0,
                     rc,
                 );
@@ -10700,7 +10714,10 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             let cos_value = if small_linear {
                 (1u64 << 63, 0x3fff)
             } else {
-                crate::x87_trans::dd_to_ext(crate::x87_trans::cos_reduced_ext(s0, e0), rc)
+                polyisa_guest_x86::x87_trans::dd_to_ext(
+                    polyisa_guest_x86::x87_trans::cos_reduced_ext(s0, e0),
+                    rc,
+                )
             };
             x87_push(env, cos_value);
         }
@@ -10711,18 +10728,18 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             if inexact_unary_transcendental {
                 x87_scalar_exception_flag(env, 1 << 5);
             }
-            let (mantissa, input_exp) = crate::x87_trans::ext_mantissa_exp_dd(s0, e0);
+            let (mantissa, input_exp) = polyisa_guest_x86::x87_trans::ext_mantissa_exp_dd(s0, e0);
             let meta = if input_exp <= -70 {
                 // |x| が十分小さいときは x^2 項が 64 bit の丸めへ影響せず、
                 // 2^x-1 = x ln2 の一次項だけを exponent 分離のまま丸める。
                 // これにより f64 の exponent 範囲より小さい extended 入力でも
                 // 0 へ潰れない。
-                let linear = mantissa.mul(crate::x87_trans::LN2);
-                crate::x87_trans::dd_to_ext_scaled_meta(linear, input_exp, rc)
+                let linear = mantissa.mul(polyisa_guest_x86::x87_trans::LN2);
+                polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(linear, input_exp, rc)
             } else {
-                let input = crate::x87_trans::ext_to_dd(s0, e0);
-                let y = crate::x87_trans::expm1_small(input);
-                crate::x87_trans::dd_to_ext_scaled_meta(y, 0, rc)
+                let input = polyisa_guest_x86::x87_trans::ext_to_dd(s0, e0);
+                let y = polyisa_guest_x86::x87_trans::expm1_small(input);
+                polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(y, 0, rc)
             };
             let adjusted = x87_scalar_tiny_meta(env, meta);
             x87_write_st(env, 0, adjusted);
@@ -10737,9 +10754,10 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
             let tan_value = if small_linear {
                 (s0, e0)
             } else {
-                let sin = crate::x87_trans::sin_reduced_ext(s0, e0);
-                let cos = crate::x87_trans::cos_reduced_ext(s0, e0);
-                let tan_meta = crate::x87_trans::dd_to_ext_scaled_meta(sin.div(cos), 0, rc);
+                let sin = polyisa_guest_x86::x87_trans::sin_reduced_ext(s0, e0);
+                let cos = polyisa_guest_x86::x87_trans::cos_reduced_ext(s0, e0);
+                let tan_meta =
+                    polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(sin.div(cos), 0, rc);
                 x87_scalar_tiny_meta(env, tan_meta)
             };
             x87_write_st(env, 0, tan_value);
@@ -10812,15 +10830,17 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
                     x87_pop(env);
                     return;
                 }
-                let xin = crate::x87_trans::ext_to_dd(s0, e0);
-                let (ymant, yexp) = crate::x87_trans::ext_mantissa_exp_dd(s1, e1);
+                let xin = polyisa_guest_x86::x87_trans::ext_to_dd(s0, e0);
+                let (ymant, yexp) = polyisa_guest_x86::x87_trans::ext_mantissa_exp_dd(s1, e1);
                 let logv = if op == 0xF1 {
-                    crate::x87_trans::log2_positive_ext(s0, e0)
+                    polyisa_guest_x86::x87_trans::log2_positive_ext(s0, e0)
                 } else {
-                    crate::x87_trans::log2_near_one(xin.add(crate::x87_trans::Dd::from_f64(1.0)))
+                    polyisa_guest_x86::x87_trans::log2_near_one(
+                        xin.add(polyisa_guest_x86::x87_trans::Dd::from_f64(1.0)),
+                    )
                 };
                 let result = ymant.mul(logv);
-                let meta = crate::x87_trans::dd_to_ext_scaled_meta(result, yexp, rc);
+                let meta = polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(result, yexp, rc);
                 let mut rounded = (meta.sig, meta.exp);
                 let negative = meta.exp & 0x8000 != 0;
                 if meta.normal_exp >= 0x7fff {
@@ -10855,8 +10875,8 @@ fn x87_transcendental_exec(env: &mut BareEnv, op: u8) {
                 }
                 x87_write_st(env, 1, rounded);
             } else if op == 0xF3 {
-                let result = crate::x87_trans::atan2_ext(s1, e1, s0, e0);
-                let meta = crate::x87_trans::dd_to_ext_scaled_meta(result, 0, rc);
+                let result = polyisa_guest_x86::x87_trans::atan2_ext(s1, e1, s0, e0);
+                let meta = polyisa_guest_x86::x87_trans::dd_to_ext_scaled_meta(result, 0, rc);
                 let value = x87_scalar_tiny_meta(env, meta);
                 x87_write_st(env, 1, value);
             } else {
@@ -12557,9 +12577,9 @@ fn step_x86_legacy(
         has_fs,
         has_gs,
     } = d;
-    // REX 拡張は reg/rm/SIB 抽出で対応済み (R/R/B/X)。W は rex_w で切替.
+    // REX 拡張は reg/rm/SIB 抽出で対応済み (R/R/B/X)。W は rex_w で切替。
     let _ = rex;
-    // FS/GS 上書きの有無とベース。dispatch 側でセグメント相対アドレッシングに使う.
+    // FS/GS 上書きの有無とベース。dispatch 側でセグメント相対アドレッシングに使う。
     // i386 musl は GS (TLS)、x86-64 は FS を使う。ベースは CPU 状態の
     // セグメントベースレジスタを読む（arch_prctl / set_thread_area が書く）。
     let fs = has_fs.then(|| env.backend.get(sem::fs_base_ref()));
@@ -12741,8 +12761,8 @@ fn dispatch<B: Backend>(
     let no_index = || sib_idx_raw() == 4 && (rex >> 1) & 1 == 0;
     let r: Result<(), B::Exit> = match insn {
         Insn::Nop => {
-            // 90 は NOP と共有。REX.B 付き (41 90/49 90) は XCHG RAX,R8 のため交換する.
-            // 48 90 (W のみ) は XCHG RAX,RAX のため NOP と等価.
+            // 90 は NOP と共有。REX.B 付き (41 90/49 90) は XCHG RAX,R8 のため交換する。
+            // 48 90 (W のみ) は XCHG RAX,RAX のため NOP と等価。
             if rex & 1 != 0 {
                 let dst = Gpr(((word as u8) & 7) | ((rex & 1) << 3));
                 if rex_w {
@@ -12771,7 +12791,7 @@ fn dispatch<B: Backend>(
         Insn::DecEsi => sem::dec_r32(b, Gpr(6)),
         Insn::DecEdi => sem::dec_r32(b, Gpr(7)),
         Insn::IncRm => {
-            // FF /0 reg-direct。rm() が対象.
+            // FF /0 reg-direct。rm() が対象。
             if rex_w {
                 sem::inc_r64(b, rm())
             } else {
@@ -12779,11 +12799,11 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::IncRmMemnd => {
-            // FF /0 mod=00 [base]。CF 以外の 5 旗を更新する.
+            // FF /0 mod=00 [base]。CF 以外の 5 旗を更新する。
             sem::inc_r32_memnd(b, rm())
         }
         Insn::IncRmSib => {
-            // FF /0 SIB mod=00 [base+index*scale]。sed 0x4ca2c7 対応。CF は残す.
+            // FF /0 SIB mod=00 [base+index*scale]。sed 0x4ca2c7 対応。CF は残す。
             if no_index() {
                 sem::inc_r32_memnd(b, sib_base())
             } else {
@@ -12791,7 +12811,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::IncRmSibd => {
-            // FF /0 SIB mod=01 [base+index*scale+disp8]。CF 以外の 5 旗を更新する.
+            // FF /0 SIB mod=01 [base+index*scale+disp8]。CF 以外の 5 旗を更新する。
             if no_index() {
                 sem::inc_r32_mem8(b, sib_base(), disp8())
             } else {
@@ -12799,7 +12819,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::IncRmSibd32 => {
-            // FF /0 SIB mod=10 [base+index*scale+disp32]。basename 0x4899d0 対応.
+            // FF /0 SIB mod=10 [base+index*scale+disp32]。basename 0x4899d0 対応。
             // 66 付きは16ビット。gzip 0x484ac0 の incw 0x484(%rax,%rsi,4)。
             if has66 {
                 if no_index() {
@@ -12822,7 +12842,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::DecRmSib => {
-            // FF /1 SIB mod=00 [base+index*scale]。xxd 0x4b2bee 対応。CF は残す.
+            // FF /1 SIB mod=00 [base+index*scale]。xxd 0x4b2bee 対応。CF は残す。
             if no_index() {
                 sem::dec_r32_memnd(b, sib_base())
             } else {
@@ -12830,7 +12850,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::DecRmSibd => {
-            // FF /1 SIB mod=01 [base+index*scale+disp8]。CF 以外の 5 旗を更新する.
+            // FF /1 SIB mod=01 [base+index*scale+disp8]。CF 以外の 5 旗を更新する。
             if no_index() {
                 sem::dec_r32_mem8(b, sib_base(), disp8())
             } else {
@@ -12846,7 +12866,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::IncRmMem32 => {
-            // FF /0 mod=10 [base+disp32]。uname 0x4b3c4a 対応.
+            // FF /0 mod=10 [base+disp32]。uname 0x4b3c4a 対応。
             // 66 付きは16ビット。gzip 0x484a42 の incw 0x13a8(%rdx)。
             if has66 {
                 sem::inc_r16_mem32(b, rm(), disp32())
@@ -12859,7 +12879,7 @@ fn dispatch<B: Backend>(
             sem::dec_r32_mem32(b, rm(), disp32())
         }
         Insn::IncRmMem8 => {
-            // FF /0 mod=01 [base+disp8] (SIBなし)。CF 以外の 5 旗を更新する.
+            // FF /0 mod=01 [base+disp8] (SIBなし)。CF 以外の 5 旗を更新する。
             sem::inc_r32_mem8(b, rm(), disp8())
         }
         Insn::IncRmRip => {
@@ -12872,7 +12892,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::DecRmMem8 => {
-            // FF /1 mod=01 [base+disp8] (SIBなし)。CF 以外の 5 旗を更新する.
+            // FF /1 mod=01 [base+disp8] (SIBなし)。CF 以外の 5 旗を更新する。
             sem::dec_r32_mem8(b, rm(), disp8())
         }
         Insn::DecRmRip => {
@@ -13051,7 +13071,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpM32R32Sibabs => {
-            // 39 /r SIB mod=00 base=101。id 0x4bfd44 対応.
+            // 39 /r SIB mod=00 base=101。id 0x4bfd44 対応。
             if no_index() {
                 if rex_w {
                     sem::cmp_rm64_abs(b, disp32(), reg())
@@ -13065,7 +13085,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddM32R32Sibabs => {
-            // 01 /r SIB mod=00 base=101。echo 0x4c08d1 対応.
+            // 01 /r SIB mod=00 base=101。echo 0x4c08d1 対応。
             if no_index() {
                 if rex_w {
                     sem::add_m64_r64_abs(b, disp32(), reg())
@@ -13093,7 +13113,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddM32R32Sibd32 => {
-            // 01 /r SIB mod=10 [base+index*scale+disp32]。basename 0x48995c 対応.
+            // 01 /r SIB mod=10 [base+index*scale+disp32]。basename 0x48995c 対応。
             // 66 付きは16ビット。gzip 0x484a11 の addw %cx, 0x1364(%rdx,%r8,4)。
             if has66 {
                 if no_index() {
@@ -13114,7 +13134,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddM32R32Sibd => {
-            // 01 /r SIB mod=01 [base+index*scale+disp8] (32b)。src は reg フィールド.
+            // 01 /r SIB mod=01 [base+index*scale+disp8] (32b)。src は reg フィールド。
             // SIB は (word>>8) 下位8、disp は最下位8.
             let sib_v = ((word >> 8) & 0xff) as u8;
             let d8 = (word & 0xff) as u8 as i8;
@@ -13129,7 +13149,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubMRSibd => {
-            // 29 /r SIB mod=01 [base+index*scale+disp8]。wc 0x49e1db 対応.
+            // 29 /r SIB mod=01 [base+index*scale+disp8]。wc 0x49e1db 対応。
             if no_index() {
                 if rex_w {
                     sem::sub_m64_r64_mem8(b, sib_base(), disp8(), reg())
@@ -13143,7 +13163,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubM32R32Mem8 => {
-            // 29 /r mod=01 [base+disp8]。src は reg フィールド.
+            // 29 /r mod=01 [base+disp8]。src は reg フィールド。
             if has66 {
                 sem::sub_m16_r16_mem8(b, rm(), disp8(), reg())
             } else if rex_w {
@@ -13163,7 +13183,7 @@ fn dispatch<B: Backend>(
             sem::adc_m32_imm8_mem8(b, rm(), d8, imm)
         }
         Insn::AdcM32Imm8Sibd => {
-            // 83 /2 SIB mod=01 [base+index*scale+disp8],imm8 (5B)。i386 strings 0x806359d 対応.
+            // 83 /2 SIB mod=01 [base+index*scale+disp8],imm8 (5B)。i386 strings 0x806359d 対応。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
@@ -13192,7 +13212,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AdcM32R32Sibd32 => {
-            // 11 /r SIB mod=10 [base+index*scale+disp32]。i386 iostat 0x808b68d 対応.
+            // 11 /r SIB mod=10 [base+index*scale+disp32]。i386 iostat 0x808b68d 対応。
             if no_index() {
                 if rex_w {
                     sem::adc_m64_r64_mem32(b, sib_base(), disp32(), reg())
@@ -13235,7 +13255,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AdcRSibabs => {
-            // 13 /r SIB mod=00 base=101 [index*scale+disp32]。i386 sha512sum 0x80effe5 対応.
+            // 13 /r SIB mod=00 base=101 [index*scale+disp32]。i386 sha512sum 0x80effe5 対応。
             if no_index() {
                 if rex_w {
                     sem::adc_r64_abs(b, reg(), disp32() as u32)
@@ -13281,7 +13301,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubM32R32Sibd32 => {
-            // 29 /r SIB mod=10 [base+index*scale+disp32]。i386 deluser 0x804fce9 対応.
+            // 29 /r SIB mod=10 [base+index*scale+disp32]。i386 deluser 0x804fce9 対応。
             if no_index() {
                 if rex_w {
                     sem::sub_m64_r64_mem32(b, sib_base(), disp32(), reg())
@@ -13375,7 +13395,7 @@ fn dispatch<B: Backend>(
                     sem::mov_m32_fs_memnd(b, reg(), base, rm())
                 }
             } else if has66 {
-                // 66 89: 16ビット MOV [base],r16。dst は reg フィールド.
+                // 66 89: 16ビット MOV [base],r16。dst は reg フィールド。
                 sem::mov_m16_r16_memnd(b, reg(), rm())
             } else if rex_w {
                 sem::mov_m64_memnd(b, reg(), rm())
@@ -13476,7 +13496,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovEaxSib => {
             if has66 {
-                // 66 8B: 16ビット SIB ロード.
+                // 66 8B: 16ビット SIB ロード。
                 if no_index() {
                     sem::mov_r16_m16_memnd(b, reg(), sib_base())
                 } else {
@@ -13496,7 +13516,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovSibEax => {
             if has66 {
-                // 66 89: 16ビット SIB ストア.
+                // 66 89: 16ビット SIB ストア。
                 if no_index() {
                     sem::mov_m16_r16_memnd(b, reg(), sib_base())
                 } else {
@@ -13536,7 +13556,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovSibdEax => {
             if has66 {
-                // 66 89: 16ビット SIB+disp8 ストア.
+                // 66 89: 16ビット SIB+disp8 ストア。
                 if no_index() {
                     sem::mov_m16_r16_mem8(b, reg(), sib_base(), disp8())
                 } else {
@@ -13656,7 +13676,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovM8R8Memnd => {
-            // 88 /r mod=00 [base],r8。src は reg フィールド.
+            // 88 /r mod=00 [base],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13668,7 +13688,7 @@ fn dispatch<B: Backend>(
             sem::mov_m8_r8_memnd(b, src, rm(), high)
         }
         Insn::MovM8R8Sib => {
-            // 88 /r SIB mod=00 [base+index*scale] store。src は reg フィールド.
+            // 88 /r SIB mod=00 [base+index*scale] store。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13684,7 +13704,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovM8R8Sibd => {
-            // 88 /r SIB mod=01 [base+index*scale+disp8] store。src は reg フィールド.
+            // 88 /r SIB mod=01 [base+index*scale+disp8] store。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13700,7 +13720,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovM8R8Sibd32 => {
-            // 88 /r SIB mod=10 [base+index*scale+disp32] store。src は reg フィールド.
+            // 88 /r SIB mod=10 [base+index*scale+disp32] store。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13716,7 +13736,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovM8R8Mem8 => {
-            // 88 /r mod=01 [base+disp8],r8。src は reg フィールド.
+            // 88 /r mod=01 [base+disp8],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13728,7 +13748,7 @@ fn dispatch<B: Backend>(
             sem::mov_m8_r8_mem8(b, src, rm(), disp8(), high)
         }
         Insn::MovM8R8Mem32 => {
-            // 88 /r mod=10 [base+disp32],r8。src は reg フィールド.
+            // 88 /r mod=10 [base+disp32],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13740,7 +13760,7 @@ fn dispatch<B: Backend>(
             sem::mov_m8_r8_mem32(b, src, rm(), disp32(), high)
         }
         Insn::MovM8R8Rip => {
-            // 88 /r mod=00 rm=101 RIP [RIP+disp32],r8。src は reg フィールド.
+            // 88 /r mod=00 rm=101 RIP [RIP+disp32],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13776,7 +13796,7 @@ fn dispatch<B: Backend>(
             sem::mov_r8_r8(b, dst, dst_high, src, src_high)
         }
         Insn::MovR8M8Memnd => {
-            // 8A /r mod=00 [base],r8 load。dst は reg フィールド.
+            // 8A /r mod=00 [base],r8 load。dst は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13788,7 +13808,7 @@ fn dispatch<B: Backend>(
             sem::mov_r8_m8_memnd(b, dst, high, rm())
         }
         Insn::XorR8M8Memnd => {
-            // 32 /r mod=00 [base],r8 load。cksum 0x5c7fc7 対応. dst は reg フィールド.
+            // 32 /r mod=00 [base],r8 load。cksum 0x5c7fc7 対応. dst は reg フィールド。
             // REX なしの reg 4-7 は上位8ビット (AH/CH/DH/BH)。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, high) = if rex != 0 {
@@ -13839,7 +13859,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovR8M8Sib => {
-            // 8A /r SIB mod=00 [base+index*scale] load。dst は reg フィールド.
+            // 8A /r SIB mod=00 [base+index*scale] load。dst は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -13963,7 +13983,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndR8M8Mem32 => {
-            // 22 /r mod=10 [base+disp32]。dst は reg フィールド.
+            // 22 /r mod=10 [base+disp32]。dst は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, dst_high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14107,7 +14127,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::FildM32Sibd => {
-            // DB /0 SIB mod=01 [base+index*scale+disp8]。seq 0x4018bc 対応.
+            // DB /0 SIB mod=01 [base+index*scale+disp8]。seq 0x4018bc 対応。
             if no_index() {
                 sem::fild_m32_mem8(b, sib_base(), disp8())
             } else {
@@ -14168,8 +14188,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpM8R8Rip => {
-            // 38 /r mod=00 rm=101 [RIP+disp32], r8。grep 0x4aec6d 対応.
-            // disp は下位32 LE。src は reg フィールド。REX があると高位バイトは使わない.
+            // 38 /r mod=00 rm=101 [RIP+disp32], r8。grep 0x4aec6d 対応。
+            // disp は下位32 LE。src は reg フィールド。REX があると高位バイトは使わない。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14186,7 +14206,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpM8R8Memnd => {
-            // 38 /r mod=00 [base],r8。src は reg フィールド.
+            // 38 /r mod=00 [base],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14248,7 +14268,7 @@ fn dispatch<B: Backend>(
             sem::or_m8_r8_mem8(b, rm(), disp8(), src, high)
         }
         Insn::OrM8R8Mem32 => {
-            // 08 /r mod=10 [base+disp32], r8。udhcpc 0x44426d 対応.
+            // 08 /r mod=10 [base+disp32], r8。udhcpc 0x44426d 対応。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14260,7 +14280,7 @@ fn dispatch<B: Backend>(
             sem::or_m8_r8_mem32(b, rm(), disp32(), src, high)
         }
         Insn::OrM8R8Sibd => {
-            // 08 /r SIB mod=01 [base+index*scale+disp8], r8。sed 0x4a87dd 対応.
+            // 08 /r SIB mod=01 [base+index*scale+disp8], r8。sed 0x4a87dd 対応。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14441,7 +14461,7 @@ fn dispatch<B: Backend>(
             sem::test_r8_r8(b, dst, dst_high, src, src_high)
         }
         Insn::TestM8R8Memnd => {
-            // 84 /r mod=00 [base],r8。src は reg フィールド.
+            // 84 /r mod=00 [base],r8。src は reg フィールド。
             let reg_f = (modrm() >> 3) & 7;
             let (src, high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -14651,10 +14671,10 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::PushRmSibabs => {
-            // FF /6 SIB mod=00 base=直接番地 [index*scale+disp32] (7B)。i386 ifconfig 対応.
+            // FF /6 SIB mod=00 base=直接番地 [index*scale+disp32] (7B)。i386 ifconfig 対応。
             if no_index() {
                 if is64 {
-                    // 64bit の SIB 直接番地は disp32 を符号拡張した絶対番地.
+                    // 64bit の SIB 直接番地は disp32 を符号拡張した絶対番地。
                     sem::push_m64_rip(b, 0, disp32())
                 } else {
                     sem::push_m32_abs(b, imm32())
@@ -14785,7 +14805,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CallRSibabs => {
-            // FF /2 SIB mod=00 base=101 [index*scale+disp32]。true 0x403f86 対応.
+            // FF /2 SIB mod=00 base=101 [index*scale+disp32]。true 0x403f86 対応。
             // index=100 かつ REX.X なしは disp32 だけ。
             if no_index() {
                 if is64 {
@@ -14826,7 +14846,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::JmpRSibabs => {
-            // FF /4 SIB mod=00 base=101。uname 0x4d05e8 対応.
+            // FF /4 SIB mod=00 base=101。uname 0x4d05e8 対応。
             if no_index() {
                 if is64 {
                     sem::jmp_r64_abs(b, disp32())
@@ -14939,7 +14959,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::RetImm => {
-            // C2 iw (3B)。imm16 は最下位16 LE。POP 後に SP を imm 分だけ上げる.
+            // C2 iw (3B)。imm16 は最下位16 LE。POP 後に SP を imm 分だけ上げる。
             let n = ((word & 0xffff) as u16).swap_bytes();
             if is64 {
                 sem::ret64_imm(b, n)
@@ -14958,7 +14978,7 @@ fn dispatch<B: Backend>(
         Insn::OrAlImm => sem::or_al_imm(b, (word & 0xff) as u8),
         Insn::TestRm32 => {
             if has66 {
-                // 66 85: 16ビット TEST。reg-direct のみ対応.
+                // 66 85: 16ビット TEST。reg-direct のみ対応。
                 if modrm() >> 6 == 3 {
                     sem::test_rm16(b, rm(), reg())
                 } else {
@@ -14978,7 +14998,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRMem8 => {
-            // 85 /r mod=01 [base+disp8]。dst は reg フィールド.
+            // 85 /r mod=01 [base+disp8]。dst は reg フィールド。
             let d8 = disp8();
             if rex_w {
                 sem::test_r64_m64_mem8(b, reg(), rm(), d8)
@@ -14987,7 +15007,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRMem32 => {
-            // 85 /r mod=10 [base+disp32]。hush 0x45e8d9 対応.
+            // 85 /r mod=10 [base+disp32]。hush 0x45e8d9 対応。
             let d32 = disp32();
             if rex_w {
                 sem::test_r64_m64_mem32(b, reg(), rm(), d32)
@@ -14996,7 +15016,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRm32Memnd => {
-            // 85 /r mod=00 [base]。find 0x5d17f7 対応。dst は reg フィールド.
+            // 85 /r mod=00 [base]。find 0x5d17f7 対応。dst は reg フィールド。
             // REX.W の64bit比較は32bitで代用する（試作）。
             sem::test_r32_m32_memnd(b, reg(), rm())
         }
@@ -15015,7 +15035,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRSibabs => {
-            // 85 /r SIB mod=00 base=5。[index*scale+disp32]。lsattr 0x49f5e5 対応.
+            // 85 /r SIB mod=00 base=5。[index*scale+disp32]。lsattr 0x49f5e5 対応。
             if no_index() {
                 if rex_w {
                     sem::test_r64_abs(b, disp32(), reg())
@@ -15029,8 +15049,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRSibd => {
-            // 85 /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド.
-            // disp は最下位8。no_index は base+disp8 のみ.
+            // 85 /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド。
+            // disp は最下位8。no_index は base+disp8 のみ。
             let d8 = (word & 0xff) as u8 as i8;
             if no_index() {
                 if rex_w {
@@ -15045,8 +15065,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRSibd32 => {
-            // 85 /r SIB mod=10 [base+index*scale+disp32] (56b)。grep 0x43d250 対応.
-            // disp32 は末尾32 LE (swap 済み)。no_index は base+disp32 のみ.
+            // 85 /r SIB mod=10 [base+index*scale+disp32] (56b)。grep 0x43d250 対応。
+            // disp32 は末尾32 LE (swap 済み)。no_index は base+disp32 のみ。
             let disp = disp32();
             if no_index() {
                 if rex_w {
@@ -15073,7 +15093,7 @@ fn dispatch<B: Backend>(
             sem::test_rm16_imm(b, rm(), imm)
         }
         Insn::TestRm32ImmMem8 => {
-            // F7 /0 mod=01 [base+disp8],imm32。echo 0x4bfb84 対応.
+            // F7 /0 mod=01 [base+disp8],imm32。echo 0x4bfb84 対応。
             let d8 = ((word >> 32) & 0xff) as u8 as i8;
             let imm = ((word & 0xffff_ffff) as u32).swap_bytes();
             if rex_w {
@@ -15083,7 +15103,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRm32ImmSib => {
-            // F7 /0 SIB mod=00 + imm32 (7B)。i386 ls 0x80d11e0 対応.
+            // F7 /0 SIB mod=00 + imm32 (7B)。i386 ls 0x80d11e0 対応。
             // SIB は (word>>32) 下位8、imm は最下位32 LE.
             let sib_v = ((word >> 32) & 0xff) as u8;
             let imm = (word as u32).swap_bytes();
@@ -15104,7 +15124,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRm32ImmSibd => {
-            // F7 /0 SIB mod=01 + disp8 + imm32 (8B)。i386 musl 0x80fe3a9 対応.
+            // F7 /0 SIB mod=01 + disp8 + imm32 (8B)。i386 musl 0x80fe3a9 対応。
             // SIB は (word>>40) 下位8、disp は (word>>32) 下位8、imm は最下位32 LE.
             let sib_v = ((word >> 40) & 0xff) as u8;
             let d8 = ((word >> 32) & 0xff) as u8 as i8;
@@ -15139,14 +15159,14 @@ fn dispatch<B: Backend>(
             sem::test_m16_imm_memnd(b, rm(), imm)
         }
         Insn::TestM16ImmMem8 => {
-            // 66 F7 /0 mod=01 [base+disp8],imm16 (66剥離後5B)。hexdump 0x5c8822 対応.
+            // 66 F7 /0 mod=01 [base+disp8],imm16 (66剥離後5B)。hexdump 0x5c8822 対応。
             // disp は (word>>16) 下位8、imm は最下位16 LE.
             let d8 = ((word >> 16) & 0xff) as u8 as i8;
             let imm = ((word & 0xffff) as u16).swap_bytes();
             sem::test_m16_imm_mem8(b, rm(), d8, imm)
         }
         Insn::TestRm32ImmRip => {
-            // F7 05 + disp32 + imm32 (10B)。ls 0x4963b6 対応.
+            // F7 05 + disp32 + imm32 (10B)。ls 0x4963b6 対応。
             // disp は (word>>32) 下位32 LE、imm は最下位32 LE.
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             let imm = (word as u32).swap_bytes();
@@ -15184,7 +15204,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestRm8Imm => {
-            // 8ビット ModRM: REXありは低8ビット、なしの4-7は上位8ビット.
+            // 8ビット ModRM: REXありは低8ビット、なしの4-7は上位8ビット。
             let rm_f = modrm() & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(rm_f | ((rex & 1) << 3)), false)
@@ -15207,7 +15227,7 @@ fn dispatch<B: Backend>(
             sem::and_rm8_imm(b, dst, (word & 0xff) as u8, high)
         }
         Insn::OrRm8Imm => {
-            // 80 /1 reg-direct。REXありは低8ビット、なしの4-7は上位8ビット.
+            // 80 /1 reg-direct。REXありは低8ビット、なしの4-7は上位8ビット。
             let rm_f = modrm() & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(rm_f | ((rex & 1) << 3)), false)
@@ -15230,7 +15250,7 @@ fn dispatch<B: Backend>(
             sem::cmp_rm8_imm(b, dst, (word & 0xff) as u8, high)
         }
         Insn::XorRm8Imm => {
-            // 80 /6 reg-direct。REXありは低8ビット、なしの4-7は上位8ビット.
+            // 80 /6 reg-direct。REXありは低8ビット、なしの4-7は上位8ビット。
             let rm_f = modrm() & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(rm_f | ((rex & 1) << 3)), false)
@@ -15266,7 +15286,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRm8ImmSibd => {
-            // 80 /0 SIB mod=01 + disp8 + imm8 (5B)。i386 sha3sum 0x80f0868 対応.
+            // 80 /0 SIB mod=01 + disp8 + imm8 (5B)。i386 sha3sum 0x80f0868 対応。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
@@ -15287,7 +15307,7 @@ fn dispatch<B: Backend>(
             sem::xor_rm8_imm_memnd(b, rm(), imm)
         }
         Insn::XorRm8ImmMem32 => {
-            // 80 /6 mod=10 [base+disp32],imm8 (7B)。i386 iostat 0x808b743 対応.
+            // 80 /6 mod=10 [base+disp32],imm8 (7B)。i386 iostat 0x808b743 対応。
             // disp32 は word 下位9–40ビット LE、imm8 は最下位8.
             let d32 = (((word >> 8) & 0xffff_ffff) as u32).swap_bytes() as i32;
             let imm = (word & 0xff) as u8;
@@ -15312,14 +15332,14 @@ fn dispatch<B: Backend>(
             let idx = Gpr(idx_raw | (((rex >> 1) & 1) << 3));
             let base = Gpr((sib_v & 7) | ((rex & 1) << 3));
             if idx_raw == 4 && (rex >> 1) & 1 == 0 {
-                // no_index: [base+disp8] として mem8 相当を呼ぶ.
+                // no_index: [base+disp8] として mem8 相当を呼ぶ。
                 sem::cmp_rm8_imm_mem8(b, base, d8, imm)
             } else {
                 sem::cmp_rm8_imm_sibd(b, base, idx, shift, d8, imm)
             }
         }
         Insn::CmpRm8ImmSibd32 => {
-            // 80 BC SIB disp32 imm8 (64b)。stat 0x429875 対応.
+            // 80 BC SIB disp32 imm8 (64b)。stat 0x429875 対応。
             // SIB は (word>>40) 下位8、disp32 は (word>>8) 下位32 LE、imm は最下位8.
             let sib_v = ((word >> 40) & 0xff) as u8;
             let disp = (((word >> 8) as u32).swap_bytes()) as i32;
@@ -15346,9 +15366,9 @@ fn dispatch<B: Backend>(
             sem::cmp_rm8_imm_memnd(b, rm(), imm)
         }
         Insn::CmpRm8ImmSib => {
-            // 80 /7 SIB mod=00 [base+index*scale],imm8 (32b)。grep 0x43e0e4 対応.
+            // 80 /7 SIB mod=00 [base+index*scale],imm8 (32b)。grep 0x43e0e4 対応。
             // SIB は (word>>8) 下位8、imm は最下位8。no_index は [base]。
-            // REX.X/B で索引/ベース拡張.
+            // REX.X/B で索引/ベース拡張。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -15422,7 +15442,7 @@ fn dispatch<B: Backend>(
             sem::mov_rm8_imm_mem32(b, rm(), disp, imm)
         }
         Insn::MovRm8ImmRip => {
-            // C6 05 + disp32 + imm8 (56b)。RIP 相対.
+            // C6 05 + disp32 + imm8 (56b)。RIP 相対。
             let disp = ((word >> 8) as u32).swap_bytes() as i32;
             let imm = (word & 0xff) as u8;
             if is64 {
@@ -15443,7 +15463,7 @@ fn dispatch<B: Backend>(
             sem::or_rm8_imm_memnd(b, rm(), imm)
         }
         Insn::OrRm8ImmMem8 => {
-            // 80 /1 mod=01 [base+disp8],imm8 (32b)。sed 0x5bde04 対応.
+            // 80 /1 mod=01 [base+disp8],imm8 (32b)。sed 0x5bde04 対応。
             // disp8 は (word>>8) 下位8、imm は最下位8.
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
             let imm = (word & 0xff) as u8;
@@ -15451,7 +15471,7 @@ fn dispatch<B: Backend>(
         }
         Insn::OrRm8ImmSib => {
             // 80 /1 mod=00 SIB [base] (no_index, non-abs) +imm8 (32b)。SIB は third.
-            // 索引ありは SIB スケールで処理する.
+            // 索引ありは SIB スケールで処理する。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -15493,7 +15513,7 @@ fn dispatch<B: Backend>(
             sem::or_r8_m8_mem8(b, dst, dst_high, rm(), disp8())
         }
         Insn::OrR8M8Mem32 => {
-            // 0A /r mod=10 [base+disp32]。i386 showkey 0x810d301 対応.
+            // 0A /r mod=10 [base+disp32]。i386 showkey 0x810d301 対応。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, dst_high) = if rex != 0 {
                 (Gpr(reg_f | ((rex >> 2) & 1) << 3), false)
@@ -15505,7 +15525,7 @@ fn dispatch<B: Backend>(
             sem::or_r8_m8_mem32(b, dst, dst_high, rm(), disp32())
         }
         Insn::OrR8M8Sibd => {
-            // 0A /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド.
+            // 0A /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド。
             // SIB は (word>>8) 下位8、disp は最下位8.
             // REX なしの reg 4-7 は上位8ビット (AH/CH/DH/BH)。
             let reg_f = (modrm() >> 3) & 7;
@@ -15551,7 +15571,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrR8M8Rip => {
-            // 0A 05 + disp32 (48b)。find 0x5c44a7 対応。dst は reg フィールド.
+            // 0A 05 + disp32 (48b)。find 0x5c44a7 対応。dst は reg フィールド。
             // REX なしの reg 4-7 は上位8ビット。
             let reg_f = (modrm() >> 3) & 7;
             let (dst, dst_high) = if rex != 0 {
@@ -15590,7 +15610,7 @@ fn dispatch<B: Backend>(
             sem::or_r8_r8(b, dst, dst_high, src, src_high)
         }
         Insn::ShrRm8Imm8 => {
-            // C0 /5 mod=11 reg-direct。dst は rm フィールド.
+            // C0 /5 mod=11 reg-direct。dst は rm フィールド。
             // REX なしの rm 4-7 は上位8ビット (AH/CH/DH/BH)。
             let rm_f = modrm() & 7;
             let (dst, high) = if rex != 0 {
@@ -15604,7 +15624,7 @@ fn dispatch<B: Backend>(
         }
         Insn::ShrRm81 => {
             // D0 /5 mod=11 reg-direct。dst は rm フィールド、count=1.
-            // REX.B で R8-R15 の下位8ビット。sed 0x5bdd7d (41 D0 ED) 対応.
+            // REX.B で R8-R15 の下位8ビット。sed 0x5bdd7d (41 D0 ED) 対応。
             let rm_f = modrm() & 7;
             let (dst, high) = if rex != 0 {
                 (Gpr(rm_f | ((rex & 1) << 3)), false)
@@ -15622,14 +15642,14 @@ fn dispatch<B: Backend>(
             sem::and_rm8_imm_mem32(b, rm(), disp, imm)
         }
         Insn::AndRm8ImmMem8 => {
-            // 80 /4 mod=01 [base+disp8],imm8 (32b)。grep 0x442d1d 対応.
+            // 80 /4 mod=01 [base+disp8],imm8 (32b)。grep 0x442d1d 対応。
             // disp8 は (word>>8) 下位8、imm は最下位8.
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
             let imm = (word & 0xff) as u8;
             sem::and_rm8_imm_mem8(b, rm(), d8, imm)
         }
         Insn::AndRm8ImmSibd => {
-            // 80 /4 SIB mod=01 [base+index*scale+disp8],imm8 (40b)。grep 0x434710 対応.
+            // 80 /4 SIB mod=01 [base+index*scale+disp8],imm8 (40b)。grep 0x434710 対応。
             // SIB は (word>>16) 下位8、disp8 は (word>>8) 下位8、imm は最下位8.
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
@@ -15645,7 +15665,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRm8ImmSibd32 => {
-            // 80 /4 SIB mod=10 [base+index*scale+disp32],imm8 (64b)。nologin 0x454247 対応.
+            // 80 /4 SIB mod=10 [base+index*scale+disp32],imm8 (64b)。nologin 0x454247 対応。
             let sib_v = ((word >> 40) & 0xff) as u8;
             let disp = (((word >> 8) as u32).swap_bytes()) as i32;
             let imm = (word & 0xff) as u8;
@@ -15713,8 +15733,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::TestM8ImmSib => {
-            // F6 /0 SIB mod=00 [base+index*scale],imm8 (32b)。ls -l 0x40e342 対応.
-            // SIB は (word>>8) 下位8、imm は最下位8。REX.X/B で索引/ベース拡張.
+            // F6 /0 SIB mod=00 [base+index*scale],imm8 (32b)。ls -l 0x40e342 対応。
+            // SIB は (word>>8) 下位8、imm は最下位8。REX.X/B で索引/ベース拡張。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -15821,7 +15841,7 @@ fn dispatch<B: Backend>(
             sem::and_rm16_imm_memnd(b, rm(), ((word & 0xffff) as u16).swap_bytes())
         }
         Insn::CmpRm16Imm => {
-            // 66 81 /7 mod=11 + imm16 (32b、66 接頭辞は剥がし済み)。basename 0x4bfaa8 対応.
+            // 66 81 /7 mod=11 + imm16 (32b、66 接頭辞は剥がし済み)。basename 0x4bfaa8 対応。
             sem::cmp_rm16_imm(b, rm(), ((word & 0xffff) as u16).swap_bytes())
         }
         Insn::OrEax => {
@@ -16089,7 +16109,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRm32Imm8Rip => {
-            // 83 05 + disp32 + imm8 (56b)。RIP 相対.
+            // 83 05 + disp32 + imm8 (56b)。RIP 相対。
             let disp = ((word >> 8) as u32).swap_bytes() as i32;
             let imm = (word & 0xff) as u8 as i8;
             if rex_w {
@@ -16309,7 +16329,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRmImm8Sibd => {
-            // 83 /4 SIB mod=01 [base+disp8],imm8 (40b)。no_index は base のみ、索引ありは SIB スケール.
+            // 83 /4 SIB mod=01 [base+disp8],imm8 (40b)。no_index は base のみ、索引ありは SIB スケール。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
@@ -16335,9 +16355,9 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrRmImm8Sibd => {
-            // 83 /1 SIB mod=01 [base+disp8],imm8 (40b)。no_index は base のみ、索引ありは SIB スケール.
+            // 83 /1 SIB mod=01 [base+disp8],imm8 (40b)。no_index は base のみ、索引ありは SIB スケール。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
-            // REX.W で64bit、REX.X/B で索引/ベース拡張.
+            // REX.W で64bit、REX.X/B で索引/ベース拡張。
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16358,9 +16378,9 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRmImm8Sibd => {
-            // 83 /0 SIB mod=01 [base+disp8],imm8 (40b)。test 0x5b1d4e 対応.
+            // 83 /0 SIB mod=01 [base+disp8],imm8 (40b)。test 0x5b1d4e 対応。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
-            // REX.W で64bit、REX.X/B で索引/ベース拡張。no_index は base+disp8 のみ.
+            // REX.W で64bit、REX.X/B で索引/ベース拡張。no_index は base+disp8 のみ。
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16381,7 +16401,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRmImm8Sibabs => {
-            // 83 /7 SIB mod=00 base=101。id 0x4c0a78 対応.
+            // 83 /7 SIB mod=00 base=101。id 0x4c0a78 対応。
             let sib_v = ((word >> 40) & 0xff) as u8;
             let disp = ((word >> 8) as u32).swap_bytes() as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -16401,7 +16421,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRmImm8Sibd32 => {
-            // 83 /7 SIB mod=10 [base+index*scale+disp32],imm8。true 0x4bed16 対応.
+            // 83 /7 SIB mod=10 [base+index*scale+disp32],imm8。true 0x4bed16 対応。
             let sib_v = ((word >> 40) & 0xff) as u8;
             let disp = ((word >> 8) as u32).swap_bytes() as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -16429,9 +16449,9 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRmImm8Sibd => {
-            // 83 /7 SIB mod=01 [base+index*scale+disp8],imm8 (40b)。seq 10 の停止点 0x45bbd8 対応.
+            // 83 /7 SIB mod=01 [base+index*scale+disp8],imm8 (40b)。seq 10 の停止点 0x45bbd8 対応。
             // SIB は (word>>16) 下位8、disp は (word>>8) 下位8、imm は最下位8.
-            // REX.W で64bit、REX.X/B で索引/ベース拡張。no_index は base+disp8 のみ.
+            // REX.W で64bit、REX.X/B で索引/ベース拡張。no_index は base+disp8 のみ。
             let sib_v = ((word >> 16) & 0xff) as u8;
             let d8 = ((word >> 8) & 0xff) as u8 as i8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16456,7 +16476,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrRmImm8Sib => {
-            // 83 /1 SIB mod=00 [base+index*scale],imm8。awk 0x4a1704 対応.
+            // 83 /1 SIB mod=00 [base+index*scale],imm8。awk 0x4a1704 対応。
             // SIB は (word>>8) 下位8、imm は最下位8。base は SIB 下位3 + REX.B。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16477,7 +16497,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRmImm8Sib => {
-            // 83 /4 SIB mod=00 [base],imm8 (32b)。no_index は base のみ、索引ありは SIB スケール.
+            // 83 /4 SIB mod=00 [base],imm8 (32b)。no_index は base のみ、索引ありは SIB スケール。
             // SIB は (word>>8) 下位8、imm は最下位8。base は SIB 下位3 + REX.B。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16540,7 +16560,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRmImm8Memnd => {
-            // mod=00 m8 形：imm8 は最下位.
+            // mod=00 m8 形：imm8 は最下位。
             let i8 = (word & 0xff) as u8 as i8;
             if has66 {
                 // 66 83 /7。ping 0x4be1f1 の cmpw $2, (%rdi)。
@@ -16550,7 +16570,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRmImm8Sib => {
-            // 83 /7 SIB mod=00 [base],imm8 (32b)。no_index は base のみ、索引ありは SIB スケール.
+            // 83 /7 SIB mod=00 [base],imm8 (32b)。no_index は base のみ、索引ありは SIB スケール。
             // SIB は (word>>8) 下位8、imm は最下位8。base は SIB 下位3 + REX.B。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let imm = (word & 0xff) as u8 as i8;
@@ -16708,7 +16728,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRm32ImmMem32 => {
-            // 81 /4 mod=10 [base+disp32],imm32 (10B)。i386 script 0x80baad6 対応.
+            // 81 /4 mod=10 [base+disp32],imm32 (10B)。i386 script 0x80baad6 対応。
             // disp は (word>>32) 下位32 LE、imm は最下位32 LE.
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             let imm = (word as u32).swap_bytes();
@@ -16719,7 +16739,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRm32ImmMem32 => {
-            // 81 /0 mod=10 [base+disp32],imm32 (10B)。i386 script 0x80baae0 対応.
+            // 81 /0 mod=10 [base+disp32],imm32 (10B)。i386 script 0x80baae0 対応。
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             let imm = (word as u32).swap_bytes();
             if rex_w {
@@ -16745,7 +16765,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRm32ImmMem8 => {
-            // 81 /4 mod=01 [base+disp8],imm32。echo/id 0x4c08a2 対応.
+            // 81 /4 mod=01 [base+disp8],imm32。echo/id 0x4c08a2 対応。
             let d8 = ((word >> 32) & 0xff) as u8 as i8;
             let imm = ((word & 0xffff_ffff) as u32).swap_bytes();
             if rex_w {
@@ -16819,7 +16839,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRm32ImmRip => {
-            // 81 3D + disp32 + imm32 (80b)。udhcpd 0x445747 対応.
+            // 81 3D + disp32 + imm32 (80b)。udhcpd 0x445747 対応。
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             if is64 {
                 sem::cmp_rm32_imm_rip(b, eip as u64 + nbytes, disp, imm32())
@@ -16828,7 +16848,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRm16ImmMem8 => {
-            // 66 81 /7 mod=01 [base+disp8],imm16。blkid 0x47d6bf 対応.
+            // 66 81 /7 mod=01 [base+disp8],imm16。blkid 0x47d6bf 対応。
             let d8 = ((word >> 16) & 0xff) as u8 as i8;
             let imm = ((word & 0xffff) as u16).swap_bytes();
             sem::cmp_rm16_imm_mem8(b, rm(), d8, imm)
@@ -16922,7 +16942,7 @@ fn dispatch<B: Backend>(
         }
         Insn::AddRMem8 => {
             if has66 {
-                // 66 03 /r mod=01 (3B)。i386 gzip 0x80c381f 対応.
+                // 66 03 /r mod=01 (3B)。i386 gzip 0x80c381f 対応。
                 sem::add_r16_mem8(b, reg(), rm(), disp8())
             } else if rex_w {
                 sem::add_r64_mem8(b, reg(), rm(), disp8())
@@ -16931,7 +16951,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRSibd32 => {
-            // 03 /r SIB mod=10。id 0x4d31d6 対応.
+            // 03 /r SIB mod=10。id 0x4d31d6 対応。
             if no_index() {
                 if rex_w {
                     sem::add_r64_mem32(b, reg(), sib_base(), disp32())
@@ -16945,7 +16965,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrRSibd => {
-            // 0B SIB mod=01 [base+index*scale+disp8]。sed 0x4c9424 対応.
+            // 0B SIB mod=01 [base+index*scale+disp8]。sed 0x4c9424 対応。
             // SIB は (word>>8) 下位8、disp は最下位8。base は SIB 下位3 + REX.B。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let d8 = (word & 0xff) as u8 as i8;
@@ -16966,9 +16986,9 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddRSibd => {
-            // 03 SIB mod=01 [base+index*scale+disp8] (32b)。sha1sum 0x5cab68 対応.
+            // 03 SIB mod=01 [base+index*scale+disp8] (32b)。sha1sum 0x5cab68 対応。
             // no_index は base+disp8 のみ。SIB は (word>>8) 下位8、disp は最下位8.
-            // base は SIB 下位3 + REX.B。dst は reg フィールド.
+            // base は SIB 下位3 + REX.B。dst は reg フィールド。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let d8 = (word & 0xff) as u8 as i8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -17229,8 +17249,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubRSibd => {
-            // 2B SIB mod=01 [base+index*scale+disp8] (32b)。no_index は base+disp8 のみ.
-            // disp は最下位8。dst は reg フィールド.
+            // 2B SIB mod=01 [base+index*scale+disp8] (32b)。no_index は base+disp8 のみ。
+            // disp は最下位8。dst は reg フィールド。
             let d8 = (word & 0xff) as u8 as i8;
             if no_index() {
                 if rex_w {
@@ -17357,7 +17377,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubRSibabs => {
-            // 2B /r mod=00 SIB 直接番地 (7B)。ADD と同型.
+            // 2B /r mod=00 SIB 直接番地 (7B)。ADD と同型。
             let disp = disp32();
             let disp_le = imm32();
             if no_index() {
@@ -17374,7 +17394,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRSibabs => {
-            // 3B /r mod=00 SIB 直接番地 (7B)。ADD/SUB と同型.
+            // 3B /r mod=00 SIB 直接番地 (7B)。ADD/SUB と同型。
             let disp = disp32();
             let disp_le = imm32();
             if no_index() {
@@ -17435,7 +17455,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovsxdRip => {
-            // 63 05 + disp32 (mod=00 RIP)。REX.W で64bit符号拡張.
+            // 63 05 + disp32 (mod=00 RIP)。REX.W で64bit符号拡張。
             if is64 {
                 if rex_w {
                     sem::movsxd_rm64_rip(b, reg(), eip as u64 + nbytes, disp32())
@@ -17493,7 +17513,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::EnCdq => {
-            // CDQ/CQO (0x99)。od 0x5acde6 対応。REX.W で64ビット.
+            // CDQ/CQO (0x99)。od 0x5acde6 対応。REX.W で64ビット。
             if rex_w { sem::cqo(b) } else { sem::cdq(b) }
         }
         Insn::CmpRm32 => {
@@ -17508,7 +17528,7 @@ fn dispatch<B: Backend>(
         }
         Insn::CmpRSib => {
             // 3B /r SIB mod=00 [base+index*scale] (24b)。mv 0x5ab8fb 対応. no_index は [base].
-            // dst は reg フィールド.
+            // dst は reg フィールド。
             if no_index() {
                 if rex_w {
                     sem::cmp_r64_memnd(b, reg(), sib_base())
@@ -17522,8 +17542,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpRSibd => {
-            // 3B /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド.
-            // disp は最下位8。no_index は base+disp8 のみ.
+            // 3B /r SIB mod=01 [base+index*scale+disp8] (32b)。dst は reg フィールド。
+            // disp は最下位8。no_index は base+disp8 のみ。
             let d8 = (word & 0xff) as u8 as i8;
             if no_index() {
                 if rex_w {
@@ -17574,7 +17594,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpM32R32Sibd32 => {
-            // 39 /r SIB mod=10 [base+index*scale+disp32]。true 0x4bed0c 対応.
+            // 39 /r SIB mod=10 [base+index*scale+disp32]。true 0x4bed0c 対応。
             if no_index() {
                 if rex_w {
                     sem::cmp_rm64_mem32(b, sib_base(), disp32(), reg())
@@ -17588,7 +17608,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpM32R32Sibd => {
-            // 39 /r SIB mod=01 [base+index*scale+disp8] (32b)。no_index は base+disp8 のみ.
+            // 39 /r SIB mod=01 [base+index*scale+disp8] (32b)。no_index は base+disp8 のみ。
             // SIB は (word>>8) 下位8、disp は最下位8。dst はメモリ、src は reg.
             let d8 = (word & 0xff) as u8 as i8;
             if no_index() {
@@ -17700,7 +17720,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrM32R32Sibd => {
-            // 09 /r SIB mod=01 [base+index*scale+disp8]。sed 0x400d55 対応.
+            // 09 /r SIB mod=01 [base+index*scale+disp8]。sed 0x400d55 対応。
             if no_index() {
                 if rex_w {
                     sem::or_m64_r64_mem8(b, sib_base(), disp8(), reg())
@@ -17714,7 +17734,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrM32R32Sibd32 => {
-            // 09 /r SIB mod=10 [base+index*scale+disp32] (8B)。src は reg フィールド.
+            // 09 /r SIB mod=10 [base+index*scale+disp32] (8B)。src は reg フィールド。
             if rex_w {
                 sem::or_m64_r64_sibd32(b, sib_base(), sib_idx(), sib_shift(), disp32(), reg())
             } else {
@@ -17782,7 +17802,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndM32R32Sibd => {
-            // 21 /r SIB mod=01 [base+index*scale+disp8]。i386 nologin 0x80968e5 対応.
+            // 21 /r SIB mod=01 [base+index*scale+disp8]。i386 nologin 0x80968e5 対応。
             if no_index() {
                 if rex_w {
                     sem::and_m64_r64_mem8(b, sib_base(), disp8(), reg())
@@ -17818,7 +17838,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrM32R32Sib => {
-            // 09 /r SIB mod=00 [base+index*scale] (24b)。src は reg フィールド.
+            // 09 /r SIB mod=00 [base+index*scale] (24b)。src は reg フィールド。
             // SIB は最下位8。REX.B で base を拡張する。index=4 は基底だけ。seq 0x499151。
             if no_index() {
                 if rex_w {
@@ -17863,7 +17883,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MulRm32Sib => {
-            // F7 /4 SIB mod=00 [base+index*scale] (3B)。i386 musl の mull (%esp)。base=5 は fetch が 7B にする.
+            // F7 /4 SIB mod=00 [base+index*scale] (3B)。i386 musl の mull (%esp)。base=5 は fetch が 7B にする。
             if no_index() {
                 if rex_w {
                     sem::mul_rm64_memnd(b, sib_base())
@@ -17877,7 +17897,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MulRm32Rip => {
-            // F7 25 + disp32。64bit は RIP 相対、i386 は絶対番地。i386 makemime 0x8103307 対応.
+            // F7 25 + disp32。64bit は RIP 相対、i386 は絶対番地。i386 makemime 0x8103307 対応。
             if rex_w {
                 sem::mul_rm64_rip(b, eip as u64 + nbytes, disp32())
             } else if is64 {
@@ -17909,7 +17929,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::ImulRm32 => {
-            // F7 /5 reg-direct。REX.W で64bit符号付き積を RDX:RAX に置く.
+            // F7 /5 reg-direct。REX.W で64bit符号付き積を RDX:RAX に置く。
             if rex_w {
                 sem::imul_rm64(b, rm())
             } else {
@@ -17988,8 +18008,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovdXmm => {
-            // 66 0F 6E /r reg-direct。REX.W では MOVQ xmm,r64 (64ビット) として振る舞う.
-            // strtod が double ビット列を GPR 経由で XMM に組むのに使う.
+            // 66 0F 6E /r reg-direct。REX.W では MOVQ xmm,r64 (64ビット) として振る舞う。
+            // strtod が double ビット列を GPR 経由で XMM に組むのに使う。
             if rex_w {
                 sem::movq_xmm_r64(b, xmm_reg_r(), rm0f())
             } else {
@@ -18001,7 +18021,7 @@ fn dispatch<B: Backend>(
             sem::movd_xmm_m32(b, xmm_reg_r(), rm0f(), disp32())
         }
         Insn::MovdXmmRip => {
-            // 66 0F 6E 05 + disp32 (mod=00 RIP)。dst は reg フィールド.
+            // 66 0F 6E 05 + disp32 (mod=00 RIP)。dst は reg フィールド。
             if is64 {
                 sem::movd_xmm_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32())
             } else {
@@ -18028,11 +18048,11 @@ fn dispatch<B: Backend>(
                 sem::movq_xmm_m64_abs(b, xmm_reg_r(), imm32())
             }
         }
-        // MOVQ xmm,[base+disp8] (F3 0F 7E mod=01、4B)。dst は reg フィールド.
+        // MOVQ xmm,[base+disp8] (F3 0F 7E mod=01、4B)。dst は reg フィールド。
         Insn::MovqXmmM64Mem8 => sem::movq_xmm_m64_mem8(b, xmm_reg_r(), rm0f(), disp8()),
-        // MOVHPS xmm,[base+disp8] (0F 16 mod=01、4B。66 付き MOVHPD と共用)。dst は reg フィールド.
+        // MOVHPS xmm,[base+disp8] (0F 16 mod=01、4B。66 付き MOVHPD と共用)。dst は reg フィールド。
         Insn::MovhpsXmmM64Mem8 => sem::movhps_xmm_m64_mem8(b, xmm_reg_r(), rm0f(), disp8()),
-        // MOVLPD xmm,[base] (66 0F 12 mod=00、3B)。dst は reg フィールド.
+        // MOVLPD xmm,[base] (66 0F 12 mod=00、3B)。dst は reg フィールド。
         Insn::MovlpdXmmM64Memnd => sem::movlpd_xmm_m64_memnd(b, xmm_reg_r(), rm0f()),
         Insn::Pshufd => {
             let imm = (word & 0xff) as u8;
@@ -18045,7 +18065,7 @@ fn dispatch<B: Backend>(
         }
         Insn::Pslldq => {
             let imm = (word & 0xff) as u8;
-            // 0F 73 /7: dst は rm フィールド (reg=111 は拡張子)。xmm_reg() は 7 になるため使わない.
+            // 0F 73 /7: dst は rm フィールド (reg=111 は拡張子)。xmm_reg() は 7 になるため使わない。
             sem::pslldq_xmm(b, xmm_rm_b(), imm)
         }
         Insn::Psrldq => {
@@ -18054,23 +18074,23 @@ fn dispatch<B: Backend>(
             sem::psrldq_xmm(b, xmm_rm_b(), imm)
         }
         Insn::Psubb => sem::psubb_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // PADDB xmm,xmm (66 0F FC /r reg-direct)。REX.R/B で 8-15 に拡張する.
+        // PADDB xmm,xmm (66 0F FC /r reg-direct)。REX.R/B で 8-15 に拡張する。
         Insn::Paddb => sem::paddb_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // PCMPGTB xmm,xmm (66 0F 64 /r reg-direct)。REX.R/B で 8-15 に拡張する.
+        // PCMPGTB xmm,xmm (66 0F 64 /r reg-direct)。REX.R/B で 8-15 に拡張する。
         Insn::Pcmpgtb => sem::pcmpgtb_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::Pxor => sem::pxor_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // XORPS xmm,xmm (0F 57 /r reg-direct)。PXOR と等価.
+        // XORPS xmm,xmm (0F 57 /r reg-direct)。PXOR と等価。
         Insn::Xorps => sem::pxor_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::Pand => sem::pand_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // ANDPD (66 0F 54) は PAND と等価のため意味論を共有する.
+        // ANDPD (66 0F 54) は PAND と等価のため意味論を共有する。
         Insn::Andpd => sem::pand_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::AndpdRip => sem::andpd_xmm_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32()),
-        // PANDN xmm,xmm (66 0F DF /r reg-direct)。REX.R/B で 8-15 に拡張する.
+        // PANDN xmm,xmm (66 0F DF /r reg-direct)。REX.R/B で 8-15 に拡張する。
         Insn::Pandn => sem::pandn_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // CVTSI2SD xmm,r64 (F2 REX.W 0F 2A /r reg-direct)。F2 は剥がし済み.
+        // CVTSI2SD xmm,r64 (F2 REX.W 0F 2A /r reg-direct)。F2 は剥がし済み。
         Insn::Cvtsi2sdR64 => sem::cvtsi2sd_r64(b, xmm_reg_r(), rm0f()),
         Insn::Cvtsi2sdM32Mem8 => {
-            // CVTSI2SD xmm,m32/m64 [base+disp8] (F2 0F 2A mod=01)。F2 は剥がし済み.
+            // CVTSI2SD xmm,m32/m64 [base+disp8] (F2 0F 2A mod=01)。F2 は剥がし済み。
             if rex_w {
                 sem::cvtsi2sd_xmm_m64_mem8(b, xmm_reg_r(), rm0f(), disp8())
             } else {
@@ -18119,7 +18139,7 @@ fn dispatch<B: Backend>(
                 sem::cvtsi2sd_xmm_m32_sib(b, xmm_reg_r(), sib0f_base(), sib0f_idx(), sib0f_shift())
             }
         }
-        // ADDSD xmm,xmm (F2 0F 58 /r reg-direct)。F2 は剥がし済み.
+        // ADDSD xmm,xmm (F2 0F 58 /r reg-direct)。F2 は剥がし済み。
         Insn::Addsd => sem::addsd_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::AddsdM64Sib => {
             // F2 0F 58 SIB mod=00 [base+index*scale] (4B)。no_index は [base].
@@ -18145,7 +18165,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AddsdXmmM64Rip => {
-            // F2 0F 58 05 + disp32 (mod=00 RIP)。F2 は剥がし済み.
+            // F2 0F 58 05 + disp32 (mod=00 RIP)。F2 は剥がし済み。
             if is64 {
                 sem::addsd_xmm_m64_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32())
             } else {
@@ -18157,14 +18177,14 @@ fn dispatch<B: Backend>(
             sem::addsd_xmm_m64_mem32(b, xmm_reg_r(), rm0f(), disp32())
         }
         Insn::AddsdXmmM64Memnd => {
-            // F2 0F 58 /r mod=00 [base]。ntpd 0x42c1d3 対応.
+            // F2 0F 58 /r mod=00 [base]。ntpd 0x42c1d3 対応。
             sem::addsd_xmm_m64_memnd(b, xmm_reg_r(), rm0f())
         }
         Insn::AddsdXmmM64Mem8 => {
             // F2 0F 58 /r mod=01 [base+disp8]。ntpd の F2 0F 58 40 10。
             sem::addsd_xmm_m64_mem8(b, xmm_reg_r(), rm0f(), disp8())
         }
-        // SUBSD xmm,xmm (F2 0F 5C /r reg-direct)。F2 は剥がし済み.
+        // SUBSD xmm,xmm (F2 0F 5C /r reg-direct)。F2 は剥がし済み。
         Insn::Subsd => sem::subsd_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::SubsdXmmM64Rip => {
             // F2 0F 5C 05 + disp32。awk substr 0x4a3cbb の subsd xmm0, [rip+disp32]。
@@ -18194,7 +18214,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubsdXmmM64Mem8 => {
-            // F2 0F 5C /r mod=01 [base+disp8]。ntpd 0x42c1ce 対応.
+            // F2 0F 5C /r mod=01 [base+disp8]。ntpd 0x42c1ce 対応。
             sem::subsd_xmm_m64_mem8(b, xmm_reg_r(), rm0f(), disp8())
         }
         Insn::SubsdXmmM64Sibd32 => {
@@ -18212,11 +18232,11 @@ fn dispatch<B: Backend>(
                 )
             }
         }
-        // MULSD xmm,xmm (F2 0F 59 /r reg-direct)。F2 は剥がし済み.
+        // MULSD xmm,xmm (F2 0F 59 /r reg-direct)。F2 は剥がし済み。
         Insn::Mulsd => sem::mulsd_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::Sqrtsd => sem::sqrtsd_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::Cvtsd2ss => {
-            // F2 0F 5A = CVTSD2SS、F3 0F 5A = CVTSS2SD（同一 ModRM 形）。ntpd 0x42c158 対応.
+            // F2 0F 5A = CVTSD2SS、F3 0F 5A = CVTSS2SD（同一 ModRM 形）。ntpd 0x42c158 対応。
             if rep {
                 sem::cvtss2sd_xmm(b, xmm_reg_r(), xmm_rm_b())
             } else {
@@ -18240,7 +18260,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MulsdXmmM64Rip => {
-            // F2 0F 59 05 + disp32 (mod=00 RIP)。F2 は剥がし済み.
+            // F2 0F 59 05 + disp32 (mod=00 RIP)。F2 は剥がし済み。
             if is64 {
                 sem::mulsd_xmm_m64_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32())
             } else {
@@ -18278,13 +18298,13 @@ fn dispatch<B: Backend>(
         }
         // COMISD xmm,xmm (66 0F 2F /r reg-direct)。
         Insn::Comisd => sem::comisd_xmm(b, xmm_reg_r(), xmm_rm_b()),
-        // UCOMISD (66 0F 2E) は順序なしの旗が等価のため COMISD と意味論を共有する.
+        // UCOMISD (66 0F 2E) は順序なしの旗が等価のため COMISD と意味論を共有する。
         Insn::Ucomisd => sem::comisd_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::UcomisdMemnd => sem::ucomisd_xmm_memnd(b, xmm_reg_r(), rm0f()),
         Insn::UcomisdMem8 => sem::ucomisd_xmm_mem8(b, xmm_reg_r(), rm0f(), disp8()),
         Insn::UcomisdMem32 => sem::ucomisd_xmm_mem32(b, xmm_reg_r(), rm0f(), disp32()),
         Insn::UcomisdRip => sem::ucomisd_xmm_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32()),
-        // CVTTSD2SI r64,xmm (F2 REX.W 0F 2C /r reg-direct)。F2 は剥がし済み.
+        // CVTTSD2SI r64,xmm (F2 REX.W 0F 2C /r reg-direct)。F2 は剥がし済み。
         Insn::Cvttsd2siR64 => sem::cvttsd2si_r64(b, reg0f_as_gpr(), xmm_rm_b()),
         Insn::Cvttsd2siM64Sib => {
             // F2 REX.W 0F 2C /r SIB mod=00。awk int 0x4a345e の cvttsd2si rax, [rsp]。
@@ -18343,7 +18363,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::BtsR32Imm => {
-            // BTS r32/r64,imm8 (0F BA /5 ib reg-direct、4B)。imm は最下位8。REX.W で64ビット.
+            // BTS r32/r64,imm8 (0F BA /5 ib reg-direct、4B)。imm は最下位8。REX.W で64ビット。
             let imm = (word & 0xff) as u8;
             if rex_w {
                 sem::bts_r64_imm(b, rm0f(), imm)
@@ -18352,16 +18372,16 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::XaddR32Memnd => {
-            // XADD r32,[base] (0F C1 mod=00、3B)。dst は reg フィールド.
+            // XADD r32,[base] (0F C1 mod=00、3B)。dst は reg フィールド。
             sem::xadd_r32_memnd(b, reg0f_as_gpr(), rm0f())
         }
         Insn::XaddR32Rip => {
-            // XADD r32,[RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視.
+            // XADD r32,[RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視。
             sem::xadd_r32_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
         }
         Insn::ShldR32Cl => {
-            // SHLD r/m32,r32,CL (0F A5 /r mod=11)。REX.W で64ビット.
-            // 2バイトオペコードのため rm0f/reg0f で抽出する.
+            // SHLD r/m32,r32,CL (0F A5 /r mod=11)。REX.W で64ビット。
+            // 2バイトオペコードのため rm0f/reg0f で抽出する。
             if rex_w {
                 sem::shld_r64_cl(b, rm0f(), reg0f_as_gpr())
             } else {
@@ -18369,8 +18389,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::ShrdR32Cl => {
-            // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 対応。REX.W で64ビット.
-            // 2バイトオペコードのため rm0f/reg0f で抽出する.
+            // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 対応。REX.W で64ビット。
+            // 2バイトオペコードのため rm0f/reg0f で抽出する。
             if rex_w {
                 sem::shrd_r64_cl(b, rm0f(), reg0f_as_gpr())
             } else {
@@ -18378,7 +18398,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::ShrdR32Imm8 => {
-            // SHRD r/m32,r32,imm8 (0F AC /r ib mod=11)。REX.W で64ビット.
+            // SHRD r/m32,r32,imm8 (0F AC /r ib mod=11)。REX.W で64ビット。
             let n = (word & 0xff) as u8;
             if rex_w {
                 sem::shrd_r64_imm8(b, rm0f(), reg0f_as_gpr(), n)
@@ -18387,7 +18407,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::ShldR32Imm8 => {
-            // SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。REX.W で64ビット.
+            // SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。REX.W で64ビット。
             let n = (word & 0xff) as u8;
             if rex_w {
                 sem::shld_r64_imm8(b, rm0f(), reg0f_as_gpr(), n)
@@ -18397,8 +18417,8 @@ fn dispatch<B: Backend>(
         }
         Insn::BtR32Rm => {
             // BT r/m32,r32 (0F A3 /r mod=11)。dst は rm、src は reg (REX.B/R で拡張)。
-            // REX.W で64ビット。hexdump 0x5c8dd9 (49 0F A3 D6) 対応.
-            // 2バイトオペコードのため rm0f/reg0f で抽出する.
+            // REX.W で64ビット。hexdump 0x5c8dd9 (49 0F A3 D6) 対応。
+            // 2バイトオペコードのため rm0f/reg0f で抽出する。
             if rex_w {
                 sem::bt_r64_rm(b, rm0f(), reg0f_as_gpr())
             } else {
@@ -18450,7 +18470,7 @@ fn dispatch<B: Backend>(
         Insn::PorMem8 => sem::por_xmm_mem8(b, xmm_reg_r(), rm0f(), disp8()),
         Insn::PorMem32 => sem::por_xmm_mem32(b, xmm_reg_r(), rm0f(), disp32()),
         Insn::PorSibd32 => {
-            // POR xmm,m128 SIB+disp32 (66 0F EB mod=10 rm=100)。grep 0x43d15b 対応.
+            // POR xmm,m128 SIB+disp32 (66 0F EB mod=10 rm=100)。grep 0x43d15b 対応。
             if sib0f_no_index() {
                 sem::por_xmm_mem32(b, xmm_reg_r(), sib0f_base(), disp32())
             } else {
@@ -18527,7 +18547,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovapsStoreSib => {
-            // 0F 29 SIB mod=00。od 0x49788f 対応。MOVUPS と同じ 128 ビット転送.
+            // 0F 29 SIB mod=00。od 0x49788f 対応。MOVUPS と同じ 128 ビット転送。
             if sib0f_no_index() {
                 sem::movups_store_memnd(b, xmm_reg_r(), sib0f_base())
             } else {
@@ -18535,7 +18555,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovapsStoreSibd => {
-            // 0F 29 SIB mod=01。sed 0x400d19 対応.
+            // 0F 29 SIB mod=01。sed 0x400d19 対応。
             if sib0f_no_index() {
                 sem::movups_store_mem8(b, xmm_reg_r(), sib0f_base(), disp8())
             } else {
@@ -18564,7 +18584,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovqR64Xmm => sem::movq_r64_xmm(b, rm0f(), xmm_reg_r()),
-        // MOVSD (F2 0F 10/11) は下位64のみ転送し上位64は保持するため has_f2 で分岐する.
+        // MOVSD (F2 0F 10/11) は下位64のみ転送し上位64は保持するため has_f2 で分岐する。
         Insn::MovupsLoadXmm => {
             if has_f2 {
                 sem::movsd_xmm_xmm(b, xmm_reg_r(), xmm_rm_b())
@@ -18621,7 +18641,7 @@ fn dispatch<B: Backend>(
                 sem::movups_store_mem32(b, xmm_reg_r(), rm0f(), disp32())
             }
         }
-        // MOVDQU (F3 0F 6F) は16B非整列転送で MOVUPS と等価のため意味論を共有する.
+        // MOVDQU (F3 0F 6F) は16B非整列転送で MOVUPS と等価のため意味論を共有する。
         Insn::MovdquLoadXmm => sem::movups_xmm_xmm(b, xmm_reg_r(), xmm_rm_b()),
         Insn::MovdquLoadMem8 => sem::movups_load_mem8(b, xmm_reg_r(), rm0f(), disp8()),
         Insn::MovdquLoadMemnd => sem::movups_load_memnd(b, xmm_reg_r(), rm0f()),
@@ -18633,8 +18653,8 @@ fn dispatch<B: Backend>(
                 sem::movups_load_sib(b, xmm_reg_r(), sib0f_base(), sib0f_idx(), sib0f_shift())
             }
         }
-        // MOVDQU m128,xmm (F3 0F 7F) は16B非整列転送で MOVUPS と等価のため意味論を共有する.
-        // MOVDQA m128,xmm (66 0F 7F) も等価のため共用する.
+        // MOVDQU m128,xmm (F3 0F 7F) は16B非整列転送で MOVUPS と等価のため意味論を共有する。
+        // MOVDQA m128,xmm (66 0F 7F) も等価のため共用する。
         Insn::MovdquStoreXmm => sem::movups_xmm_xmm(b, xmm_rm_b(), xmm_reg_r()),
         Insn::MovdquStoreMemnd => sem::movups_store_memnd(b, xmm_reg_r(), rm0f()),
         Insn::MovdquStoreMem8 => sem::movups_store_mem8(b, xmm_reg_r(), rm0f(), disp8()),
@@ -18646,9 +18666,9 @@ fn dispatch<B: Backend>(
                 sem::movups_store_sib(b, xmm_reg_r(), sib0f_base(), sib0f_idx(), sib0f_shift())
             }
         }
-        // MOVDQA (66 0F 6F) は16B転送で MOVUPS と等価のため意味論を共有する.
-        // mod=00/01/10 は Movdqu とバイト列が同一のため decode は Movdqu 側に寄る.
-        // 66 接頭辞の許可のみ行い、分岐は Movdqu 側で処理する.
+        // MOVDQA (66 0F 6F) は16B転送で MOVUPS と等価のため意味論を共有する。
+        // mod=00/01/10 は Movdqu とバイト列が同一のため decode は Movdqu 側に寄る。
+        // 66 接頭辞の許可のみ行い、分岐は Movdqu 側で処理する。
         Insn::MovdqaLoadRip => sem::movups_load_rip(b, xmm_reg_r(), eip as u64 + nbytes, disp32()),
         Insn::MovupsLoadSibabs => {
             // 0F 10 SIB mod=00 base=101。awk exp 0x4c12f4 の movsd xmm3, [rcx*8+disp32]。
@@ -18762,7 +18782,7 @@ fn dispatch<B: Backend>(
         Insn::MovntdqStoreMemnd => sem::movups_store_memnd(b, xmm_reg_r(), rm0f()),
         Insn::MovntdqStoreMem8 => sem::movups_store_mem8(b, xmm_reg_r(), rm0f(), disp8()),
         Insn::MovRmImmM32 => {
-            // C7 /0 + disp32 + imm32 (mod=10)。disp は上位32、imm は下位32。base 任意.
+            // C7 /0 + disp32 + imm32 (mod=10)。disp は上位32、imm は下位32。base 任意。
             let disp = (word >> 32) as u32;
             let disp = disp.swap_bytes() as i32;
             if rex_w {
@@ -18773,7 +18793,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovRmImmM8 => {
             // C7 /0 mod=01 [base+disp8],imm32 (7B)。disp8 は (word>>32) 下位8、imm は最下位32.
-            // FS 上書きでは FS_base + (base+disp8) に格納する.
+            // FS 上書きでは FS_base + (base+disp8) に格納する。
             let d8 = ((word >> 32) & 0xff) as u8 as i8;
             match seg {
                 Some(base) if rex_w => sem::mov_rm64_imm_fs_mem8(b, base, rm(), d8, imm32()),
@@ -18784,7 +18804,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovRmImmMemnd => {
             // C7 /0 mod=00 [base],imm32 (6B)。imm は最下位32.
-            // FS 上書きでは FS_base + base に格納する.
+            // FS 上書きでは FS_base + base に格納する。
             match seg {
                 Some(base) if rex_w => sem::mov_rm64_imm_fs_memnd(b, base, rm(), imm32()),
                 Some(base) => sem::mov_rm32_imm_fs_memnd(b, base, rm(), imm32()),
@@ -18804,14 +18824,14 @@ fn dispatch<B: Backend>(
             sem::mov_m16_imm_memnd(b, rm(), imm)
         }
         Insn::MovRm16ImmMem8 => {
-            // 66 C7 43 5C 01 01 [RBX+0x5C],imm16 (40b+66)。hexdump 0x5c84f9 対応.
+            // 66 C7 43 5C 01 01 [RBX+0x5C],imm16 (40b+66)。hexdump 0x5c84f9 対応。
             // disp は (word>>16) 下位8、imm は最下位16 LE.
             let d8 = ((word >> 16) & 0xff) as u8 as i8;
             let imm = ((word & 0xffff) as u16).swap_bytes();
             sem::mov_m16_imm_mem8(b, rm(), d8, imm)
         }
         Insn::MovRm16ImmSibd => {
-            // 66 C7 44 24 11 53 00 SIB+disp8+imm16 (48b+66)。stat 0x5af402 対応.
+            // 66 C7 44 24 11 53 00 SIB+disp8+imm16 (48b+66)。stat 0x5af402 対応。
             // SIB は (word>>24) 下位8、disp は (word>>16) 下位8、imm は最下位16 LE.
             let sib_v = ((word >> 24) & 0xff) as u8;
             let d8 = ((word >> 16) & 0xff) as u8 as i8;
@@ -18851,7 +18871,7 @@ fn dispatch<B: Backend>(
             sem::mov_rm16_imm_mem32(b, base, disp, imm)
         }
         Insn::MovRm16ImmSib => {
-            // 66 C7 04 24 6C 6C SIB+imm16 (40b+66)。hexdump 0x5c82dd 対応.
+            // 66 C7 04 24 6C 6C SIB+imm16 (40b+66)。hexdump 0x5c82dd 対応。
             // SIB は (word>>16) 下位8、imm は最下位16 LE。no_index は [base].
             let sib_v = ((word >> 16) & 0xff) as u8;
             let imm = ((word & 0xffff) as u16).swap_bytes();
@@ -18866,7 +18886,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovRm16ImmRip => {
-            // 66 C7 05 + disp32 + imm16 (64b+66)。od 0x5ac863 対応.
+            // 66 C7 05 + disp32 + imm16 (64b+66)。od 0x5ac863 対応。
             // disp は (word>>16) 下位32 LE、imm は最下位16 LE.
             let disp = ((word >> 16) as u32).swap_bytes() as i32;
             let imm = ((word & 0xffff) as u16).swap_bytes();
@@ -18889,7 +18909,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovRmImmSibd32 => {
             // C7 SIB+disp32+imm32 (11B)。disp は下から2番目の32、imm は最下位32.
-            // no_index (idx=100) は base のみで扱う.
+            // no_index (idx=100) は base のみで扱う。
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             if no_index() {
                 if rex_w {
@@ -18905,7 +18925,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovRmImmSibabs => {
             // C7 SIB 直接番地+disp32+imm32 (11B, mod=00)。disp は下から2番目の32、imm は最下位32.
-            // SIB base=101 (直接番地)。idx=100 (no_index) 以外は sib_idx で扱う.
+            // SIB base=101 (直接番地)。idx=100 (no_index) 以外は sib_idx で扱う。
             let disp = ((word >> 32) as u32).swap_bytes() as i32;
             let disp_le = ((word >> 32) as u32).swap_bytes();
             if no_index() {
@@ -18929,7 +18949,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovRmImmSib => {
             // C7 /0 SIB mod=00 [base+index*scale]+imm32 (7B)。no_index は [base].
-            // FS 上書きでは FS_base + 実効アドレスに格納する.
+            // FS 上書きでは FS_base + 実効アドレスに格納する。
             if no_index() {
                 match seg {
                     Some(base) if rex_w => sem::mov_rm64_imm_fs_memnd(b, base, sib_base(), imm32()),
@@ -18939,7 +18959,7 @@ fn dispatch<B: Backend>(
                 }
             } else {
                 // FS+SIB-indexed は非対応のため暫定で Unimplemented とせず FS 無視で扱う?
-                // 既存の FS+SIB 暫定方針に合わせ、FS ありでも通常 SIB として扱う.
+                // 既存の FS+SIB 暫定方針に合わせ、FS ありでも通常 SIB として扱う。
                 if rex_w {
                     sem::mov_rm64_imm_sib(b, sib_base(), sib_idx(), sib_shift(), imm32())
                 } else {
@@ -19023,7 +19043,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmovbeMem8 => {
-            // 0F 46 mod=01 [base+disp8]。test 0x4d2874 対応.
+            // 0F 46 mod=01 [base+disp8]。test 0x4d2874 対応。
             if rex_w {
                 sem::cmovbe_r64_mem8(b, reg0f_as_gpr(), rm0f(), disp8())
             } else {
@@ -19142,7 +19162,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmovneM64 => {
-            // 0F 45 mod=10 [base+disp32]。grep 0x442f5f 対応.
+            // 0F 45 mod=10 [base+disp32]。grep 0x442f5f 対応。
             if rex_w {
                 sem::cmovne_r64_mem32(b, reg0f_as_gpr(), rm0f(), disp32())
             } else {
@@ -19224,7 +19244,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmovneRip => {
-            // CMOVNE r64/r32, m64/m32 [RIP+disp32] (0F 45 05 + disp32)。ln 0x5a9e44 対応.
+            // CMOVNE r64/r32, m64/m32 [RIP+disp32] (0F 45 05 + disp32)。ln 0x5a9e44 対応。
             if rex_w {
                 sem::cmovne_r64_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
             } else if is64 {
@@ -19234,7 +19254,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmovbeRip => {
-            // CMOVBE r64/r32, m64/m32 [RIP+disp32] (0F 46 05 + disp32)。sv 0x4512c9 対応.
+            // CMOVBE r64/r32, m64/m32 [RIP+disp32] (0F 46 05 + disp32)。sv 0x4512c9 対応。
             if rex_w {
                 sem::cmovbe_r64_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
             } else if is64 {
@@ -19368,9 +19388,9 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::ImulRSibd => {
-            // 0F AF SIB mod=01 [base+index*scale+disp8] (40b)。hexdump 0x5c8ca2 対応.
+            // 0F AF SIB mod=01 [base+index*scale+disp8] (40b)。hexdump 0x5c8ca2 対応。
             // no_index は base+disp8 のみ。SIB は (word>>8) 下位8、disp は最下位8.
-            // base は SIB 下位3 + REX.B。dst は reg0f フィールド.
+            // base は SIB 下位3 + REX.B。dst は reg0f フィールド。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let d8 = (word & 0xff) as u8 as i8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -19420,7 +19440,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::CmpxchgRRm => {
-            // 0F B1 /r reg-direct (dst=rm/mem役, src=reg)。RAX 暗黙.
+            // 0F B1 /r reg-direct (dst=rm/mem役, src=reg)。RAX 暗黙。
             if rex_w {
                 sem::cmpxchg_r64(b, rm0f(), reg0f_as_gpr())
             } else {
@@ -19563,7 +19583,7 @@ fn dispatch<B: Backend>(
         }
         Insn::CmpRmImm8Rip => {
             // 83 3D + disp32 + imm8: word = [83][3D][disp0..3][imm] (56ビット)。
-            // disp32 は (word>>8) の下位32を LE 復元する. imm は最下位.
+            // disp32 は (word>>8) の下位32を LE 復元する. imm は最下位。
             let disp_le = ((word >> 8) as u32).swap_bytes();
             let disp = disp_le as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -19577,7 +19597,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::OrRmImm8Rip => {
-            // 83 0D + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位.
+            // 83 0D + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位。
             let disp_le = ((word >> 8) as u32).swap_bytes();
             let disp = disp_le as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -19588,7 +19608,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::AndRmImm8Rip => {
-            // 83 25 + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位.
+            // 83 25 + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位。
             let disp_le = ((word >> 8) as u32).swap_bytes();
             let disp = disp_le as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -19599,7 +19619,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SubRmImm8Rip => {
-            // 83 2D + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位.
+            // 83 2D + disp32 + imm8 (56ビット)。disp は (word>>8) 下位32 LE、imm は最下位。
             let disp_le = ((word >> 8) as u32).swap_bytes();
             let disp = disp_le as i32;
             let imm = (word & 0xff) as u8 as i8;
@@ -19625,7 +19645,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovzxR32M16Memnd => {
-            // 0F B7 mod=00 [base]。ls -l 0x4824c4 対応.
+            // 0F B7 mod=00 [base]。ls -l 0x4824c4 対応。
             if rex_w {
                 sem::movzx_r64_m16_memnd(b, reg0f_as_gpr(), rm0f())
             } else {
@@ -19633,7 +19653,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovzxR32M16Sibd32 => {
-            // 0F B7 SIB mod=10。echo 0x4c05ba 対応.
+            // 0F B7 SIB mod=10。echo 0x4c05ba 対応。
             if sib0f_no_index() {
                 if rex_w {
                     sem::movzx_r64_m16_mem32(b, reg0f_as_gpr(), sib0f_base(), disp32())
@@ -19688,7 +19708,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovzxR32M16Rip => {
-            // 0F B7 05 + disp32 (mod=00 RIP)。dst は reg フィールド.
+            // 0F B7 05 + disp32 (mod=00 RIP)。dst は reg フィールド。
             if is64 {
                 sem::movzx_r32_m16_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
             } else {
@@ -19732,7 +19752,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovzxR32M8Rip => {
-            // 0F B6 05 + disp32 (mod=00 RIP)。dst は reg フィールド.
+            // 0F B6 05 + disp32 (mod=00 RIP)。dst は reg フィールド。
             if is64 {
                 sem::movzx_r32_m8_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
             } else {
@@ -19740,7 +19760,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovsxR32M8Rip => {
-            // 0F BE 05 + disp32 (mod=00 RIP)。dst は reg フィールド.
+            // 0F BE 05 + disp32 (mod=00 RIP)。dst は reg フィールド。
             if is64 {
                 sem::movsx_r32_m8_rip(b, reg0f_as_gpr(), eip as u64 + nbytes, disp32())
             } else {
@@ -19755,7 +19775,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovsxR32M8Memnd => {
-            // 0F BE mod=00 [base]。REX.W で64ビット符号拡張.
+            // 0F BE mod=00 [base]。REX.W で64ビット符号拡張。
             if rex_w {
                 sem::movsx_r64_m8_memnd(b, reg0f_as_gpr(), rm0f())
             } else {
@@ -19763,7 +19783,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovsxR32M8Mem32 => {
-            // 0F BE mod=10 [base+disp32]。echo 0x4c00d6 対応.
+            // 0F BE mod=10 [base+disp32]。echo 0x4c00d6 対応。
             if rex_w {
                 sem::movsx_r64_m8_mem32(b, reg0f_as_gpr(), rm0f(), disp32())
             } else {
@@ -19771,7 +19791,7 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::MovsxR32M8Mem8 => {
-            // 0F BE mod=01 [base+disp8]。REX.W で64ビット符号拡張.
+            // 0F BE mod=01 [base+disp8]。REX.W で64ビット符号拡張。
             if rex_w {
                 sem::movsx_r64_m8_mem8(b, reg0f_as_gpr(), rm0f(), disp8())
             } else {
@@ -19829,7 +19849,7 @@ fn dispatch<B: Backend>(
         }
         Insn::MovsxR32M8Sibd => {
             // 0F BE SIB mod=01 [base+index*scale+disp8] (40b)。no_index は [base+disp8].
-            // SIB は (word>>8) 下位8、disp は最下位8。REX.W で64ビット符号拡張.
+            // SIB は (word>>8) 下位8、disp は最下位8。REX.W で64ビット符号拡張。
             let sib_v = ((word >> 8) & 0xff) as u8;
             let d8 = (word & 0xff) as u8 as i8;
             let shift = ((sib_v >> 6) & 3) as u32;
@@ -20053,7 +20073,7 @@ fn dispatch<B: Backend>(
             sem::sete_m8_mem32(b, rm0f(), disp32())
         }
         Insn::SeteM8Mem8 => {
-            // 0F 94 mod=01 [base+disp8] (32b)。grep 0x442245 対応.
+            // 0F 94 mod=01 [base+disp8] (32b)。grep 0x442245 対応。
             sem::sete_m8_mem8(b, rm0f(), disp8())
         }
         Insn::SeteM8Rip => {
@@ -20066,15 +20086,15 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SetneM8Mem32 => {
-            // 0F 95 mod=10 [base+disp32] (56b)。grep 0x43ddc1 対応.
+            // 0F 95 mod=10 [base+disp32] (56b)。grep 0x43ddc1 対応。
             sem::setne_m8_mem32(b, rm0f(), disp32())
         }
         Insn::SetleM8Mem32 => {
-            // 0F 9E mod=10 [base+disp32] (56b)。grep 0x43e091 対応.
+            // 0F 9E mod=10 [base+disp32] (56b)。grep 0x43e091 対応。
             sem::setle_m8_mem32(b, rm0f(), disp32())
         }
         Insn::SetneM8Sibd => {
-            // 0F 95 SIB mod=01 [base+index*scale+disp8] (40b)。no_index は base のみ.
+            // 0F 95 SIB mod=01 [base+index*scale+disp8] (40b)。no_index は base のみ。
             if sib0f_no_index() {
                 sem::setne_m8_mem8(b, sib0f_base(), disp8())
             } else {
@@ -20082,8 +20102,8 @@ fn dispatch<B: Backend>(
             }
         }
         Insn::SeteM8Sibd => {
-            // 0F 94 SIB mod=01 [base+index*scale+disp8] (40b)。df 0x5a797e 対応.
-            // no_index は [base+disp8] として mem8 相当を呼ぶ.
+            // 0F 94 SIB mod=01 [base+index*scale+disp8] (40b)。df 0x5a797e 対応。
+            // no_index は [base+disp8] として mem8 相当を呼ぶ。
             if sib0f_no_index() {
                 sem::sete_m8_mem8(b, sib0f_base(), disp8())
             } else {
@@ -20259,7 +20279,7 @@ fn dispatch<B: Backend>(
     };
     if is64 && !rex_w {
         // 64ビットでの32ビット書き込みは上位をゼロ拡張する。
-        // REX.W の64ビット書き込みは full64 のため消さない.
+        // REX.W の64ビット書き込みは full64 のため消さない。
         // PUSH/POP は REX.W なしでも64ビットが既定のため消さない（0x5B 等）。
         let dst: Option<Gpr> = match insn {
             Insn::IncEax
@@ -20507,7 +20527,7 @@ fn dispatch<B: Backend>(
                 sem::clear_hi(b, d);
             }
         }
-        // 32ビット DIV/MUL/IMUL/IDIV のみゼロ拡張する。64ビット DIV (REX.W) は full64 のため消さない.
+        // 32ビット DIV/MUL/IMUL/IDIV のみゼロ拡張する。64ビット DIV (REX.W) は full64 のため消さない。
         if !rex_w
             && matches!(
                 insn,
@@ -20640,7 +20660,8 @@ fn run_image_x86_32_impl(
     use polyisa_guest_x86::sem::Gpr;
     use polyisa_mem::{PAGE_SIZE, Perms};
 
-    let ehdr = polyisa_loader::elf::parse_ehdr32(bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     if !ehdr.little {
         return Err("big-endian ELF は未対応".to_string());
     }
@@ -20649,11 +20670,11 @@ fn run_image_x86_32_impl(
     if ehdr.machine != EM_386 {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
     polyisa_loader::elf::load_segments(bytes, &phdrs, &mut env.backend.mem)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // ヒープの初期ブレークは像末尾（PT_LOAD の最大到達）。brk(0) の問い合わせに答える。
     let mut image_end = 0u64;
     for ph in &phdrs {
@@ -20681,7 +20702,7 @@ fn run_image_x86_32_impl(
         &[],
         &[(6, 0x1000), (32, VSYS_ADDR), (51, minsigstksz)],
     );
-    // スタックは 8MB 確保する (Linux既定と同等)。sub $0x1000,%rsp等の拡張でPageFaultにならないため.
+    // スタックは 8MB 確保する (Linux既定と同等)。sub $0x1000,%rsp等の拡張でPageFaultにならないため。
     const STACK_SIZE: u64 = 8 * 1024 * 1024;
     let base = top - STACK_SIZE;
     let end = top.next_multiple_of(PAGE_SIZE);
@@ -20693,12 +20714,12 @@ fn run_image_x86_32_impl(
             count,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(polyisa_mem::VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
-    // vsyscall スタブページ（int 0x80; ret）。ELF より後に写像して上書きされないようにする.
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
+    // vsyscall スタブページ（int 0x80; ret）。ELF より後に写像して上書きされないようにする。
     env.backend
         .mem
         .map(
@@ -20706,13 +20727,13 @@ fn run_image_x86_32_impl(
             1,
             Perms(Perms::R.0 | Perms::W.0 | Perms::X.0),
         )
-        .map_err(|e| format!("vsys map: {e:?}"))?;
+        .map_err(|e| format!("vsyscall ページの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(polyisa_mem::VirtAddr(VSYS_ADDR), &[0xCD, 0x80, 0xC3])
-        .map_err(|e| format!("vsys write: {e:?}"))?;
+        .map_err(|e| format!("vsyscall ページの書き込みに失敗: {e}"))?;
     env.backend.set(Gpr(4).state(), sp as u32);
-    // x87 制御ワードの初期値（丸め最近接の 0x037F）。FNSTCW/FLDCW で使う.
+    // x87 制御ワードの初期値（丸め最近接の 0x037F）。FNSTCW/FLDCW で使う。
     env.backend.set(polyisa_guest_x86::sem::fcw_ref(), 0x037F);
     env.backend
         .set(polyisa_guest_x86::sem::ftw_ref(), 0xffffu16);
@@ -20740,7 +20761,7 @@ fn run_image_x86_32_impl(
     env.backend
         .set(polyisa_guest_x86::sem::xcomp_perm_ref(), static_supp);
     install_cpuid(&mut env, features, ident);
-    match run_mode_ex(
+    crate::outcome_to_result(run_mode_ex(
         &mut env,
         ehdr.entry as u32,
         sys,
@@ -20748,13 +20769,7 @@ fn run_image_x86_32_impl(
         false,
         feats,
         params,
-    ) {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    ))
 }
 
 /// ELF ファイルを実行する。`run_elf` の x86 版である。
@@ -20768,14 +20783,14 @@ pub fn run_elf_x86_32_sel(
     argv: &[String],
     sel: Option<&polyisa_isadl::select::CpuSel>,
 ) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_32();
     run_image_x86_32_sel(&bytes, path, argv, &mut sys, sel)
 }
 
 /// ELF32 を実行し、終了コードと fd 1 の出力を返す。ホストの stdout には書かない。
 pub fn run_elf_x86_32_captured(path: &str, argv: &[String]) -> Result<(u64, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_32();
     let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     sys.capture_out = Some(std::rc::Rc::clone(&captured));
@@ -20916,14 +20931,14 @@ pub fn run_elf_x86_x32_sel(
     argv: &[String],
     sel: Option<&polyisa_isadl::select::CpuSel>,
 ) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_x32();
     run_image_x86_x32_sel(&bytes, path, argv, &mut sys, sel)
 }
 
 /// x32 の ELF を実行し、終了コードと fd 1 の出力を返す。ホストの stdout には書かない。
 pub fn run_elf_x86_x32_captured(path: &str, argv: &[String]) -> Result<(u64, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_x32();
     let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     sys.capture_out = Some(std::rc::Rc::clone(&captured));
@@ -20952,13 +20967,15 @@ fn run_image_x86_64_impl(
     use polyisa_mem::{PAGE_SIZE, Perms};
 
     if sys.is_x32() != x32 {
-        return Err("像の ABI とシステムコールハンドラが食い違う".to_string());
+        return Err("バイナリの ABI とシステムコールハンドラが一致しない".to_string());
     }
     // x32 は ELFCLASS32 + EM_X86_64。Ref: SRC-LINUX (7.3)。
     let ehdr = if x32 {
-        polyisa_loader::elf::parse_ehdr32(bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr32(bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     } else {
-        polyisa_loader::elf::parse_ehdr(bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr(bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     };
     if !ehdr.little {
         return Err("big-endian ELF は未対応".to_string());
@@ -20969,9 +20986,11 @@ fn run_image_x86_64_impl(
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
     let phdrs = if x32 {
-        polyisa_loader::elf::parse_phdrs32(bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?
+        polyisa_loader::elf::parse_phdrs32(bytes, &ehdr)
+            .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?
     } else {
-        polyisa_loader::elf::parse_phdrs(bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?
+        polyisa_loader::elf::parse_phdrs(bytes, &ehdr)
+            .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?
     };
     // GNU_PROPERTY_X86_* の要求を CPU モデルと突き合わせる。
     // 不足は拒否ではなく警告にとどめる（cpu-models.md の規約）。
@@ -20993,7 +21012,7 @@ fn run_image_x86_64_impl(
     };
     let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
     polyisa_loader::elf::load_segments_bias(bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // ヒープの初期ブレークは像末尾（PT_LOAD の最大到達）。brk(0) の問い合わせに答える。
     let mut image_end = 0u64;
     for ph in &phdrs {
@@ -21059,20 +21078,22 @@ fn run_image_x86_64_impl(
         let host = if root.is_empty() {
             gpath.clone()
         } else {
-            polyisa_os_linux::guest_path::resolve_guest_path(&root, "/", &gpath)
-                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?
+            polyisa_os_linux::guest_path::resolve_guest_path(&root, "/", &gpath).ok_or_else(
+                || format!("動的リンカ {gpath}: ゲストルート（--root）外を指している"),
+            )?
         };
-        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+        let ibytes =
+            std::fs::read(&host).map_err(|e| format!("動的リンカ {host} を読み込めない: {e}"))?;
         if !matches!(ibytes.get(4), Some(2)) {
-            return Err(format!("interp {host} は ELFCLASS64 ではない"));
+            return Err(format!("動的リンカ {host} は ELFCLASS64 ではない"));
         }
-        let iehdr =
-            polyisa_loader::elf::parse_ehdr(&ibytes).map_err(|e| format!("interp ehdr: {e:?}"))?;
+        let iehdr = polyisa_loader::elf::parse_ehdr(&ibytes)
+            .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
         if !iehdr.little || iehdr.machine != EM_X86_64 {
-            return Err(format!("interp {host} は x86-64 の ELF ではない"));
+            return Err(format!("動的リンカ {host} は x86-64 の ELF ではない"));
         }
         let iphdrs = polyisa_loader::elf::parse_phdrs(&ibytes, &iehdr)
-            .map_err(|e| format!("interp phdrs: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF プログラムヘッダ解析に失敗: {e}"))?;
         let imin = iphdrs
             .iter()
             .filter(|p| p.seg_type == 1)
@@ -21085,7 +21106,7 @@ fn run_image_x86_64_impl(
             0
         };
         polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
-            .map_err(|e| format!("interp load: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF セグメント配置に失敗: {e}"))?;
         (ibias + iehdr.entry, ibias)
     } else {
         (main_bias + ehdr.entry, 0)
@@ -21113,7 +21134,7 @@ fn run_image_x86_64_impl(
     } else {
         polyisa_os_linux::build_initial_stack(top, &arg_bytes, &env_bytes, &auxv)
     };
-    // スタックは 8MB 確保する (Linux既定と同等)。sub $0x1000,%rsp等の拡張でPageFaultにならないため.
+    // スタックは 8MB 確保する (Linux既定と同等)。sub $0x1000,%rsp等の拡張でPageFaultにならないため。
     const STACK_SIZE: u64 = 8 * 1024 * 1024;
     let base = top - STACK_SIZE;
     let end = top.next_multiple_of(PAGE_SIZE);
@@ -21125,18 +21146,18 @@ fn run_image_x86_64_impl(
             count,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(polyisa_mem::VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // x86-64 の vsyscall ページ。call で飛んでくる呼び出しを
     // `mov eax,nr; syscall; ret` スタブ経由で OS パーソナリティへ回す。
     // ELF より後に写像して上書きされないようにする（i386 と同じ規則）。
     polyisa_os_linux::x86::map_vsyscall_page(&mut env.backend.mem)
-        .map_err(|e| format!("vsys map: {e:?}"))?;
+        .map_err(|e| format!("vsyscall ページの写像に失敗: {e}"))?;
     polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), sp);
-    // x87 制御ワードの初期値（丸め最近接の 0x037F）。FNSTCW/FLDCW で使う.
+    // x87 制御ワードの初期値（丸め最近接の 0x037F）。FNSTCW/FLDCW で使う。
     env.backend.set(polyisa_guest_x86::sem::fcw_ref(), 0x037F);
     env.backend
         .set(polyisa_guest_x86::sem::ftw_ref(), 0xffffu16);
@@ -21479,13 +21500,7 @@ fn run_image_x86_64_impl(
             }
         }
     }
-    match out {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(out)
 }
 
 /// `PT_GNU_PROPERTY` の `GNU_PROPERTY_X86_*` が要求する機能を
@@ -21550,13 +21565,13 @@ fn check_gnu_properties(
                     }
                     rest &= !bit;
                     if !features.contains(name) {
-                        eprintln!("run: ELF は {label} で {name} を要求するが CPU モデルにない");
+                        eprintln!("警告: ELF は {label} で {name} を要求するが CPU モデルにない");
                     }
                 }
                 // bit0（X86）は常に立つ基本機能ビット。残りは未知ビットとして報告。
                 rest &= !1u64;
                 if rest != 0 {
-                    eprintln!("run: ELF は {label} で未対応の機能ビット {rest:#x} を要求する");
+                    eprintln!("警告: ELF は {label} で未対応の機能ビット {rest:#x} を要求する");
                 }
             }
             GNU_PROPERTY_X86_ISA_1_USED | GNU_PROPERTY_X86_ISA_1_NEEDED => {
@@ -21579,13 +21594,13 @@ fn check_gnu_properties(
                     for name in feats {
                         if !features.contains(*name) {
                             eprintln!(
-                                "run: ELF は {label} で {level} を要求するが CPU モデルに {name} がない"
+                                "警告: ELF は {label} で {level} を要求するが CPU モデルに {name} がない"
                             );
                         }
                     }
                 }
                 if rest != 0 {
-                    eprintln!("run: ELF は {label} で未対応の水準ビット {rest:#x} を要求する");
+                    eprintln!("警告: ELF は {label} で未対応の水準ビット {rest:#x} を要求する");
                 }
             }
             _ => {}
@@ -21628,10 +21643,10 @@ pub fn run_elf_x86_64_root_env(
 ) -> Result<u64, String> {
     let host = match root {
         Some(r) => polyisa_os_linux::guest_path::resolve_guest_path(r, "/", path)
-            .ok_or_else(|| format!("{path} が root 外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host).map_err(|e| format!("read {host}: {e}"))?;
+    let bytes = std::fs::read(&host).map_err(|e| format!("{host} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_64();
     if let Some(r) = root {
         sys.set_guest_root(r);
@@ -21699,10 +21714,10 @@ fn run_elf_x86_64_at_root(
 ) -> Result<(u64, Vec<u8>), String> {
     let host = match root {
         Some(r) => polyisa_os_linux::guest_path::resolve_guest_path(r, "/", path)
-            .ok_or_else(|| format!("{path} が root 外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host).map_err(|e| format!("read {host}: {e}"))?;
+    let bytes = std::fs::read(&host).map_err(|e| format!("{host} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_64();
     if let Some(r) = root {
         sys.set_guest_root(r);
@@ -22414,7 +22429,7 @@ pub fn run_elf_x86_64_captured_jit(
     argv: &[String],
     jit: &mut polyisa_jit::Jit,
 ) -> Result<(u64, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let mut sys = Linux::x86_64();
     let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     sys.capture_out = Some(std::rc::Rc::clone(&captured));
@@ -22733,7 +22748,7 @@ mod tests {
 
     #[test]
     fn fs_relative_mov_eax_memnd() {
-        // FS 上書き + 8B mod=00 [base] (MOV EAX,FS:[RAX]) を run する.
+        // FS 上書き + 8B mod=00 [base] (MOV EAX,FS:[RAX]) を run する。
         let mut sys = Linux::x86_64();
         let mut env = bare();
         env.backend.set(sem::fs_base_ref(), 0x1000);

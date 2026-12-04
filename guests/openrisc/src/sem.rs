@@ -14,7 +14,7 @@
 //!   l.rfe は未実装として止める。
 //! - l.ld/l.sd（ORBIS64）は宣言のみの機能で、実行時は未実装。
 //! Ref: SPEC-OPENRISC-1000 §5.3（ORBIS32）, §5.4（ORFPX32/64）,
-//! §5.5（ORFPX64A32）, §6（例外）.
+//! §5.5（ORFPX64A32）, §6（例外）。
 
 use polyisa_engine::interp::{InterpBackend, InterpExit};
 use polyisa_mem::{Access, AccessKind, Align, Endian};
@@ -466,7 +466,7 @@ fn fpcmp_d(b: &mut InterpBackend, a: u64, a2: u64, c: u64, c2: u64, cond: FpCond
 /// l.macu/l.msbu は符号なし桁溢れ（加算キャリー・減算ボロー）を
 /// SR[CY] へ「代入」する。桁溢れしないときは対応フラグが落ちる。
 /// Ref: SPEC-OPENRISC-1000 §5.3（l.mac/l.maci/l.macu/l.msb/l.msbu の
-/// 32-bit Implementation）.
+/// 32-bit Implementation）。
 fn mac_acc(b: &mut InterpBackend, prod: u64, sub: bool, signed: bool) {
     let acc = (get_u64(b, machi_ref()) << 32) | get_u64(b, maclo_ref());
     let (acc2, ov) = if signed {

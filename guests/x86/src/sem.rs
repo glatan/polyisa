@@ -1,12 +1,8 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! x86 最小の命令意味論。バックエンドに対して総称的に書く.
+//! x86 の命令意味論（レガシー経路）。`Backend` トレイトに対してジェネリックに記述する。
 //!
-//! 整数演算と SYSCALL/CPUID の最小形のみ持つ。EFLAGS の更新
-//! （遅延フラグは本格実装）、ModRM/SIB、セグメント、64ビット拡張、
-//! CPUID の機能導出は本格実装で足す。
-//!
-//! 出典は SPEC-X86-INTEL-SDM Combined v093 (2026-09-24) である。
+//! 出典は SPEC-X86-INTEL-SDM Combined v093（2026-09-24）である。
 //! Ref: SPEC-X86-INTEL-SDM (v093).
 
 use polyisa_mem::{Access, AccessKind, Align, Endian};
@@ -495,14 +491,14 @@ pub fn cmp_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// OR AL,imm8。OR 結果で 5 旗を更新する（CF=0、OF=0）.
+/// OR AL,imm8。OR 結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn or_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let x32 = read(b, Gpr(0));
     let x: B::V<W8> = b.trunc::<W32, W8>(x32);
     let y = b.konst::<W8>(imm);
     let v = b.or::<W8>(x, y);
-    // AL のみ書き換え、上位は保持.
+    // AL のみ書き換え、上位は保持。
     let mask = b.konst::<W32>(0xFFFF_FF00);
     let preserved = b.and::<W32>(x32, mask);
     let ext32 = b.zext::<W8, W32>(v);
@@ -512,12 +508,12 @@ pub fn or_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// AND AX,imm16 (66 25)。AX のみ書き換え、上位16ビットは保持. 5 旗を更新する.
+/// AND AX,imm16 (66 25)。AX のみ書き換え、上位16ビットは保持. 5 旗を更新する。
 pub fn and_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
     let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
     let v = b.and::<W16>(x, y);
-    // AX のみ書き換え、上位は保持.
+    // AX のみ書き換え、上位は保持。
     write16(b, Gpr(0), v);
     update_logic_flags(b, v);
     Ok(())
@@ -532,7 +528,7 @@ pub fn cmp_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// CMP r16,imm8 (66 83 /7 mod=11)。imm8 は符号拡張する。レジスタは変えない。iostat 0x4bea1d 対応.
+/// CMP r16,imm8 (66 83 /7 mod=11)。imm8 は符号拡張する。レジスタは変えない。iostat 0x4bea1d 対応。
 pub fn cmp_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
     let y = b.konst::<W16>(imm as i16 as u16);
     let x = read16(b, dst);
@@ -550,7 +546,7 @@ pub fn cmp_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r/m16,imm16 (66 81 /0 mod=11)。下位16ビットのみ書き換え、上位は保持. 6 旗を更新する.
+/// ADD r/m16,imm16 (66 81 /0 mod=11)。下位16ビットのみ書き換え、上位は保持. 6 旗を更新する。
 pub fn add_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
     let x = read16(b, dst);
@@ -560,7 +556,7 @@ pub fn add_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// AND r/m16,imm16 (66 81 /4 mod=11)。下位16ビットのみ書き換え、上位は保持. 5 旗を更新する.
+/// AND r/m16,imm16 (66 81 /4 mod=11)。下位16ビットのみ書き換え、上位は保持. 5 旗を更新する。
 pub fn and_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
     let x = read16(b, dst);
@@ -570,7 +566,7 @@ pub fn and_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// AND m16,imm16 [base] (66 81 /4 mod=00)。mim 0x458c3a 対応.
+/// AND m16,imm16 [base] (66 81 /4 mod=00)。mim 0x458c3a 対応。
 pub fn and_rm16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
@@ -582,7 +578,7 @@ pub fn and_rm16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B>
     Ok(())
 }
 
-/// TEST r/m32,r32。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst/src は変えない.
+/// TEST r/m32,r32。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst/src は変えない。
 pub fn test_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -591,7 +587,7 @@ pub fn test_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// TEST r/m64, r64 (REX.W)。AND 結果で 5 旗を更新する。dst は変えない.
+/// TEST r/m64, r64 (REX.W)。AND 結果で 5 旗を更新する。dst は変えない。
 pub fn test_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let y = read64(b, src);
@@ -600,7 +596,7 @@ pub fn test_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// TEST r32,m32 [base+disp8] (85 /r mod=01)。AND 結果で 5 旗を更新する.
+/// TEST r32,m32 [base+disp8] (85 /r mod=01)。AND 結果で 5 旗を更新する。
 pub fn test_r32_m32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -620,7 +616,7 @@ pub fn test_r64_m64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B>
     Ok(())
 }
 
-/// TEST r32,m32 [base+index*scale] (85 /r SIB mod=00)。awk 0x4a1c82 対応.
+/// TEST r32,m32 [base+index*scale] (85 /r SIB mod=00)。awk 0x4a1c82 対応。
 pub fn test_r32_m32_sib<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -636,7 +632,7 @@ pub fn test_r32_m32_sib<B: Backend>(
     Ok(())
 }
 
-/// TEST r32, [index*scale+disp32] (85 /r SIB mod=00 base=5)。lsattr 対応.
+/// TEST r32, [index*scale+disp32] (85 /r SIB mod=00 base=5)。lsattr 対応。
 pub fn test_r32_m32_sibabs<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -704,7 +700,7 @@ pub fn test_r64_m64_sib<B: Backend>(
     Ok(())
 }
 
-/// TEST r32,m32 [base] (85 /r mod=00)。find 0x5d17f7 対応.
+/// TEST r32,m32 [base] (85 /r mod=00)。find 0x5d17f7 対応。
 pub fn test_r32_m32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -724,7 +720,7 @@ pub fn test_r64_m64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -
     Ok(())
 }
 
-/// TEST r32,m32 [base+disp32] (85 /r mod=10)。grep 0x43d250 no_index 対応.
+/// TEST r32,m32 [base+disp32] (85 /r mod=10)。grep 0x43d250 no_index 対応。
 pub fn test_r32_m32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -734,7 +730,7 @@ pub fn test_r32_m32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32)
     Ok(())
 }
 
-/// TEST r64,m64 [base+disp32] (85 /r mod=10, REX.W)。grep 0x43d250 no_index 対応.
+/// TEST r64,m64 [base+disp32] (85 /r mod=10, REX.W)。grep 0x43d250 no_index 対応。
 pub fn test_r64_m64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -744,7 +740,7 @@ pub fn test_r64_m64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32)
     Ok(())
 }
 
-/// TEST r32,m32 [base+index*scale+disp8] (85 /r SIB mod=01)。dst は変えず 5 旗を更新.
+/// TEST r32,m32 [base+index*scale+disp8] (85 /r SIB mod=01)。dst は変えず 5 旗を更新。
 pub fn test_r32_m32_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -778,7 +774,7 @@ pub fn test_r64_m64_sibd<B: Backend>(
     Ok(())
 }
 
-/// TEST r32,m32 [base+index*scale+disp32] (85 /r SIB mod=10)。grep 0x43d250 対応.
+/// TEST r32,m32 [base+index*scale+disp32] (85 /r SIB mod=10)。grep 0x43d250 対応。
 pub fn test_r32_m32_sibd32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -795,7 +791,7 @@ pub fn test_r32_m32_sibd32<B: Backend>(
     Ok(())
 }
 
-/// TEST r64,m64 [base+index*scale+disp32] (85 /r SIB mod=10, REX.W)。grep 0x43d250 対応.
+/// TEST r64,m64 [base+index*scale+disp32] (85 /r SIB mod=10, REX.W)。grep 0x43d250 対応。
 pub fn test_r64_m64_sibd32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -812,7 +808,7 @@ pub fn test_r64_m64_sibd32<B: Backend>(
     Ok(())
 }
 
-/// NOT r/m32。ビット反転し、旗は変えない.
+/// NOT r/m32。ビット反転し、旗は変えない。
 pub fn not_rm32<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let v = b.not::<W32>(x);
@@ -820,7 +816,7 @@ pub fn not_rm32<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// NOT r/m64 (REX.W)。ビット反転し、旗は変えない.
+/// NOT r/m64 (REX.W)。ビット反転し、旗は変えない。
 pub fn not_rm64<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let v = b.not::<W64>(x);
@@ -828,7 +824,7 @@ pub fn not_rm64<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// NEG r/m32。0 - x を計算し、6 旗を更新する.
+/// NEG r/m32。0 - x を計算し、6 旗を更新する。
 pub fn neg_rm32<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let zero = b.konst::<W32>(0);
@@ -838,7 +834,7 @@ pub fn neg_rm32<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// NEG r/m64 (REX.W)。0 - x を計算し、6 旗を更新する.
+/// NEG r/m64 (REX.W)。0 - x を計算し、6 旗を更新する。
 pub fn neg_rm64<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let zero = b.konst::<W64>(0);
@@ -848,7 +844,7 @@ pub fn neg_rm64<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// TEST r/m32,imm32。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst は変えない.
+/// TEST r/m32,imm32。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst は変えない。
 pub fn test_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -857,7 +853,7 @@ pub fn test_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// TEST r/m64,imm32 (REX.W)。imm32 は符号拡張する。dst は変えない.
+/// TEST r/m64,imm32 (REX.W)。imm32 は符号拡張する。dst は変えない。
 pub fn test_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -866,7 +862,7 @@ pub fn test_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// TEST m32,imm32 [base] (F7 /0 mod=00)。tac 0x5b0ca8 対応.
+/// TEST m32,imm32 [base] (F7 /0 mod=00)。tac 0x5b0ca8 対応。
 pub fn test_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -886,7 +882,7 @@ pub fn test_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) 
     Ok(())
 }
 
-/// TEST m64,imm32 [base+disp8] (F7 /0 mod=01, REX.W)。imm32 は符号拡張する.
+/// TEST m64,imm32 [base+disp8] (F7 /0 mod=01, REX.W)。imm32 は符号拡張する。
 pub fn test_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -896,7 +892,7 @@ pub fn test_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) 
     Ok(())
 }
 
-/// TEST m64,imm32 [base] (F7 /0 mod=00, REX.W)。imm32 は符号拡張する.
+/// TEST m64,imm32 [base] (F7 /0 mod=00, REX.W)。imm32 は符号拡張する。
 pub fn test_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -906,7 +902,7 @@ pub fn test_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B
     Ok(())
 }
 
-/// TEST m32,imm32 [base+index*scale] (F7 /0 SIB mod=00)。i386 ls 0x80d11e0 対応.
+/// TEST m32,imm32 [base+index*scale] (F7 /0 SIB mod=00)。i386 ls 0x80d11e0 対応。
 pub fn test_rm32_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -922,7 +918,7 @@ pub fn test_rm32_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// TEST m64,imm32 [base+index*scale] (F7 /0 SIB mod=00, REX.W)。imm32 は符号拡張する.
+/// TEST m64,imm32 [base+index*scale] (F7 /0 SIB mod=00, REX.W)。imm32 は符号拡張する。
 pub fn test_rm64_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -938,7 +934,7 @@ pub fn test_rm64_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// TEST m32,imm32 [base+index*scale+disp8] (F7 /0 SIB mod=01)。i386 musl 0x80fe3a9 対応.
+/// TEST m32,imm32 [base+index*scale+disp8] (F7 /0 SIB mod=01)。i386 musl 0x80fe3a9 対応。
 pub fn test_rm32_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -955,7 +951,7 @@ pub fn test_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// TEST m64,imm32 [base+index*scale+disp8] (F7 /0 SIB mod=01, REX.W)。imm32 は符号拡張する.
+/// TEST m64,imm32 [base+index*scale+disp8] (F7 /0 SIB mod=01, REX.W)。imm32 は符号拡張する。
 pub fn test_rm64_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -998,8 +994,8 @@ pub(crate) fn read8<B: Backend>(b: &mut B, r: Gpr, high: bool) -> B::V<W8> {
     b.get(byte_ref(r, high))
 }
 
-/// TEST r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst は変えない.
-/// TEST AL,imm8。AND 結果で 5 旗を更新する.
+/// TEST r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）。dst は変えない。
+/// TEST AL,imm8。AND 結果で 5 旗を更新する。
 pub fn test_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
     let x32 = read(b, Gpr(0));
     let x: B::V<W8> = b.trunc::<W32, W8>(x32);
@@ -1009,7 +1005,7 @@ pub fn test_al_imm<B: Backend>(b: &mut B, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// TEST EAX,imm32。AND 結果で 5 旗を更新する.
+/// TEST EAX,imm32。AND 結果で 5 旗を更新する。
 pub fn test_eax_imm<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     let x = read(b, Gpr(0));
     let y = b.konst::<W32>(imm);
@@ -1027,7 +1023,7 @@ pub fn test_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// OR m32,imm8 RIP (83 0D)。32ビット OR し、5 旗を更新する.
+/// OR m32,imm8 RIP (83 0D)。32ビット OR し、5 旗を更新する。
 pub fn or_rm32_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i8) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -1051,7 +1047,7 @@ pub fn or_rm32_imm8_abs<B: Backend>(b: &mut B, addr32: u32, imm: i8) -> Flow<B> 
     Ok(())
 }
 
-/// AND m32,imm8 RIP (83 25)。32ビット AND し、5 旗を更新する.
+/// AND m32,imm8 RIP (83 25)。32ビット AND し、5 旗を更新する。
 pub fn and_rm32_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i8) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -1075,7 +1071,7 @@ pub fn and_rm32_imm8_abs<B: Backend>(b: &mut B, addr32: u32, imm: i8) -> Flow<B>
     Ok(())
 }
 
-/// SUB m32,imm8 RIP (83 2D)。32ビット SUB し、6 旗を更新する.
+/// SUB m32,imm8 RIP (83 2D)。32ビット SUB し、6 旗を更新する。
 pub fn sub_rm32_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i8) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -1099,7 +1095,7 @@ pub fn sub_rm32_imm8_abs<B: Backend>(b: &mut B, addr32: u32, imm: i8) -> Flow<B>
     Ok(())
 }
 
-/// TEST m8,imm8 RIP (F6 05)。8ビットを読んで AND し、5 旗を更新する.
+/// TEST m8,imm8 RIP (F6 05)。8ビットを読んで AND し、5 旗を更新する。
 pub fn test_m8_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -1156,7 +1152,7 @@ pub fn test_m8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -
     Ok(())
 }
 
-/// CMP [RIP+disp32], r8 (38 /r mod=00 rm=101)。grep 0x4aec6d 対応.
+/// CMP [RIP+disp32], r8 (38 /r mod=00 rm=101)。grep 0x4aec6d 対応。
 pub fn cmp_m8_r8_rip<B: Backend>(
     b: &mut B,
     next_rip: u64,
@@ -1186,7 +1182,7 @@ pub fn cmp_m8_r8_abs<B: Backend>(b: &mut B, addr32: u32, src: Gpr, high: bool) -
     Ok(())
 }
 
-/// CMPB m8,imm8 RIP (80 3D)。8ビットを読んで比較し、6 旗を更新する.
+/// CMPB m8,imm8 RIP (80 3D)。8ビットを読んで比較し、6 旗を更新する。
 pub fn cmp_rm8_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -1218,12 +1214,12 @@ pub fn test_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flo
     Ok(())
 }
 
-/// 8ビット GPR に書く。REX ありは低8ビット、REX なしの 4-7 は上位8ビット.
+/// 8ビット GPR に書く。REX ありは低8ビット、REX なしの 4-7 は上位8ビット。
 pub(crate) fn write8<B: Backend>(b: &mut B, r: Gpr, high: bool, v: B::V<W8>) {
     b.set(byte_ref(r, high), v);
 }
 
-/// AND r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）.
+/// AND r/m8,imm8。AND 結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn and_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow<B> {
     let x = read8(b, dst, high);
     let y = b.konst::<W8>(imm);
@@ -1233,7 +1229,7 @@ pub fn and_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow
     Ok(())
 }
 
-/// OR r/m8,imm8。OR 結果で 5 旗を更新する（CF=0、OF=0）.
+/// OR r/m8,imm8。OR 結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn or_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow<B> {
     let x = read8(b, dst, high);
     let y = b.konst::<W8>(imm);
@@ -1243,7 +1239,7 @@ pub fn or_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow<
     Ok(())
 }
 
-/// CMP r/m8,imm8。メモリを読まずレジスタを比較し、6 旗を更新する.
+/// CMP r/m8,imm8。メモリを読まずレジスタを比較し、6 旗を更新する。
 pub fn cmp_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let x = read8(b, dst, high);
@@ -1253,7 +1249,7 @@ pub fn cmp_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow
     Ok(())
 }
 
-/// XOR r/m8,imm8。XOR 結果で 5 旗を更新する（CF=0、OF=0）.
+/// XOR r/m8,imm8。XOR 結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn xor_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow<B> {
     let x = read8(b, dst, high);
     let y = b.konst::<W8>(imm);
@@ -1263,7 +1259,7 @@ pub fn xor_rm8_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8, high: bool) -> Flow
     Ok(())
 }
 
-/// MOV [disp32], r8 (88 /r SIB 直接番地、mod=00)。絶対番地へ8bit格納.
+/// MOV [disp32], r8 (88 /r SIB 直接番地、mod=00)。絶対番地へ8bit格納。
 pub fn mov_m8_r8_abs<B: Backend>(b: &mut B, src: Gpr, addr: u32, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let a = b.konst::<W64>(addr as u64);
@@ -1272,7 +1268,7 @@ pub fn mov_m8_r8_abs<B: Backend>(b: &mut B, src: Gpr, addr: u32, high: bool) -> 
     Ok(())
 }
 
-/// MOV FS:[disp32], r8 (88 /r SIB 直接番地、mod=00)。FS base へ8bit格納.
+/// MOV FS:[disp32], r8 (88 /r SIB 直接番地、mod=00)。FS base へ8bit格納。
 pub fn mov_m8_r8_fs_abs<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1289,7 +1285,7 @@ pub fn mov_m8_r8_fs_abs<B: Backend>(
     Ok(())
 }
 
-/// MOV [idx*scale+disp32], r8 (88 /r SIB 直接番地、索引あり)。8bit格納.
+/// MOV [idx*scale+disp32], r8 (88 /r SIB 直接番地、索引あり)。8bit格納。
 pub fn mov_m8_r8_sibabs<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1305,7 +1301,7 @@ pub fn mov_m8_r8_sibabs<B: Backend>(
     Ok(())
 }
 
-/// MOV [base], r8 (88 /r mod=00)。8bit格納.
+/// MOV [base], r8 (88 /r mod=00)。8bit格納。
 pub fn mov_m8_r8_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -1314,7 +1310,7 @@ pub fn mov_m8_r8_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr, high: bool) -
     Ok(())
 }
 
-/// MOV [base+index*scale], r8 (88 /r SIB mod=00)。8bit格納.
+/// MOV [base+index*scale], r8 (88 /r SIB mod=00)。8bit格納。
 pub fn mov_m8_r8_sib<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1330,7 +1326,7 @@ pub fn mov_m8_r8_sib<B: Backend>(
     Ok(())
 }
 
-/// MOV [base+disp8], r8 (88 /r mod=01)。8bit格納.
+/// MOV [base+disp8], r8 (88 /r mod=01)。8bit格納。
 pub fn mov_m8_r8_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -1339,7 +1335,7 @@ pub fn mov_m8_r8_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8, high
     Ok(())
 }
 
-/// MOV [base+disp32], r8 (88 /r mod=10)。8bit格納.
+/// MOV [base+disp32], r8 (88 /r mod=10)。8bit格納。
 pub fn mov_m8_r8_mem32<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1354,7 +1350,7 @@ pub fn mov_m8_r8_mem32<B: Backend>(
     Ok(())
 }
 
-/// MOV [base+index*scale+disp32], r8 (88 /r SIB mod=10)。8bit格納.
+/// MOV [base+index*scale+disp32], r8 (88 /r SIB mod=10)。8bit格納。
 pub fn mov_m8_r8_sibd32<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1371,7 +1367,7 @@ pub fn mov_m8_r8_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV [base+index*scale+disp8], r8 (88 /r SIB mod=01)。8bit格納.
+/// MOV [base+index*scale+disp8], r8 (88 /r SIB mod=01)。8bit格納。
 pub fn mov_m8_r8_sibd<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1388,7 +1384,7 @@ pub fn mov_m8_r8_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOV [RIP+disp32], r8 (88 /r RIP)。8bit格納.
+/// MOV [RIP+disp32], r8 (88 /r RIP)。8bit格納。
 pub fn mov_m8_r8_rip<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1405,7 +1401,7 @@ pub fn mov_m8_r8_rip<B: Backend>(
     Ok(())
 }
 
-/// TEST r/m8, r8 reg-direct (84 /r mod=11)。AND して5旗を更新、dstは変えない.
+/// TEST r/m8, r8 reg-direct (84 /r mod=11)。AND して5旗を更新、dstは変えない。
 pub fn test_r8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -1485,7 +1481,7 @@ pub fn test_m8_r8_mem32<B: Backend>(
     Ok(())
 }
 
-/// MOV r/m8, r8 reg-direct (88 /r mod=11)。8bit転送.
+/// MOV r/m8, r8 reg-direct (88 /r mod=11)。8bit転送。
 pub fn mov_r8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -1498,7 +1494,7 @@ pub fn mov_r8_r8<B: Backend>(
     Ok(())
 }
 
-/// SETcc 共通: take が真なら 1、偽なら 0 を dst (8bit) に書く.
+/// SETcc 共通: take が真なら 1、偽なら 0 を dst (8bit) に書く。
 fn setcc<B: Backend>(b: &mut B, dst: Gpr, high: bool, take: B::B) -> Flow<B> {
     use polyisa_sem::W8;
     let one = b.konst::<W8>(1);
@@ -1550,7 +1546,7 @@ pub fn sete_r8<B: Backend>(b: &mut B, dst: Gpr, high: bool) -> Flow<B> {
     setcc(b, dst, high, take)
 }
 
-/// SETE m8 [base+disp32] (0F 94 mod=10)。ZF=1 なら 1 を書く.
+/// SETE m8 [base+disp32] (0F 94 mod=10)。ZF=1 なら 1 を書く。
 pub fn sete_m8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -1562,7 +1558,7 @@ pub fn sete_m8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// SETE m8 [rip+disp32] (0F 94 mod=00 rm=101)。ZF=1 なら 1 を書く。旗は変えない.
+/// SETE m8 [rip+disp32] (0F 94 mod=00 rm=101)。ZF=1 なら 1 を書く。旗は変えない。
 pub fn sete_m8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -1613,7 +1609,7 @@ pub fn setle_m8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// SETE m8 [base+disp8] (0F 94 mod=01)。grep 0x442245 対応.
+/// SETE m8 [base+disp8] (0F 94 mod=01)。grep 0x442245 対応。
 pub fn sete_m8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -1625,7 +1621,7 @@ pub fn sete_m8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// SETNE m8 [base+disp8] (0F 95 mod=01)。ZF=0 なら 1 を書く.
+/// SETNE m8 [base+disp8] (0F 95 mod=01)。ZF=0 なら 1 を書く。
 pub fn setne_m8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -1643,7 +1639,7 @@ pub fn setne_m8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// SETNE m8 [base+disp32] (0F 95 mod=10)。grep 0x43ddc1 対応.
+/// SETNE m8 [base+disp32] (0F 95 mod=10)。grep 0x43ddc1 対応。
 pub fn setne_m8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -1661,7 +1657,7 @@ pub fn setne_m8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// SETNE m8 [base+index*scale+disp8] (0F 95 SIB mod=01)。ZF=0 なら 1 を書く.
+/// SETNE m8 [base+index*scale+disp8] (0F 95 SIB mod=01)。ZF=0 なら 1 を書く。
 pub fn setne_m8_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp: i8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
@@ -1679,7 +1675,7 @@ pub fn setne_m8_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, dis
     Ok(())
 }
 
-/// SETE m8 [base+index*scale+disp8] (0F 94 SIB mod=01)。df 0x5a797e 対応。ZF=1 なら 1 を書く.
+/// SETE m8 [base+index*scale+disp8] (0F 94 SIB mod=01)。df 0x5a797e 対応。ZF=1 なら 1 を書く。
 pub fn sete_m8_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp: i8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
@@ -1837,7 +1833,7 @@ pub fn setg_r8<B: Backend>(b: &mut B, dst: Gpr, high: bool) -> Flow<B> {
     setcc(b, dst, high, take)
 }
 
-/// MOV FS:[idx*scale+disp32], r8 (88 /r SIB 直接番地、索引あり)。FS base からの8bit格納.
+/// MOV FS:[idx*scale+disp32], r8 (88 /r SIB 直接番地、索引あり)。FS base からの8bit格納。
 pub fn mov_m8_r8_fs_sibabs<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -1856,7 +1852,7 @@ pub fn mov_m8_r8_fs_sibabs<B: Backend>(
     Ok(())
 }
 
-/// CMP r/m8,imm8 SIB+disp8 (80 /7 mod=01)。メモリを読んで比較する.
+/// CMP r/m8,imm8 SIB+disp8 (80 /7 mod=01)。メモリを読んで比較する。
 pub fn cmp_rm8_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -1874,7 +1870,7 @@ pub fn cmp_rm8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// CMP r/m8,imm8 SIB+disp32 (80 /7 mod=10)。stat 0x429875 対応.
+/// CMP r/m8,imm8 SIB+disp32 (80 /7 mod=10)。stat 0x429875 対応。
 pub fn cmp_rm8_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -1892,7 +1888,7 @@ pub fn cmp_rm8_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMP r/m8,imm8 [base+disp8] (80 /7 mod=01、SIBなし)。メモリを読んで比較する.
+/// CMP r/m8,imm8 [base+disp8] (80 /7 mod=01、SIBなし)。メモリを読んで比較する。
 pub fn cmp_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -1903,7 +1899,7 @@ pub fn cmp_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> 
     Ok(())
 }
 
-/// OR r/m8,imm8 [base+disp32] (80 /1 mod=10、SIBなし)。メモリを読んで OR し、書き戻す.
+/// OR r/m8,imm8 [base+disp32] (80 /1 mod=10、SIBなし)。メモリを読んで OR し、書き戻す。
 pub fn or_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -1951,7 +1947,7 @@ pub fn or_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> F
     Ok(())
 }
 
-/// XOR [base+disp8],imm8 (80 /6 mod=01, no_index)。8ビット XOR し、書き戻す。iostat 0x448a1f 対応.
+/// XOR [base+disp8],imm8 (80 /6 mod=01, no_index)。8ビット XOR し、書き戻す。iostat 0x448a1f 対応。
 pub fn xor_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -1963,7 +1959,7 @@ pub fn xor_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> 
     Ok(())
 }
 
-/// XOR m8,imm8 [base+disp32] (80 /6 mod=10)。i386 iostat 0x808b743 対応.
+/// XOR m8,imm8 [base+disp32] (80 /6 mod=10)。i386 iostat 0x808b743 対応。
 pub fn xor_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -1994,7 +1990,7 @@ pub fn xor_rm8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// ADD [base],imm8 (80 /0 SIB mod=00, no_index)。8ビット加算.
+/// ADD [base],imm8 (80 /0 SIB mod=00, no_index)。8ビット加算。
 pub fn add_rm8_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -2006,7 +2002,7 @@ pub fn add_rm8_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// ADD [base+index*scale],imm8 (80 /0 SIB mod=00)。8ビット加算.
+/// ADD [base+index*scale],imm8 (80 /0 SIB mod=00)。8ビット加算。
 pub fn add_rm8_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
@@ -2018,7 +2014,7 @@ pub fn add_rm8_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, i
     Ok(())
 }
 
-/// ADD [base+disp8],imm8 (80 /0 mod=01)。8ビット加算.
+/// ADD [base+disp8],imm8 (80 /0 mod=01)。8ビット加算。
 pub fn add_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -2030,7 +2026,7 @@ pub fn add_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> 
     Ok(())
 }
 
-/// ADD [base+index*scale+disp8],imm8 (80 /0 SIB mod=01)。i386 sha3sum 0x80f0868 対応.
+/// ADD [base+index*scale+disp8],imm8 (80 /0 SIB mod=01)。i386 sha3sum 0x80f0868 対応。
 pub fn add_rm8_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2092,7 +2088,7 @@ pub fn or_rm8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND r/m8,imm8 [base+disp32] (80 /4 mod=10)。8ビット AND し、書き戻す.
+/// AND r/m8,imm8 [base+disp32] (80 /4 mod=10)。8ビット AND し、書き戻す。
 pub fn and_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -2104,7 +2100,7 @@ pub fn and_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -
     Ok(())
 }
 
-/// AND r/m8,imm8 [base+disp8] (80 /4 mod=01)。grep 0x442d1d 対応.
+/// AND r/m8,imm8 [base+disp8] (80 /4 mod=01)。grep 0x442d1d 対応。
 pub fn and_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -2116,7 +2112,7 @@ pub fn and_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> 
     Ok(())
 }
 
-/// AND r/m8,imm8 SIB+disp8 (80 /4 SIB mod=01)。grep 0x434710 対応.
+/// AND r/m8,imm8 SIB+disp8 (80 /4 SIB mod=01)。grep 0x434710 対応。
 pub fn and_rm8_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2135,7 +2131,7 @@ pub fn and_rm8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND r/m8,imm8 SIB+disp32 (80 /4 SIB mod=10)。nologin 0x454247 対応.
+/// AND r/m8,imm8 SIB+disp32 (80 /4 SIB mod=10)。nologin 0x454247 対応。
 pub fn and_rm8_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2154,7 +2150,7 @@ pub fn and_rm8_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMP r/m8,imm8 [base+disp32] (80 /7 mod=10)。メモリを読んで比較する.
+/// CMP r/m8,imm8 [base+disp32] (80 /7 mod=10)。メモリを読んで比較する。
 pub fn cmp_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -2165,7 +2161,7 @@ pub fn cmp_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -
     Ok(())
 }
 
-/// MOV r/m8,imm8 [base+disp8] (C6 /0 mod=01、SIBなし)。メモリに1バイト書く.
+/// MOV r/m8,imm8 [base+disp8] (C6 /0 mod=01、SIBなし)。メモリに1バイト書く。
 pub fn mov_rm8_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -2183,7 +2179,7 @@ pub fn mov_rm8_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// MOV r/m8,imm8 [base+disp32] (C6 /0 mod=10、SIBなし)。メモリに1バイト書く.
+/// MOV r/m8,imm8 [base+disp32] (C6 /0 mod=10、SIBなし)。メモリに1バイト書く。
 pub fn mov_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr32(b, base, disp);
@@ -2192,7 +2188,7 @@ pub fn mov_rm8_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u8) -
     Ok(())
 }
 
-/// MOVB [base+index*scale+disp8],imm8 (C6 /0 SIB mod=01)。メモリに1バイト書く.
+/// MOVB [base+index*scale+disp8],imm8 (C6 /0 SIB mod=01)。メモリに1バイト書く。
 pub fn mov_rm8_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2208,7 +2204,7 @@ pub fn mov_rm8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOVB [base+index*scale+disp32],imm8 (C6 /0 SIB mod=10)。メモリに1バイト書く.
+/// MOVB [base+index*scale+disp32],imm8 (C6 /0 SIB mod=10)。メモリに1バイト書く。
 pub fn mov_rm8_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2224,7 +2220,7 @@ pub fn mov_rm8_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOVB [base+index*scale],imm8 (C6 /0 SIB mod=00)。メモリに1バイト書く.
+/// MOVB [base+index*scale],imm8 (C6 /0 SIB mod=00)。メモリに1バイト書く。
 pub fn mov_rm8_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
@@ -2256,7 +2252,7 @@ pub fn je<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JECXZ rel8 (E3)。ECX=0 なら eip+2+disp に飛ぶ。i386 vi 0x8109740 対応.
+/// JECXZ rel8 (E3)。ECX=0 なら eip+2+disp に飛ぶ。i386 vi 0x8109740 対応。
 pub fn jcxz32<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let x = read(b, Gpr(1));
     let zero = b.konst::<W32>(0);
@@ -2510,7 +2506,7 @@ pub fn nop<B: Backend>(_b: &mut B) -> Flow<B> {
     Ok(())
 }
 
-/// BSWAP r32。下位32ビットのバイト順を反転する。旗は変えない.
+/// BSWAP r32。下位32ビットのバイト順を反転する。旗は変えない。
 pub fn bswap_r32<B: Backend>(b: &mut B, rd: Gpr) -> Flow<B> {
     let x = read(b, rd);
     let mff = b.konst::<W32>(0xFF);
@@ -2541,7 +2537,7 @@ pub fn bswap_r32<B: Backend>(b: &mut B, rd: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// BSWAP r64 (REX.W)。64ビットのバイト順を反転する。旗は変えない.
+/// BSWAP r64 (REX.W)。64ビットのバイト順を反転する。旗は変えない。
 pub fn bswap_r64<B: Backend>(b: &mut B, rd: Gpr) -> Flow<B> {
     let x = read64(b, rd);
     let mut v = b.konst::<W64>(0);
@@ -2583,7 +2579,7 @@ pub fn inc_eax<B: Backend>(b: &mut B) -> Flow<B> {
 }
 
 /// DEC r32。32ビットで包む。CF 以外の 5 旗を更新する（CF は保存）。
-/// DEC r8 (FE /1 mod=11)。CF は残し、残りの演算旗を 8 ビットで更新する。dc 0x40efa1 対応.
+/// DEC r8 (FE /1 mod=11)。CF は残し、残りの演算旗を 8 ビットで更新する。dc 0x40efa1 対応。
 pub fn dec_r8<B: Backend>(b: &mut B, rd: Gpr, high: bool) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2621,7 +2617,7 @@ pub fn dec_m8_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// INC r8 (FE /0 mod=11)。CF は残し、残りの演算旗を 8 ビットで更新する.
+/// INC r8 (FE /0 mod=11)。CF は残し、残りの演算旗を 8 ビットで更新する。
 pub fn inc_r8<B: Backend>(b: &mut B, rd: Gpr, high: bool) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2639,7 +2635,7 @@ pub fn inc_r8<B: Backend>(b: &mut B, rd: Gpr, high: bool) -> Flow<B> {
     Ok(())
 }
 
-/// INC m8 [RIP+disp32] (FE /0 mod=00 rm=101)。nologin 0x45972a 対応.
+/// INC m8 [RIP+disp32] (FE /0 mod=00 rm=101)。nologin 0x45972a 対応。
 pub fn inc_m8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let cf_mask = b.konst::<W32>(FLAG_CF);
@@ -2661,7 +2657,7 @@ pub fn inc_m8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// INC m8 [disp32] (FE /0 mod=00 rm=101)。i386 絶対番地形。CF は残す.
+/// INC m8 [disp32] (FE /0 mod=00 rm=101)。i386 絶対番地形。CF は残す。
 pub fn inc_m8_abs<B: Backend>(b: &mut B, disp: u32) -> Flow<B> {
     use polyisa_sem::W8;
     let cf_mask = b.konst::<W32>(FLAG_CF);
@@ -2806,7 +2802,7 @@ pub fn inc_r16_sibd32<B: Backend>(
     Ok(())
 }
 
-/// INC m32 [base+index*scale+disp32] (FF /0 SIB mod=10)。CF は保存する.
+/// INC m32 [base+index*scale+disp32] (FF /0 SIB mod=10)。CF は保存する。
 pub fn inc_r32_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -2831,7 +2827,7 @@ pub fn inc_r32_sibd32<B: Backend>(
     Ok(())
 }
 
-/// INC m32 [base+index*scale] (FF /0 SIB mod=00)。CF 以外の 5 旗を更新する。sed 0x4ca2c7 対応.
+/// INC m32 [base+index*scale] (FF /0 SIB mod=00)。CF 以外の 5 旗を更新する。sed 0x4ca2c7 対応。
 pub fn inc_r32_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2869,7 +2865,7 @@ pub fn inc_r32_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp
     Ok(())
 }
 
-/// INC m32 [RIP+disp32] (FF /0 mod=00 rm=101)。sed 0x5bdcc0 対応.
+/// INC m32 [RIP+disp32] (FF /0 mod=00 rm=101)。sed 0x5bdcc0 対応。
 pub fn inc_r32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2890,7 +2886,7 @@ pub fn inc_r32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// INC m32 [disp32] 絶対番地 (FF /0 mod=00 rm=101、32ビット)。CF 以外の 5 旗を更新する.
+/// INC m32 [disp32] 絶対番地 (FF /0 mod=00 rm=101、32ビット)。CF 以外の 5 旗を更新する。
 pub fn inc_r32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2909,7 +2905,7 @@ pub fn inc_r32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// DEC m32 [RIP+disp32] (FF /1 mod=00 rm=101)。du -s 0x5a7fe7 対応.
+/// DEC m32 [RIP+disp32] (FF /1 mod=00 rm=101)。du -s 0x5a7fe7 対応。
 pub fn dec_r32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2930,7 +2926,7 @@ pub fn dec_r32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// DEC m32 [disp32] 絶対番地 (FF /1 mod=00 rm=101、32ビット)。CF 以外の 5 旗を更新する.
+/// DEC m32 [disp32] 絶対番地 (FF /1 mod=00 rm=101、32ビット)。CF 以外の 5 旗を更新する。
 pub fn dec_r32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -2987,7 +2983,7 @@ pub fn dec_r32_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// DEC m32 [base] (FF /1 SIB mod=00, no_index)。CF 以外の 5 旗を更新する.
+/// DEC m32 [base] (FF /1 SIB mod=00, no_index)。CF 以外の 5 旗を更新する。
 pub fn dec_r32_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -3006,7 +3002,7 @@ pub fn dec_r32_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// DEC m32 [base+index*scale] (FF /1 SIB mod=00)。xxd 0x4b2bee 対応.
+/// DEC m32 [base+index*scale] (FF /1 SIB mod=00)。xxd 0x4b2bee 対応。
 pub fn dec_r32_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let cf_mask = b.konst::<W32>(FLAG_CF);
     let all_flags = b.get(eflags_ref());
@@ -3288,7 +3284,7 @@ pub fn mov_mem_eax32<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i32) -> F
     Ok(())
 }
 
-/// MOV r64, [base] (mod=00, REX.W)。64ビットロード.
+/// MOV r64, [base] (mod=00, REX.W)。64ビットロード。
 pub fn mov_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -3296,7 +3292,7 @@ pub fn mov_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOV [base], r64 (mod=00, REX.W)。64ビットストア.
+/// MOV [base], r64 (mod=00, REX.W)。64ビットストア。
 pub fn mov_m64_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v: B::V<W64> = read64(b, src);
@@ -3472,7 +3468,7 @@ pub fn mov_eax_abs<B: Backend>(b: &mut B, dst: Gpr, addr: u32) -> Flow<B> {
     Ok(())
 }
 
-/// MOV r8, [disp32] 絶対番地 (A0 相当)。8bitロード.
+/// MOV r8, [disp32] 絶対番地 (A0 相当)。8bitロード。
 pub fn mov_r8_m8_abs<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, addr: u32) -> Flow<B> {
     use polyisa_sem::W8;
     let a = b.konst::<W64>(addr as u64);
@@ -3481,7 +3477,7 @@ pub fn mov_r8_m8_abs<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, addr: u32)
     Ok(())
 }
 
-/// MOV r32, FS:[disp32] (FS 上書き + SIB 直接番地)。FS base からの32bitロード.
+/// MOV r32, FS:[disp32] (FS 上書き + SIB 直接番地)。FS base からの32bitロード。
 pub fn mov_r32_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -3491,7 +3487,7 @@ pub fn mov_r32_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) 
     Ok(())
 }
 
-/// MOV r64, FS:[disp32] (FS 上書き + SIB 直接番地、REX.W)。FS base からの64bitロード.
+/// MOV r64, FS:[disp32] (FS 上書き + SIB 直接番地、REX.W)。FS base からの64bitロード。
 pub fn mov_r64_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -3509,7 +3505,7 @@ pub fn mov_abs_eax<B: Backend>(b: &mut B, src: Gpr, addr: u32) -> Flow<B> {
     Ok(())
 }
 
-/// MOV FS:[disp32], r32 (FS 上書き + SIB 直接番地ストア)。FS base へ32bit格納.
+/// MOV FS:[disp32], r32 (FS 上書き + SIB 直接番地ストア)。FS base へ32bit格納。
 pub fn mov_m32_fs_abs<B: Backend>(b: &mut B, src: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -3519,7 +3515,7 @@ pub fn mov_m32_fs_abs<B: Backend>(b: &mut B, src: Gpr, fs_base: u64, disp: i32) 
     Ok(())
 }
 
-/// MOV FS:[disp32], r64 (FS 上書き + SIB 直接番地ストア、REX.W)。FS base へ64bit格納.
+/// MOV FS:[disp32], r64 (FS 上書き + SIB 直接番地ストア、REX.W)。FS base へ64bit格納。
 pub fn mov_m64_fs_abs<B: Backend>(b: &mut B, src: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -3556,7 +3552,7 @@ pub fn and_eax<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// OR AX,imm16 (66 0D)。AX のみ書き換え、上位16ビットは保持. seq 0x4d74c9 対応.
+/// OR AX,imm16 (66 0D)。AX のみ書き換え、上位16ビットは保持. seq 0x4d74c9 対応。
 pub fn or_ax_imm16<B: Backend>(b: &mut B, imm: u16) -> Flow<B> {
     let x = read16(b, Gpr(0));
     let y = b.konst::<W16>(imm);
@@ -3742,7 +3738,7 @@ pub fn shr_rm32_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     Ok(())
 }
 
-/// SHR r/m8,imm8 (C0 /5 mod=11)。論理右シフトし、CF/OF/SZP を更新する.
+/// SHR r/m8,imm8 (C0 /5 mod=11)。論理右シフトし、CF/OF/SZP を更新する。
 pub fn shr_rm8_imm8<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, n: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let x = read8(b, dst, dst_high);
@@ -3779,7 +3775,7 @@ pub fn shr_rm8_imm8<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, n: u8) -> F
     Ok(())
 }
 
-/// SHR r/m64,imm8 (REX.W)。論理右シフトし、CF/OF/SZP を更新する.
+/// SHR r/m64,imm8 (REX.W)。論理右シフトし、CF/OF/SZP を更新する。
 pub fn shr_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let x = read64(b, dst);
     let count = b.konst::<W64>((n & 63) as u64);
@@ -3848,7 +3844,7 @@ pub fn shl_m8_1_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// SHL r/m64,imm8 (REX.W C1 /4)。論理左シフトし、CF/OF/SZP を更新する.
+/// SHL r/m64,imm8 (REX.W C1 /4)。論理左シフトし、CF/OF/SZP を更新する。
 pub fn shl_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let x = read64(b, dst);
     let count = b.konst::<W64>((n & 63) as u64);
@@ -3891,7 +3887,7 @@ pub fn shl_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     Ok(())
 }
 
-/// SAR r/m32,imm8。算術右シフトし、CF/OF/SZP を更新する.
+/// SAR r/m32,imm8。算術右シフトし、CF/OF/SZP を更新する。
 pub fn sar_rm32_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let x = read(b, dst);
     let count = b.konst::<W32>((n & 31) as u32);
@@ -3907,7 +3903,7 @@ pub fn sar_rm32_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let low = b.and::<W32>(shifted, one);
     let cf_take = b.cmp::<W32>(Cmp::Ne, low, zero);
     let cf = pick(b, cf_take, FLAG_CF);
-    // SAR の OF は count=1 で 0 (本格実装では詰める)。簡略化のため SHR と同じ OF 更新を使う.
+    // SAR の OF は count=1 で 0 (本格実装では詰める)。簡略化のため SHR と同じ OF 更新を使う。
     let n31 = b.konst::<W32>(31);
     let x_top = b.shr_l::<W32>(x, n31);
     let x31 = b.and::<W32>(x_top, one);
@@ -3958,7 +3954,7 @@ pub fn sar_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     Ok(())
 }
 
-/// SAR r/m32,CL (D1 /7)。CL 下位5ビットで算術右シフトし、CF/SZP を更新する.
+/// SAR r/m32,CL (D1 /7)。CL 下位5ビットで算術右シフトし、CF/SZP を更新する。
 pub fn sar_rm32_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let cl8 = read8(b, Gpr(1), false);
@@ -3989,7 +3985,7 @@ pub fn sar_rm32_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SAR r/m64,CL (REX.W + D1 /7)。CL 下位6ビットで算術右シフトし、CF/SZP を更新する.
+/// SAR r/m64,CL (REX.W + D1 /7)。CL 下位6ビットで算術右シフトし、CF/SZP を更新する。
 pub fn sar_rm64_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let cl8 = read8(b, Gpr(1), false);
@@ -4173,7 +4169,7 @@ pub fn cmp_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMP r/m16, r16 (66 39 /r mod=11)。下位16ビットを比較し 6 旗を更新する。レジスタは変えない。fgrep 0x401227 対応.
+/// CMP r/m16, r16 (66 39 /r mod=11)。下位16ビットを比較し 6 旗を更新する。レジスタは変えない。fgrep 0x401227 対応。
 pub fn cmp_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read16(b, dst);
     let y = read16(b, src);
@@ -4202,7 +4198,7 @@ pub fn cmp_rm64_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr) -> 
     Ok(())
 }
 
-/// CMP r/m32, r32 [base+disp8] (mod=01)。dstメモリとsrcレジスタを比較する.
+/// CMP r/m32, r32 [base+disp8] (mod=01)。dstメモリとsrcレジスタを比較する。
 pub fn cmp_rm32_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -4222,7 +4218,7 @@ pub fn cmp_rm64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr) -> Fl
     Ok(())
 }
 
-/// CMP m16, r16 [base+index*scale] (66 39 /r SIB mod=00)。gzip 0x4845a8 対応.
+/// CMP m16, r16 [base+index*scale] (66 39 /r SIB mod=00)。gzip 0x4845a8 対応。
 pub fn cmp_m16_r16_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -4239,7 +4235,7 @@ pub fn cmp_m16_r16_sib<B: Backend>(
     Ok(())
 }
 
-/// CMP m32, r32 [base+index*scale] (39 /r SIB mod=00)。paste 0x5ad26b 対応.
+/// CMP m32, r32 [base+index*scale] (39 /r SIB mod=00)。paste 0x5ad26b 対応。
 pub fn cmp_m32_r32_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -4350,7 +4346,7 @@ pub fn cmp_m16_r16_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B> 
     Ok(())
 }
 
-/// CMP r/m32, r32 [base] (mod=00)。dstメモリとsrcレジスタを比較する.
+/// CMP r/m32, r32 [base] (mod=00)。dstメモリとsrcレジスタを比較する。
 pub fn cmp_rm32_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -4370,7 +4366,7 @@ pub fn cmp_rm64_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMP r32, m32 [base] (3B /r mod=00)。reg - mem で6旗を更新.
+/// CMP r32, m32 [base] (3B /r mod=00)。reg - mem で6旗を更新。
 pub fn cmp_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -4590,7 +4586,7 @@ pub fn sub_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// XOR r16, r16 (66 31 /r mod=11)。下位 16 ビットだけ排他的論理和し、上位は残す。pgrep 0x44b572 対応.
+/// XOR r16, r16 (66 31 /r mod=11)。下位 16 ビットだけ排他的論理和し、上位は残す。pgrep 0x44b572 対応。
 pub fn xor_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read16(b, dst);
     let y = read16(b, src);
@@ -4666,7 +4662,7 @@ pub fn movsxd_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CWDE (0x98)。AX を符号拡張して EAX に置く.
+/// CWDE (0x98)。AX を符号拡張して EAX に置く。
 pub fn cwde<B: Backend>(b: &mut B) -> Flow<B> {
     use polyisa_sem::W16;
     let x = read16(b, Gpr(0));
@@ -4675,7 +4671,7 @@ pub fn cwde<B: Backend>(b: &mut B) -> Flow<B> {
     Ok(())
 }
 
-/// CDQE (REX.W + 0x98)。EAX を符号拡張して RAX に置く.
+/// CDQE (REX.W + 0x98)。EAX を符号拡張して RAX に置く。
 pub fn cdqe<B: Backend>(b: &mut B) -> Flow<B> {
     let x = read(b, Gpr(0));
     let v = b.sext::<W32, W64>(x);
@@ -4683,7 +4679,7 @@ pub fn cdqe<B: Backend>(b: &mut B) -> Flow<B> {
     Ok(())
 }
 
-/// CDQ (0x99)。EAX の符号で EDX を埋める。旗は変えない.
+/// CDQ (0x99)。EAX の符号で EDX を埋める。旗は変えない。
 pub fn cdq<B: Backend>(b: &mut B) -> Flow<B> {
     let x = read(b, Gpr(0));
     let n31 = b.konst::<W32>(31);
@@ -4696,7 +4692,7 @@ pub fn cdq<B: Backend>(b: &mut B) -> Flow<B> {
     Ok(())
 }
 
-/// CQO (REX.W + 0x99)。RAX の符号で RDX を埋める。旗は変えない.
+/// CQO (REX.W + 0x99)。RAX の符号で RDX を埋める。旗は変えない。
 pub fn cqo<B: Backend>(b: &mut B) -> Flow<B> {
     let x = read64(b, Gpr(0));
     let n63 = b.konst::<W64>(63);
@@ -4746,7 +4742,7 @@ pub fn add_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
     Ok(())
 }
 
-/// ADD m32, imm8 [base+disp8] (83 /0 mod=01)。imm8 は符号拡張する.
+/// ADD m32, imm8 [base+disp8] (83 /0 mod=01)。imm8 は符号拡張する。
 pub fn add_rm32_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -4908,7 +4904,7 @@ pub fn adc_m32_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) ->
     Ok(())
 }
 
-/// ADC m32, imm8 [base+index*scale+disp8] (83 /2 SIB mod=01)。i386 strings 0x806359d 対応.
+/// ADC m32, imm8 [base+index*scale+disp8] (83 /2 SIB mod=01)。i386 strings 0x806359d 対応。
 pub fn adc_m32_imm8_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -5427,7 +5423,7 @@ pub fn sbb_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
 }
 
 /// SUB r/m32, imm8。imm8 は符号拡張する。6 旗を更新する。
-/// ADC r/m32, r32。CF を足し込んで 6 旗を更新する.
+/// ADC r/m32, r32。CF を足し込んで 6 旗を更新する。
 pub fn adc_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -5443,7 +5439,7 @@ pub fn adc_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// ADC r/m64, r64 (REX.W)。CF を足し込んで 6 旗を更新する.
+/// ADC r/m64, r64 (REX.W)。CF を足し込んで 6 旗を更新する。
 pub fn adc_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let y = read64(b, src);
@@ -5460,7 +5456,7 @@ pub fn adc_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SBB r/m32, r32。CF を借りて 6 旗を更新する.
+/// SBB r/m32, r32。CF を借りて 6 旗を更新する。
 pub fn sbb_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -5476,7 +5472,7 @@ pub fn sbb_rm32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SBB r/m64, r64 (REX.W)。CF を借りて 6 旗を更新する.
+/// SBB r/m64, r64 (REX.W)。CF を借りて 6 旗を更新する。
 pub fn sbb_rm64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read64(b, dst);
     let y = read64(b, src);
@@ -5503,7 +5499,7 @@ pub fn sub_rm32_imm8<B: Backend>(b: &mut B, dst: Gpr, imm: i8) -> Flow<B> {
 }
 
 /// SUB r/m32, imm32。6 旗を更新する。
-/// ADC r/m32, imm32。CF を足し込んで 6 旗を更新する.
+/// ADC r/m32, imm32。CF を足し込んで 6 旗を更新する。
 pub fn adc_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5520,7 +5516,7 @@ pub fn adc_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// SBB r/m32, imm32。CF を借りて 6 旗を更新する.
+/// SBB r/m32, imm32。CF を借りて 6 旗を更新する。
 pub fn sbb_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5537,7 +5533,7 @@ pub fn sbb_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r/m32, imm32。6 旗を更新する.
+/// ADD r/m32, imm32。6 旗を更新する。
 pub fn add_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5547,7 +5543,7 @@ pub fn add_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r/m64, imm32 (REX.W)。imm32 は符号拡張し、6 旗を更新する.
+/// ADD r/m64, imm32 (REX.W)。imm32 は符号拡張し、6 旗を更新する。
 pub fn add_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -5568,7 +5564,7 @@ pub fn add_rm32_imm_disp8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) 
     Ok(())
 }
 
-/// ADD m64,imm32 [base+disp8] (81 /0 SIB mod=01、REX.W、index なし)。imm32 は符号拡張する.
+/// ADD m64,imm32 [base+disp8] (81 /0 SIB mod=01、REX.W、index なし)。imm32 は符号拡張する。
 pub fn add_rm64_imm_disp8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -5597,7 +5593,7 @@ pub fn add_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// ADD m64,imm32 [base+index*scale+disp8] (81 /0 SIB mod=01、REX.W)。imm32 は符号拡張する.
+/// ADD m64,imm32 [base+index*scale+disp8] (81 /0 SIB mod=01、REX.W)。imm32 は符号拡張する。
 pub fn add_rm64_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -5615,7 +5611,7 @@ pub fn add_rm64_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// OR r/m32, imm32。5 旗を更新する（CF=0、OF=0）.
+/// OR r/m32, imm32。5 旗を更新する（CF=0、OF=0）。
 pub fn or_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5625,8 +5621,8 @@ pub fn or_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// OR r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する.
-/// ADC r/m64, imm32 (REX.W + 81 /2)。imm32 は符号拡張し、CF を足す.
+/// OR r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する。
+/// ADC r/m64, imm32 (REX.W + 81 /2)。imm32 は符号拡張し、CF を足す。
 pub fn adc_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -5638,12 +5634,12 @@ pub fn adc_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let t = b.add::<W128>(t1, c128);
     let v: B::V<W64> = b.trunc::<W128, W64>(t);
     write64(b, dst, v);
-    // 旗は加算として更新（CF/OF の厳密化は本格実装で詰める）.
+    // 旗は加算として更新（CF/OF の厳密化は本格実装で詰める）。
     update_add_flags(b, x, y, v);
     Ok(())
 }
 
-/// SBB r/m64, imm32 (REX.W + 81 /3)。imm32 は符号拡張し、CF を借りる.
+/// SBB r/m64, imm32 (REX.W + 81 /3)。imm32 は符号拡張し、CF を借りる。
 pub fn sbb_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -5668,7 +5664,7 @@ pub fn or_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// AND r/m32, imm32。5 旗を更新する（CF=0、OF=0）.
+/// AND r/m32, imm32。5 旗を更新する（CF=0、OF=0）。
 pub fn and_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5678,7 +5674,7 @@ pub fn and_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// AND r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する.
+/// AND r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する。
 pub fn and_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -5688,7 +5684,7 @@ pub fn and_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// XOR r/m32, imm32。5 旗を更新する（CF=0、OF=0）.
+/// XOR r/m32, imm32。5 旗を更新する（CF=0、OF=0）。
 pub fn xor_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, dst);
     let y = b.konst::<W32>(imm);
@@ -5698,7 +5694,7 @@ pub fn xor_rm32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// XOR r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する.
+/// XOR r/m64, imm32 (REX.W)。imm32 は符号拡張し、5 旗を更新する。
 pub fn xor_rm64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, dst);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -5888,7 +5884,7 @@ pub fn sub_rm32_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -
     Ok(())
 }
 
-/// SUB m16, r16 [base+disp8] (66 29 /r mod=01)。16ビットだけ引き、隣のバイトは残す。lpq 0x4c3385 対応.
+/// SUB m16, r16 [base+disp8] (66 29 /r mod=01)。16ビットだけ引き、隣のバイトは残す。lpq 0x4c3385 対応。
 pub fn sub_m16_r16_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -6048,7 +6044,7 @@ pub fn cmp_rm64_imm8m8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -> F
     Ok(())
 }
 
-/// CMP r/m32, [base], imm8 (mod=00)。メモリ値を読んで比較する.
+/// CMP r/m32, [base], imm8 (mod=00)。メモリ値を読んで比較する。
 pub fn cmp_rm32_imm8_memnd<B: Backend>(b: &mut B, base: Gpr, imm: i8) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -6058,7 +6054,7 @@ pub fn cmp_rm32_imm8_memnd<B: Backend>(b: &mut B, base: Gpr, imm: i8) -> Flow<B>
     Ok(())
 }
 
-/// CMP m64,imm8 [base] (REX.W 83 /7 mod=00)。dst は変えず 6 旗を更新する.
+/// CMP m64,imm8 [base] (REX.W 83 /7 mod=00)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm64_imm8_memnd<B: Backend>(b: &mut B, base: Gpr, imm: i8) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -6119,7 +6115,7 @@ pub fn cmp_m16_imm8_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMP m16,imm8 [base+disp8] (66 83 /7 SIB mod=01, no_index)。メモリは変えない。rdev 0x4b3703 対応.
+/// CMP m16,imm8 [base+disp8] (66 83 /7 SIB mod=01, no_index)。メモリは変えない。rdev 0x4b3703 対応。
 pub fn cmp_m16_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -6278,7 +6274,7 @@ pub fn mul_rm32<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MUL RAX, r/m64 (REX.W F7 /4)。符号なし積の128ビットを RDX:RAX に置く.
+/// MUL RAX, r/m64 (REX.W F7 /4)。符号なし積の128ビットを RDX:RAX に置く。
 pub fn mul_rm64<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
     let x = read64(b, Gpr(0));
     let y = read64(b, rm);
@@ -6294,7 +6290,7 @@ pub fn mul_rm64<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MUL EAX, [base] (F7 /4 mod=00、32ビット)。SIB の index 欠落経路からも使う.
+/// MUL EAX, [base] (F7 /4 mod=00、32ビット)。SIB の index 欠落経路からも使う。
 pub fn mul_rm32_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -6362,8 +6358,8 @@ pub fn mul_rm64_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> F
     Ok(())
 }
 
-/// MUL EAX, [disp32] (F7 25、i386 直接番地)。符号なし積の64ビットを EDX:EAX に置く.
-/// i386 makemime 0x8103307 対応.
+/// MUL EAX, [disp32] (F7 25、i386 直接番地)。符号なし積の64ビットを EDX:EAX に置く。
+/// i386 makemime 0x8103307 対応。
 pub fn mul_rm32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     let addr = b.konst::<W64>(addr32 as u64);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -6399,7 +6395,7 @@ pub fn mul_rm32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> 
     Ok(())
 }
 
-/// MUL RAX, [RIP+disp32] (F7 25、REX.W)。符号なし積の128ビットを RDX:RAX に置く.
+/// MUL RAX, [RIP+disp32] (F7 25、REX.W)。符号なし積の128ビットを RDX:RAX に置く。
 pub fn mul_rm64_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -6418,13 +6414,13 @@ pub fn mul_rm64_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> 
     Ok(())
 }
 
-/// IMUL EAX, r/m32 (F7 /5)。符号付き積の64ビットを EDX:EAX に置く.
+/// IMUL EAX, r/m32 (F7 /5)。符号付き積の64ビットを EDX:EAX に置く。
 pub fn imul_rm32<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
     let y = read(b, rm);
     imul_rm32_v(b, y)
 }
 
-/// EAX に値を掛ける IMUL の共有部。EDX:EAX に64ビット積を置く.
+/// EAX に値を掛ける IMUL の共有部。EDX:EAX に64ビット積を置く。
 fn imul_rm32_v<B: Backend>(b: &mut B, y: B::V<W32>) -> Flow<B> {
     let x = read(b, Gpr(0));
     let x64 = b.sext::<W32, W64>(x);
@@ -6467,7 +6463,7 @@ pub fn imul_rm64_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, di
     imul_rm64_v(b, y)
 }
 
-/// RAX に値を掛ける IMUL の共有部。RDX:RAX に128ビット積を置く.
+/// RAX に値を掛ける IMUL の共有部。RDX:RAX に128ビット積を置く。
 fn imul_rm64_v<B: Backend>(b: &mut B, y: B::V<W64>) -> Flow<B> {
     let x = read64(b, Gpr(0));
     let x128 = b.sext::<W64, W128>(x);
@@ -6482,7 +6478,7 @@ fn imul_rm64_v<B: Backend>(b: &mut B, y: B::V<W64>) -> Flow<B> {
     Ok(())
 }
 
-/// IMUL RAX, r/m64 (REX.W F7 /5)。符号付き積の128ビットを RDX:RAX に置く.
+/// IMUL RAX, r/m64 (REX.W F7 /5)。符号付き積の128ビットを RDX:RAX に置く。
 pub fn imul_rm64<B: Backend>(b: &mut B, rm: Gpr) -> Flow<B> {
     let x = read64(b, Gpr(0));
     let y = read64(b, rm);
@@ -6550,7 +6546,7 @@ pub fn div_rm32<B: Backend>(b: &mut B, eip: u32, rm: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// DIV EAX, m32 [base+disp8] (F7 /6 mod=01)。EDX:EAX を符号なし除算する.
+/// DIV EAX, m32 [base+disp8] (F7 /6 mod=01)。EDX:EAX を符号なし除算する。
 pub fn div_rm32_mem8<B: Backend>(b: &mut B, eip: u32, base: Gpr, disp: i8) -> Flow<B> {
     let lo = read(b, Gpr(0));
     let hi = read(b, Gpr(2));
@@ -6577,7 +6573,7 @@ pub fn div_rm32_mem8<B: Backend>(b: &mut B, eip: u32, base: Gpr, disp: i8) -> Fl
     Ok(())
 }
 
-/// DIV EAX, m32 [base] (F7 /6 SIB mod=00, no_index)。EDX:EAX を符号なし除算する.
+/// DIV EAX, m32 [base] (F7 /6 SIB mod=00, no_index)。EDX:EAX を符号なし除算する。
 pub fn div_rm32_memnd<B: Backend>(b: &mut B, eip: u32, base: Gpr) -> Flow<B> {
     let lo = read(b, Gpr(0));
     let hi = read(b, Gpr(2));
@@ -6604,7 +6600,7 @@ pub fn div_rm32_memnd<B: Backend>(b: &mut B, eip: u32, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// DIV EAX, m32 [base+index*scale] (F7 /6 SIB mod=00)。xxd 0x473876 対応.
+/// DIV EAX, m32 [base+index*scale] (F7 /6 SIB mod=00)。xxd 0x473876 対応。
 pub fn div_rm32_sib<B: Backend>(b: &mut B, eip: u32, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let lo = read(b, Gpr(0));
     let hi = read(b, Gpr(2));
@@ -6631,7 +6627,7 @@ pub fn div_rm32_sib<B: Backend>(b: &mut B, eip: u32, base: Gpr, idx: Gpr, shift:
     Ok(())
 }
 
-/// DIV EAX, m32 [base+index*scale+disp8] (F7 /6 SIB mod=01)。EDX:EAX を符号なし除算する.
+/// DIV EAX, m32 [base+index*scale+disp8] (F7 /6 SIB mod=01)。EDX:EAX を符号なし除算する。
 pub fn div_rm32_sibd<B: Backend>(
     b: &mut B,
     eip: u32,
@@ -6667,7 +6663,7 @@ pub fn div_rm32_sibd<B: Backend>(
 
 /// IDIV EAX, ECX。EDX:EAX を符号付き除算し、商を EAX、剰余を EDX に置く。
 /// 0 除算と INT_MIN/(-1) の商あふれは DivZero で退出する。
-/// DIV r/m64 (REX.W + F7 /6)。RDX:RAX を符号なし除算し、商を RAX、剰余を RDX に置く.
+/// DIV r/m64 (REX.W + F7 /6)。RDX:RAX を符号なし除算し、商を RAX、剰余を RDX に置く。
 pub fn div_rm64<B: Backend>(b: &mut B, eip: u32, rm: Gpr) -> Flow<B> {
     let lo = read64(b, Gpr(0));
     let hi = read64(b, Gpr(2));
@@ -6733,7 +6729,7 @@ pub(crate) fn div0<B: Backend>(b: &mut B, eip: u32) -> B::Exit {
 }
 
 /// MOV r32, imm32。32ビットで包む。
-/// MOV r64, imm64。64ビットで包む.
+/// MOV r64, imm64。64ビットで包む。
 pub fn mov_r64_imm64<B: Backend>(b: &mut B, dst: Gpr, imm: u64) -> Flow<B> {
     let v = b.konst::<W64>(imm);
     write64(b, dst, v);
@@ -6931,7 +6927,7 @@ pub fn push_reg64<B: Backend>(b: &mut B, rs: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// PUSH m64 [base+disp8] (FF /6 SIB mod=01, no_index)。番地は減算前の RSP。seq 0x4d1a81 対応.
+/// PUSH m64 [base+disp8] (FF /6 SIB mod=01, no_index)。番地は減算前の RSP。seq 0x4d1a81 対応。
 pub fn push_m64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -7057,7 +7053,7 @@ pub fn push_m64_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> 
     Ok(())
 }
 
-/// PUSH m32 [disp32] 絶対番地 (FF /6 mod=00 rm=101、32ビット)。busybox 0x804c95c 対応.
+/// PUSH m32 [disp32] 絶対番地 (FF /6 mod=00 rm=101、32ビット)。busybox 0x804c95c 対応。
 pub fn push_m32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     let addr = b.konst::<W64>(addr32 as u64);
     let v: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -7070,7 +7066,7 @@ pub fn push_m32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// PUSH m32 [index*scale+disp32] (FF /6 SIB mod=00 base=直接番地、32ビット)。i386 ifconfig 対応.
+/// PUSH m32 [index*scale+disp32] (FF /6 SIB mod=00 base=直接番地、32ビット)。i386 ifconfig 対応。
 pub fn push_m32_sibabs<B: Backend>(b: &mut B, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let v: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -7514,7 +7510,7 @@ pub fn movd_xmm_gpr32<B: Backend>(b: &mut B, dst: Xmm, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOVD xmm, m32 (mod=10 RBP+disp32)。32ビットを読んで上位96を消す.
+/// MOVD xmm, m32 (mod=10 RBP+disp32)。32ビットを読んで上位96を消す。
 pub fn movd_xmm_m32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let v32: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -7607,7 +7603,7 @@ pub fn pshufd<B: Backend>(b: &mut B, dst: Xmm, src: Xmm, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// PXOR xmm1, xmm2。128ビット XOR する.
+/// PXOR xmm1, xmm2。128ビット XOR する。
 pub fn pxor_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -7616,7 +7612,7 @@ pub fn pxor_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// PAND xmm1, xmm2。128ビット AND する.
+/// PAND xmm1, xmm2。128ビット AND する。
 pub fn pand_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -7651,7 +7647,7 @@ pub fn punpcklqdq<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// MOVQ m64,xmm RIP (66 0F D6)。XMM 下位64を [RIP+disp] に格納する.
+/// MOVQ m64,xmm RIP (66 0F D6)。XMM 下位64を [RIP+disp] に格納する。
 pub fn movq_m64_xmm_rip<B: Backend>(b: &mut B, src: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -7671,7 +7667,7 @@ pub fn movq_m64_xmm_abs<B: Backend>(b: &mut B, src: Xmm, addr32: u32) -> Flow<B>
     Ok(())
 }
 
-/// MOVQ xmm,m64 RIP (F3 0F 7E)。[RIP+disp] の64ビットを XMM 下位に移し、上位64を消す.
+/// MOVQ xmm,m64 RIP (F3 0F 7E)。[RIP+disp] の64ビットを XMM 下位に移し、上位64を消す。
 pub fn movq_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -7682,7 +7678,7 @@ pub fn movq_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i3
     Ok(())
 }
 
-/// MOVQ xmm,[base+disp8] (F3 0F 7E /r mod=01)。64ビットを XMM 下位に移し、上位64を消す.
+/// MOVQ xmm,[base+disp8] (F3 0F 7E /r mod=01)。64ビットを XMM 下位に移し、上位64を消す。
 pub fn movq_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -7691,7 +7687,7 @@ pub fn movq_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -
     Ok(())
 }
 
-/// MOVHPS xmm,[base+disp8] (0F 16 /r mod=01)。64ビットを XMM 上位に移し、下位64は保持する.
+/// MOVHPS xmm,[base+disp8] (0F 16 /r mod=01)。64ビットを XMM 上位に移し、下位64は保持する。
 pub fn movhps_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -7706,7 +7702,7 @@ pub fn movhps_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8)
     Ok(())
 }
 
-/// MOVLPD xmm,[base] (66 0F 12 /r mod=00)。64ビットを XMM 下位に移し、上位64は保持する.
+/// MOVLPD xmm,[base] (66 0F 12 /r mod=00)。64ビットを XMM 下位に移し、上位64は保持する。
 pub fn movlpd_xmm_m64_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -7729,7 +7725,7 @@ pub fn movq_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B>
     Ok(())
 }
 
-/// PUNPCKLDQ xmm1, xmm2。下位2ダブルワードずつを交互に挿す.
+/// PUNPCKLDQ xmm1, xmm2。下位2ダブルワードずつを交互に挿す。
 pub fn punpckldq<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -7809,7 +7805,7 @@ pub fn movups_store_mem32<B: Backend>(b: &mut B, src: Xmm, base: Gpr, disp: i32)
     Ok(())
 }
 
-/// MOVAPS [base+disp32], xmm (0F 29 mod=10)。MOVUPS と等価のため意味論を共有する.
+/// MOVAPS [base+disp32], xmm (0F 29 mod=10)。MOVUPS と等価のため意味論を共有する。
 pub fn movaps_store_mem32<B: Backend>(b: &mut B, src: Xmm, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let v: B::V<W128> = b.get(xmm_ref(src));
@@ -7939,7 +7935,7 @@ pub fn movups_store_rip<B: Backend>(b: &mut B, src: Xmm, next_rip: u64, disp: i3
     Ok(())
 }
 
-/// MOVSD 共通: 下位64を v64 で置き換え、上位64は保持する.
+/// MOVSD 共通: 下位64を v64 で置き換え、上位64は保持する。
 fn movsd_merge<B: Backend>(b: &mut B, dst: Xmm, v64: B::V<W64>) -> Flow<B> {
     let cur: B::V<W128> = b.get(xmm_ref(dst));
     let hi_shift = b.konst::<W128>(64);
@@ -7951,21 +7947,21 @@ fn movsd_merge<B: Backend>(b: &mut B, dst: Xmm, v64: B::V<W64>) -> Flow<B> {
     Ok(())
 }
 
-/// MOVSD xmm,xmm (F2 0F 10/11 reg-direct)。下位64のみ転送し上位64は保持する.
+/// MOVSD xmm,xmm (F2 0F 10/11 reg-direct)。下位64のみ転送し上位64は保持する。
 pub fn movsd_xmm_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let s128: B::V<W128> = b.get(xmm_ref(src));
     let s64: B::V<W64> = b.trunc::<W128, W64>(s128);
     movsd_merge(b, dst, s64)
 }
 
-/// MOVSD xmm,m64 [base] (F2 0F 10 mod=00)。下位64のみ転送し上位64は保持する.
+/// MOVSD xmm,m64 [base] (F2 0F 10 mod=00)。下位64のみ転送し上位64は保持する。
 pub fn movsd_load_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
     movsd_merge(b, dst, v64)
 }
 
-/// MOVSD m64,xmm [base] (F2 0F 11 mod=00)。下位64のみ格納する.
+/// MOVSD m64,xmm [base] (F2 0F 11 mod=00)。下位64のみ格納する。
 pub fn movsd_store_memnd<B: Backend>(b: &mut B, src: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v128: B::V<W128> = b.get(xmm_ref(src));
@@ -8147,7 +8143,7 @@ pub fn mov_rm16_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u16)
     Ok(())
 }
 
-/// MOV m16,imm16 [base+disp8] (66 C7 /0 mod=01)。stat 0x5af402 対応.
+/// MOV m16,imm16 [base+disp8] (66 C7 /0 mod=01)。stat 0x5af402 対応。
 pub fn mov_m16_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -8156,7 +8152,7 @@ pub fn mov_m16_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u16) ->
     Ok(())
 }
 
-/// MOV m16,imm16 [RIP+disp32] (66 C7 05 + disp32 + imm16)。od 0x5ac863 対応.
+/// MOV m16,imm16 [RIP+disp32] (66 C7 05 + disp32 + imm16)。od 0x5ac863 対応。
 pub fn mov_rm16_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -8176,7 +8172,7 @@ pub fn mov_rm16_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u16) -> Flow<B>
     Ok(())
 }
 
-/// MOV m16,imm16 [base+index*scale+disp8] (66 C7 /0 SIB mod=01)。stat 0x5af402 対応.
+/// MOV m16,imm16 [base+index*scale+disp8] (66 C7 /0 SIB mod=01)。stat 0x5af402 対応。
 pub fn mov_m16_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -8192,7 +8188,7 @@ pub fn mov_m16_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOV m16,imm16 [base+index*scale+disp32] (66 C7 /0 SIB mod=10)。gzip 0x485910 対応.
+/// MOV m16,imm16 [base+index*scale+disp32] (66 C7 /0 SIB mod=10)。gzip 0x485910 対応。
 pub fn mov_m16_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -8208,7 +8204,7 @@ pub fn mov_m16_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV m16,imm16 [base] (66 C7 /0 SIB mod=00 no_index)。hexdump 0x5c82dd 対応.
+/// MOV m16,imm16 [base] (66 C7 /0 SIB mod=00 no_index)。hexdump 0x5c82dd 対応。
 pub fn mov_m16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
@@ -8217,7 +8213,7 @@ pub fn mov_m16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B> 
     Ok(())
 }
 
-/// MOV m16,imm16 [base+index*scale] (66 C7 /0 SIB mod=00)。hexdump 0x5c82dd 索引対応.
+/// MOV m16,imm16 [base+index*scale] (66 C7 /0 SIB mod=00)。hexdump 0x5c82dd 索引対応。
 pub fn mov_m16_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -8239,7 +8235,7 @@ pub fn mov_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// MOV m32,imm32 [base+disp8] (C7 /0 mod=01)。32bit格納.
+/// MOV m32,imm32 [base+disp8] (C7 /0 mod=01)。32bit格納。
 pub fn mov_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v = b.konst::<W32>(imm);
@@ -8247,7 +8243,7 @@ pub fn mov_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -
     Ok(())
 }
 
-/// MOV m64,imm32 [base+disp8] (C7 /0 mod=01, REX.W)。imm32 は符号拡張する.
+/// MOV m64,imm32 [base+disp8] (C7 /0 mod=01, REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v = b.konst::<W64>(imm as i32 as u64);
@@ -8255,7 +8251,7 @@ pub fn mov_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -
     Ok(())
 }
 
-/// MOV m32,imm32 [base] (C7 /0 mod=00)。32bit格納.
+/// MOV m32,imm32 [base] (C7 /0 mod=00)。32bit格納。
 pub fn mov_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let v = b.konst::<W32>(imm);
@@ -8263,7 +8259,7 @@ pub fn mov_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// MOV m64,imm32 [base] (C7 /0 mod=00, REX.W)。imm32 は符号拡張する.
+/// MOV m64,imm32 [base] (C7 /0 mod=00, REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let v = b.konst::<W64>(imm as i32 as u64);
@@ -8271,7 +8267,7 @@ pub fn mov_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// MOV m32,imm32 FS:[base+disp8] (FS + C7 mod=01)。FS base からの32bit格納.
+/// MOV m32,imm32 FS:[base+disp8] (FS + C7 mod=01)。FS base からの32bit格納。
 pub fn mov_rm32_imm_fs_mem8<B: Backend>(
     b: &mut B,
     fs_base: u64,
@@ -8287,7 +8283,7 @@ pub fn mov_rm32_imm_fs_mem8<B: Backend>(
     Ok(())
 }
 
-/// MOV m64,imm32 FS:[base+disp8] (FS + C7 mod=01, REX.W)。FS base からの64bit格納.
+/// MOV m64,imm32 FS:[base+disp8] (FS + C7 mod=01, REX.W)。FS base からの64bit格納。
 pub fn mov_rm64_imm_fs_mem8<B: Backend>(
     b: &mut B,
     fs_base: u64,
@@ -8303,7 +8299,7 @@ pub fn mov_rm64_imm_fs_mem8<B: Backend>(
     Ok(())
 }
 
-/// MOV m32,imm32 FS:[base] (FS + C7 mod=00)。FS base からの32bit格納.
+/// MOV m32,imm32 FS:[base] (FS + C7 mod=00)。FS base からの32bit格納。
 pub fn mov_rm32_imm_fs_memnd<B: Backend>(b: &mut B, fs_base: u64, base: Gpr, imm: u32) -> Flow<B> {
     let f = b.konst::<W64>(fs_base);
     let r = read64(b, base);
@@ -8313,7 +8309,7 @@ pub fn mov_rm32_imm_fs_memnd<B: Backend>(b: &mut B, fs_base: u64, base: Gpr, imm
     Ok(())
 }
 
-/// MOV m64,imm32 FS:[base] (FS + C7 mod=00, REX.W)。FS base からの64bit格納.
+/// MOV m64,imm32 FS:[base] (FS + C7 mod=00, REX.W)。FS base からの64bit格納。
 pub fn mov_rm64_imm_fs_memnd<B: Backend>(b: &mut B, fs_base: u64, base: Gpr, imm: u32) -> Flow<B> {
     let f = b.konst::<W64>(fs_base);
     let r = read64(b, base);
@@ -8323,7 +8319,7 @@ pub fn mov_rm64_imm_fs_memnd<B: Backend>(b: &mut B, fs_base: u64, base: Gpr, imm
     Ok(())
 }
 
-/// MOV m32, imm32 FS:[disp32] (FS 上書き + C7 SIB 直接番地)。FS base へ32bit格納.
+/// MOV m32, imm32 FS:[disp32] (FS 上書き + C7 SIB 直接番地)。FS base へ32bit格納。
 pub fn mov_rm32_imm_fs_abs<B: Backend>(b: &mut B, fs_base: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -8333,7 +8329,7 @@ pub fn mov_rm32_imm_fs_abs<B: Backend>(b: &mut B, fs_base: u64, disp: i32, imm: 
     Ok(())
 }
 
-/// MOV m64, imm32 FS:[disp32] (FS 上書き + C7 SIB 直接番地、REX.W)。imm32 は符号拡張する.
+/// MOV m64, imm32 FS:[disp32] (FS 上書き + C7 SIB 直接番地、REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_fs_abs<B: Backend>(b: &mut B, fs_base: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -8351,7 +8347,7 @@ pub fn mov_rm64_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// CMOVB r32, r/m32。CF=1 なら src を dst に移す.
+/// CMOVB r32, r/m32。CF=1 なら src を dst に移す。
 pub fn cmovb_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_cf(b);
     let srcv = read(b, src);
@@ -8361,7 +8357,7 @@ pub fn cmovb_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNE r32, r/m32。ZF=0 なら src を dst に移す.
+/// CMOVNE r32, r/m32。ZF=0 なら src を dst に移す。
 pub fn cmovne_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zf = read_zf(b);
     let zero = b.konst::<W32>(0);
@@ -8375,7 +8371,7 @@ pub fn cmovne_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVE r32, r/m32。ZF=1 なら src を dst に移す.
+/// CMOVE r32, r/m32。ZF=1 なら src を dst に移す。
 pub fn cmove_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_zf(b);
     let srcv = read(b, src);
@@ -8385,7 +8381,7 @@ pub fn cmove_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNS r32, r/m32。SF=0 なら src を dst に移す.
+/// CMOVNS r32, r/m32。SF=0 なら src を dst に移す。
 pub fn cmovns_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = {
         let sf = read_sf(b);
@@ -8401,7 +8397,7 @@ pub fn cmovns_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVBE r32, r/m32。CF=1 または ZF=1 なら src を dst に移す.
+/// CMOVBE r32, r/m32。CF=1 または ZF=1 なら src を dst に移す。
 pub fn cmovbe_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let cf = cf_num(b);
     let zf = zf_num(b);
@@ -8415,7 +8411,7 @@ pub fn cmovbe_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVBE r32, m32 [base]。CF=1 または ZF=1 なら mem32 を dst に移す.
+/// CMOVBE r32, m32 [base]。CF=1 または ZF=1 なら mem32 を dst に移す。
 pub fn cmovbe_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8430,7 +8426,7 @@ pub fn cmovbe_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVBE r64, m64 [base]。CF=1 または ZF=1 なら mem64 を dst に移す.
+/// CMOVBE r64, m64 [base]。CF=1 または ZF=1 なら mem64 を dst に移す。
 pub fn cmovbe_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8445,7 +8441,7 @@ pub fn cmovbe_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVBE r32, m32 [base+disp8]。CF=1 または ZF=1 なら mem32 を dst に移す.
+/// CMOVBE r32, m32 [base+disp8]。CF=1 または ZF=1 なら mem32 を dst に移す。
 pub fn cmovbe_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8460,7 +8456,7 @@ pub fn cmovbe_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVBE r64, r/m64。CF=1 または ZF=1 なら src を dst に移す（REX.W）.
+/// CMOVBE r64, r/m64。CF=1 または ZF=1 なら src を dst に移す（REX.W）。
 pub fn cmovbe_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let cf = cf_num(b);
     let zf = zf_num(b);
@@ -8474,7 +8470,7 @@ pub fn cmovbe_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVBE r64, m64 [base+disp8]。CF=1 または ZF=1 なら mem64 を dst に移す.
+/// CMOVBE r64, m64 [base+disp8]。CF=1 または ZF=1 なら mem64 を dst に移す。
 pub fn cmovbe_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8499,7 +8495,7 @@ pub fn cmovbe_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     cmovbe_r32_mem8(b, dst, base, disp)
 }
 
-/// CMOVA r32, r/m32。CF=0 かつ ZF=0 なら src を dst に移す.
+/// CMOVA r32, r/m32。CF=0 かつ ZF=0 なら src を dst に移す。
 pub fn cmova_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let cf = cf_num(b);
     let zf = zf_num(b);
@@ -8513,7 +8509,7 @@ pub fn cmova_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVA r64, r/m64。CF=0 かつ ZF=0 なら src を dst に移す（REX.W）.
+/// CMOVA r64, r/m64。CF=0 かつ ZF=0 なら src を dst に移す（REX.W）。
 pub fn cmova_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let cf = cf_num(b);
     let zf = zf_num(b);
@@ -8527,7 +8523,7 @@ pub fn cmova_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVAE r32, r/m32。CF=0 なら src を dst に移す.
+/// CMOVAE r32, r/m32。CF=0 なら src を dst に移す。
 pub fn cmovae_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = {
         let cf = read_cf(b);
@@ -8543,7 +8539,7 @@ pub fn cmovae_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVAE r64, r/m64。CF=0 なら src を dst に移す（REX.W）.
+/// CMOVAE r64, r/m64。CF=0 なら src を dst に移す（REX.W）。
 pub fn cmovae_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = {
         let cf = read_cf(b);
@@ -8559,7 +8555,7 @@ pub fn cmovae_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVAE r64, m64 [base+disp8] (mod=01, REX.W)。CF=0 なら mem64 を dst に移す.
+/// CMOVAE r64, m64 [base+disp8] (mod=01, REX.W)。CF=0 なら mem64 を dst に移す。
 pub fn cmovae_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8576,7 +8572,7 @@ pub fn cmovae_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVAE r32, m32 [base+disp8] (mod=01)。CF=0 なら mem32 を dst に移す.
+/// CMOVAE r32, m32 [base+disp8] (mod=01)。CF=0 なら mem32 を dst に移す。
 pub fn cmovae_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8593,7 +8589,7 @@ pub fn cmovae_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVE r64, m64 (RBP+disp32)。ZF=1 なら mem64 を dst に移す.
+/// CMOVE r64, m64 (RBP+disp32)。ZF=1 なら mem64 を dst に移す。
 pub fn cmove_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8604,7 +8600,7 @@ pub fn cmove_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) ->
     Ok(())
 }
 
-/// CMOVNE r64, m64 (RBP+disp32)。grep 0x442f5f 対応。ZF=0 なら mem64 を dst に移す.
+/// CMOVNE r64, m64 (RBP+disp32)。grep 0x442f5f 対応。ZF=0 なら mem64 を dst に移す。
 pub fn cmovne_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8619,7 +8615,7 @@ pub fn cmovne_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -
     Ok(())
 }
 
-/// CMOVNE r64, m64 [base+disp8]。ZF=0 なら mem64 を dst に移す。ed 0x4b5cd8 対応.
+/// CMOVNE r64, m64 [base+disp8]。ZF=0 なら mem64 を dst に移す。ed 0x4b5cd8 対応。
 pub fn cmovne_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8634,7 +8630,7 @@ pub fn cmovne_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVNE r32, m32 [base+disp8]。ZF=0 なら mem32 を dst に移す.
+/// CMOVNE r32, m32 [base+disp8]。ZF=0 なら mem32 を dst に移す。
 pub fn cmovne_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8649,7 +8645,7 @@ pub fn cmovne_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVNE r32, m32 (RBP+disp32)。ZF=0 なら mem32 を dst に移す.
+/// CMOVNE r32, m32 (RBP+disp32)。ZF=0 なら mem32 を dst に移す。
 pub fn cmovne_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8664,7 +8660,7 @@ pub fn cmovne_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -
     Ok(())
 }
 
-/// CMOVNE r64, m64 SIB+disp8 (no_index)。ZF=0 なら mem64 を dst に移す.
+/// CMOVNE r64, m64 SIB+disp8 (no_index)。ZF=0 なら mem64 を dst に移す。
 pub fn cmovne_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8679,7 +8675,7 @@ pub fn cmovne_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVNE r32, m32 SIB+disp8 (no_index)。ZF=0 なら mem32 を dst に移す.
+/// CMOVNE r32, m32 SIB+disp8 (no_index)。ZF=0 なら mem32 を dst に移す。
 pub fn cmovne_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8694,7 +8690,7 @@ pub fn cmovne_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVNE r32, m32 SIB+disp32 (no_index)。free 0x44801c 対応.
+/// CMOVNE r32, m32 SIB+disp32 (no_index)。free 0x44801c 対応。
 pub fn cmovne_r32_sibd32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8710,7 +8706,7 @@ pub fn cmovne_r32_sibd32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) 
     Ok(())
 }
 
-/// CMOVNE r64, m64 SIB+disp32 (no_index)。ZF=0 なら mem64 を dst に移す.
+/// CMOVNE r64, m64 SIB+disp32 (no_index)。ZF=0 なら mem64 を dst に移す。
 pub fn cmovne_r64_sibd32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8725,7 +8721,7 @@ pub fn cmovne_r64_sibd32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) 
     Ok(())
 }
 
-/// CMOVE r64, m64 SIB+disp8 (no_index)。ZF=1 なら mem64 を dst に移す.
+/// CMOVE r64, m64 SIB+disp8 (no_index)。ZF=1 なら mem64 を dst に移す。
 pub fn cmove_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8736,7 +8732,7 @@ pub fn cmove_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> F
     Ok(())
 }
 
-/// CMOVE r32, m32 SIB+disp8 (no_index)。ZF=1 なら mem32 を dst に移す.
+/// CMOVE r32, m32 SIB+disp8 (no_index)。ZF=1 なら mem32 を dst に移す。
 pub fn cmove_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8747,7 +8743,7 @@ pub fn cmove_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> F
     Ok(())
 }
 
-/// CMOVE r32, m32 (RBP+disp32)。ZF=1 なら mem32 を dst に移す.
+/// CMOVE r32, m32 (RBP+disp32)。ZF=1 なら mem32 を dst に移す。
 pub fn cmove_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8758,7 +8754,7 @@ pub fn cmove_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) ->
     Ok(())
 }
 
-/// CMOVAE r32, m32 [base+disp32] (mod=10)。CF=0 なら mem32 を dst に移す.
+/// CMOVAE r32, m32 [base+disp32] (mod=10)。CF=0 なら mem32 を dst に移す。
 pub fn cmovae_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8775,7 +8771,7 @@ pub fn cmovae_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -
     Ok(())
 }
 
-/// CMOVAE r64, m64 [base+disp32] (mod=10, REX.W)。CF=0 なら mem64 を dst に移す.
+/// CMOVAE r64, m64 [base+disp32] (mod=10, REX.W)。CF=0 なら mem64 を dst に移す。
 pub fn cmovae_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8792,7 +8788,7 @@ pub fn cmovae_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -
     Ok(())
 }
 
-/// IMUL r32, r/m32, imm32。符号付き積の下位32ビットを dst に置く.
+/// IMUL r32, r/m32, imm32。符号付き積の下位32ビットを dst に置く。
 pub fn imul_r32_imm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, imm: u32) -> Flow<B> {
     let x = read(b, src);
     let y = b.konst::<W32>(imm);
@@ -8804,7 +8800,7 @@ pub fn imul_r32_imm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, imm: u32) -> Flow
     Ok(())
 }
 
-/// IMUL r32, m32, imm32 SIB+disp8 (no_index)。積の下位32ビットを dst に置く.
+/// IMUL r32, m32, imm32 SIB+disp8 (no_index)。積の下位32ビットを dst に置く。
 pub fn imul_r32_imm_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -8823,7 +8819,7 @@ pub fn imul_r32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// IMUL r32, [base], imm32 (69 /r SIB mod=00、index なし)。積の下位32ビットを dst に置く.
+/// IMUL r32, [base], imm32 (69 /r SIB mod=00、index なし)。積の下位32ビットを dst に置く。
 pub fn imul_r32_imm_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -8836,7 +8832,7 @@ pub fn imul_r32_imm_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: u32) 
     Ok(())
 }
 
-/// IMUL r64, [base], imm32 (69 /r SIB mod=00、index なし, REX.W)。imm32 は符号拡張する。dd 0x4067c3 対応.
+/// IMUL r64, [base], imm32 (69 /r SIB mod=00、index なし, REX.W)。imm32 は符号拡張する。dd 0x4067c3 対応。
 pub fn imul_r64_imm_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -8869,7 +8865,7 @@ pub fn imul_r32_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, [base+index*scale], imm32 (69 /r SIB mod=00, REX.W)。imm32 は符号拡張する.
+/// IMUL r64, [base+index*scale], imm32 (69 /r SIB mod=00, REX.W)。imm32 は符号拡張する。
 pub fn imul_r64_imm_sib<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -8889,7 +8885,7 @@ pub fn imul_r64_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// IMUL r32, [base+disp8], imm32 (69 /r mod=01)。積の下位32ビットを dst に置く。ifplugd 0x4264b0 対応.
+/// IMUL r32, [base+disp8], imm32 (69 /r mod=01)。積の下位32ビットを dst に置く。ifplugd 0x4264b0 対応。
 pub fn imul_r32_imm_mem8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -8908,7 +8904,7 @@ pub fn imul_r32_imm_mem8<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, [base+disp8], imm32 (REX.W)。imm32 は符号拡張する.
+/// IMUL r64, [base+disp8], imm32 (REX.W)。imm32 は符号拡張する。
 pub fn imul_r64_imm_mem8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -8927,7 +8923,7 @@ pub fn imul_r64_imm_mem8<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, m64, imm32 SIB+disp8 (no_index, REX.W)。imm32 は符号拡張する。mktemp 0x4d85cf 対応.
+/// IMUL r64, m64, imm32 SIB+disp8 (no_index, REX.W)。imm32 は符号拡張する。mktemp 0x4d85cf 対応。
 pub fn imul_r64_imm_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -8946,7 +8942,7 @@ pub fn imul_r64_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, r/m64, imm32 (REX.W)。imm32 は符号拡張する.
+/// IMUL r64, r/m64, imm32 (REX.W)。imm32 は符号拡張する。
 pub fn imul_r64_imm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, imm: u32) -> Flow<B> {
     let x = read64(b, src);
     let y = b.konst::<W64>(imm as i32 as u64);
@@ -9013,7 +9009,7 @@ pub fn imul_r32_imm_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32, imm: u32) 
     Ok(())
 }
 
-/// IMUL r32, m32, imm8 RIP (6B /r ib)。m32 と imm8 (符号拡張) の符号付き積の下位32ビットを dst に置く.
+/// IMUL r32, m32, imm8 RIP (6B /r ib)。m32 と imm8 (符号拡張) の符号付き積の下位32ビットを dst に置く。
 pub fn imul_r32_imm8_rip<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -9047,7 +9043,7 @@ pub fn imul_r32_imm8_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32, imm: i8) 
     Ok(())
 }
 
-/// IMUL r64, m64, imm8 RIP (REX.W + 6B /r ib)。m64 と imm8 (符号拡張) の符号付き積の下位64ビットを dst に置く.
+/// IMUL r64, m64, imm8 RIP (REX.W + 6B /r ib)。m64 と imm8 (符号拡張) の符号付き積の下位64ビットを dst に置く。
 pub fn imul_r64_imm8_rip<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -9068,7 +9064,7 @@ pub fn imul_r64_imm8_rip<B: Backend>(
     Ok(())
 }
 
-/// CMOVNS r64, r/m64。SF=0 なら src を dst に移す（REX.W）.
+/// CMOVNS r64, r/m64。SF=0 なら src を dst に移す（REX.W）。
 pub fn cmovns_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = {
         let sf = read_sf(b);
@@ -9084,7 +9080,7 @@ pub fn cmovns_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVE r64, r/m64。ZF=1 なら src を dst に移す（REX.W）.
+/// CMOVE r64, r/m64。ZF=1 なら src を dst に移す（REX.W）。
 pub fn cmove_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_zf(b);
     let srcv = read64(b, src);
@@ -9094,7 +9090,7 @@ pub fn cmove_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNE r64, r/m64。ZF=0 なら src を dst に移す（REX.W）.
+/// CMOVNE r64, r/m64。ZF=0 なら src を dst に移す（REX.W）。
 pub fn cmovne_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zf = read_zf(b);
     let zero = b.konst::<W32>(0);
@@ -9118,7 +9114,7 @@ pub fn cmovb_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMP [RIP+disp32], imm8 (64ビット)。メモリ値を読んで比較する.
+/// CMP [RIP+disp32], imm8 (64ビット)。メモリ値を読んで比較する。
 pub fn cmp_rm32_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i8) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -9130,7 +9126,7 @@ pub fn cmp_rm32_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i
     Ok(())
 }
 
-/// ADD r32, [RIP+disp32]。32ビットで包み、6旗を更新する.
+/// ADD r32, [RIP+disp32]。32ビットで包み、6旗を更新する。
 pub fn add_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -9143,7 +9139,7 @@ pub fn add_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     Ok(())
 }
 
-/// ADD r64, [RIP+disp32] (REX.W)。64ビットで包み、6旗を更新する.
+/// ADD r64, [RIP+disp32] (REX.W)。64ビットで包み、6旗を更新する。
 pub fn add_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -9156,7 +9152,7 @@ pub fn add_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     Ok(())
 }
 
-/// ADD r32, [base] (mod=00)。32ビットで包み、6旗を更新する.
+/// ADD r32, [base] (mod=00)。32ビットで包み、6旗を更新する。
 /// ADD r16, [base] (66 03 /r mod=00)。gzip 0x4847b9 の addw (%rcx), %ax。上位は残す。
 pub fn add_r16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
@@ -9169,7 +9165,7 @@ pub fn add_r16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r16, [base+disp8] (66 03 /r mod=01)。i386 gzip 0x80c381f 対応.
+/// ADD r16, [base+disp8] (66 03 /r mod=01)。i386 gzip 0x80c381f 対応。
 pub fn add_r16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -9191,7 +9187,7 @@ pub fn add_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r64, [base] (mod=00, REX.W)。64ビットで包み、6旗を更新する.
+/// ADD r64, [base] (mod=00, REX.W)。64ビットで包み、6旗を更新する。
 pub fn add_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -9224,7 +9220,7 @@ pub fn add_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// ADD r32, m32 SIB+disp8 (no_index)。dst に mem32 を足す.
+/// ADD r32, m32 SIB+disp8 (no_index)。dst に mem32 を足す。
 pub fn add_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -9235,7 +9231,7 @@ pub fn add_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// ADD r64, m64 SIB+disp8 (no_index, REX.W)。dst に mem64 を足す.
+/// ADD r64, m64 SIB+disp8 (no_index, REX.W)。dst に mem64 を足す。
 pub fn add_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -9246,7 +9242,7 @@ pub fn add_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// ADD r32, m32 [base+index*scale+disp8] (03 /r SIB mod=01)。sha1sum 0x5cab68 対応.
+/// ADD r32, m32 [base+index*scale+disp8] (03 /r SIB mod=01)。sha1sum 0x5cab68 対応。
 pub fn add_r32_sibd_indexed<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -9363,7 +9359,7 @@ pub fn add_m64_r64_abs<B: Backend>(b: &mut B, disp: i32, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// ADD m32,r32 [base+index*scale] (01 /r SIB mod=00)。sort 0x4d2c0d 対応.
+/// ADD m32,r32 [base+index*scale] (01 /r SIB mod=00)。sort 0x4d2c0d 対応。
 pub fn add_m32_r32_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -9516,7 +9512,7 @@ pub fn add_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     Ok(())
 }
 
-/// SUB r32, [base+index*scale] (2B /r SIB mod=00)。basename 系 0x4898fc 対応.
+/// SUB r32, [base+index*scale] (2B /r SIB mod=00)。basename 系 0x4898fc 対応。
 pub fn sub_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -9571,7 +9567,7 @@ pub fn sub_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// SUB r32, m32 SIB+disp8 (no_index)。dst から mem32 を引く.
+/// SUB r32, m32 SIB+disp8 (no_index)。dst から mem32 を引く。
 pub fn sub_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -9582,7 +9578,7 @@ pub fn sub_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// SUB r64, m64 SIB+disp8 (no_index, REX.W)。dst から mem64 を引く.
+/// SUB r64, m64 SIB+disp8 (no_index, REX.W)。dst から mem64 を引く。
 pub fn sub_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -9669,7 +9665,7 @@ pub fn sub_r32_sibd32<B: Backend>(
     Ok(())
 }
 
-/// SUB r64, m64 [base+index*scale+disp32] (2B /r SIB mod=10, REX.W)。iostat 0x448b8e 対応.
+/// SUB r64, m64 [base+index*scale+disp32] (2B /r SIB mod=10, REX.W)。iostat 0x448b8e 対応。
 pub fn sub_r64_sibd32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -9976,7 +9972,7 @@ pub fn and_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     Ok(())
 }
 
-/// AND r32, [base+index*scale+disp8] (23 /r SIB mod=01)。seq 0x4d0d34 対応.
+/// AND r32, [base+index*scale+disp8] (23 /r SIB mod=01)。seq 0x4d0d34 対応。
 pub fn and_r32_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -10012,7 +10008,7 @@ pub fn and_r64_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND r32, [base+index*scale] (23 /r SIB mod=00)。md5sum 0x9fd9e9 対応.
+/// AND r32, [base+index*scale] (23 /r SIB mod=00)。md5sum 0x9fd9e9 対応。
 pub fn and_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     and_r32_sibd(b, dst, base, idx, shift, 0)
 }
@@ -10241,7 +10237,7 @@ pub fn adc_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     Ok(())
 }
 
-/// ADC r32, [index*scale+disp32] (13 /r SIB mod=00 base=101)。i386 sha512sum 0x80effe5 対応.
+/// ADC r32, [index*scale+disp32] (13 /r SIB mod=00 base=101)。i386 sha512sum 0x80effe5 対応。
 pub fn adc_r32_sibabs<B: Backend>(b: &mut B, dst: Gpr, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -10468,7 +10464,7 @@ pub fn sub_r64_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) 
     Ok(())
 }
 
-/// CALL r/m64 [base+disp8] (FF /2 mod=01)。リターン先を積んで間接ジャンプ.
+/// CALL r/m64 [base+disp8] (FF /2 mod=01)。リターン先を積んで間接ジャンプ。
 pub fn call_r64_mem8<B: Backend>(b: &mut B, eip_next: u64, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -10526,7 +10522,7 @@ pub fn or_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// OR r32, [base+index*scale] (0B /r SIB mod=00)。sed 0x5be0c9 対応.
+/// OR r32, [base+index*scale] (0B /r SIB mod=00)。sed 0x5be0c9 対応。
 pub fn or_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -10675,7 +10671,7 @@ pub fn add_r32_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r64, [disp32] abs (REX.W + SIB 直接番地)。64ビットで包み、6旗を更新する.
+/// ADD r64, [disp32] abs (REX.W + SIB 直接番地)。64ビットで包み、6旗を更新する。
 pub fn add_r64_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     let addr = b.konst::<W64>(addr32 as u64);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -10686,7 +10682,7 @@ pub fn add_r64_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// ADD r32, FS:[disp32] (FS 上書き + SIB 直接番地)。FS base からの32bit加算.
+/// ADD r32, FS:[disp32] (FS 上書き + SIB 直接番地)。FS base からの32bit加算。
 pub fn add_r32_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -10699,7 +10695,7 @@ pub fn add_r32_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) 
     Ok(())
 }
 
-/// ADD r64, FS:[disp32] (FS 上書き + SIB 直接番地、REX.W)。FS base からの64bit加算.
+/// ADD r64, FS:[disp32] (FS 上書き + SIB 直接番地、REX.W)。FS base からの64bit加算。
 pub fn add_r64_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(fs_base);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -10712,7 +10708,7 @@ pub fn add_r64_fs_abs<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, disp: i32) 
     Ok(())
 }
 
-/// ADD r32, [idx*scale+disp32] abs (03 SIB 直接番地、索引あり)。32ビットで包む.
+/// ADD r32, [idx*scale+disp32] abs (03 SIB 直接番地、索引あり)。32ビットで包む。
 pub fn add_r32_sibabs<B: Backend>(b: &mut B, dst: Gpr, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -10723,7 +10719,7 @@ pub fn add_r32_sibabs<B: Backend>(b: &mut B, dst: Gpr, idx: Gpr, shift: u32, dis
     Ok(())
 }
 
-/// ADD r64, [idx*scale+disp32] abs (03 SIB 直接番地、索引あり、REX.W)。64ビットで包む.
+/// ADD r64, [idx*scale+disp32] abs (03 SIB 直接番地、索引あり、REX.W)。64ビットで包む。
 pub fn add_r64_sibabs<B: Backend>(b: &mut B, dst: Gpr, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let y: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -10749,7 +10745,7 @@ pub fn mov_rm32_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV m64, imm32 (C7 /0 SIB+disp32, REX.W)。imm32 は符号拡張する.
+/// MOV m64, imm32 (C7 /0 SIB+disp32, REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -10778,7 +10774,7 @@ pub fn mov_rm32_imm_sibabs<B: Backend>(
     Ok(())
 }
 
-/// MOV m64, [idx*scale+disp32] abs (C7 /0 SIB 直接番地、索引あり、REX.W)。imm32 は符号拡張する.
+/// MOV m64, [idx*scale+disp32] abs (C7 /0 SIB 直接番地、索引あり、REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_sibabs<B: Backend>(
     b: &mut B,
     idx: Gpr,
@@ -10792,7 +10788,7 @@ pub fn mov_rm64_imm_sibabs<B: Backend>(
     Ok(())
 }
 
-/// MOV FS:[idx*scale+disp32] (C7 SIB 直接番地、索引あり)。FS base からの32bit格納.
+/// MOV FS:[idx*scale+disp32] (C7 SIB 直接番地、索引あり)。FS base からの32bit格納。
 pub fn mov_rm32_imm_fs_sibabs<B: Backend>(
     b: &mut B,
     fs_base: u64,
@@ -10809,7 +10805,7 @@ pub fn mov_rm32_imm_fs_sibabs<B: Backend>(
     Ok(())
 }
 
-/// MOV FS:[idx*scale+disp32] (C7 SIB 直接番地、索引あり、REX.W)。FS base からの64bit格納.
+/// MOV FS:[idx*scale+disp32] (C7 SIB 直接番地、索引あり、REX.W)。FS base からの64bit格納。
 pub fn mov_rm64_imm_fs_sibabs<B: Backend>(
     b: &mut B,
     fs_base: u64,
@@ -10826,7 +10822,7 @@ pub fn mov_rm64_imm_fs_sibabs<B: Backend>(
     Ok(())
 }
 
-/// MOVZX r32,m16 RIP相対。16ビットを読んでゼロ拡張する.
+/// MOVZX r32,m16 RIP相対。16ビットを読んでゼロ拡張する。
 pub fn movzx_r32_m16_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -10880,7 +10876,7 @@ pub fn movzx_r32_m16_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// MOVZX r32,m8 RIP相対。8ビットを読んでゼロ拡張する.
+/// MOVZX r32,m8 RIP相対。8ビットを読んでゼロ拡張する。
 pub fn movzx_r32_m8_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -10892,7 +10888,7 @@ pub fn movzx_r32_m8_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i3
     Ok(())
 }
 
-/// MOVSX r32,m8 RIP (0F BE 05 + disp32)。8ビットを読んで符号拡張.
+/// MOVSX r32,m8 RIP (0F BE 05 + disp32)。8ビットを読んで符号拡張。
 pub fn movsx_r32_m8_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -10924,7 +10920,7 @@ pub fn movzx_r32_m8_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B>
     Ok(())
 }
 
-/// MOVZX r32,r/m8 reg-direct (0F B6)。8ビットを読んでゼロ拡張する.
+/// MOVZX r32,r/m8 reg-direct (0F B6)。8ビットを読んでゼロ拡張する。
 pub fn movzx_r32_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let v8 = read8(b, src, high);
@@ -10933,7 +10929,7 @@ pub fn movzx_r32_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Fl
     Ok(())
 }
 
-/// MOVSX r32,r/m8 reg-direct (0F BE /r mod=11)。8ビットを符号拡張する.
+/// MOVSX r32,r/m8 reg-direct (0F BE /r mod=11)。8ビットを符号拡張する。
 pub fn movsx_r32_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let v8 = read8(b, src, high);
@@ -10960,7 +10956,7 @@ pub fn and_r8_m8_mem32<B: Backend>(
     Ok(())
 }
 
-/// OR r8,m8 [base+disp8] (0A /r mod=01)。8ビット OR し dst に書く.
+/// OR r8,m8 [base+disp8] (0A /r mod=01)。8ビット OR し dst に書く。
 pub fn or_r8_m8_mem8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -11036,7 +11032,7 @@ pub fn or_r8_m8_sibd<B: Backend>(
     Ok(())
 }
 
-/// OR r8,r/m8 reg-direct (0A /r mod=11)。8ビット OR し dst に書く.
+/// OR r8,r/m8 reg-direct (0A /r mod=11)。8ビット OR し dst に書く。
 pub fn or_r8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -11053,7 +11049,7 @@ pub fn or_r8_r8<B: Backend>(
     Ok(())
 }
 
-/// OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応.
+/// OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応。
 pub fn or_r8_m8_rip<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -11073,7 +11069,7 @@ pub fn or_r8_m8_rip<B: Backend>(
     Ok(())
 }
 
-/// OR r8, [disp32] (0A /r、i386 直接番地)。i386 find 0x80ea86e の or [abs],al 対応.
+/// OR r8, [disp32] (0A /r、i386 直接番地)。i386 find 0x80ea86e の or [abs],al 対応。
 pub fn or_r8_m8_abs<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, addr32: u32) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = b.konst::<W64>(addr32 as u64);
@@ -11103,7 +11099,7 @@ pub fn movsx_r64_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOVZX r32,r16 reg-direct (0F B7)。16ビットを読んでゼロ拡張する.
+/// MOVZX r32,r16 reg-direct (0F B7)。16ビットを読んでゼロ拡張する。
 pub fn movzx_r32_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
     let v16 = read16(b, src);
@@ -11112,7 +11108,7 @@ pub fn movzx_r32_r16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// BT r32, imm8 (0F BA /4 ib reg-direct)。指定ビットを CF に入れる.
+/// BT r32, imm8 (0F BA /4 ib reg-direct)。指定ビットを CF に入れる。
 pub fn bt_r32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     let x32 = read(b, dst);
     let n = b.konst::<W32>(u32::from(imm & 31));
@@ -11127,7 +11123,7 @@ pub fn bt_r32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// BT m32,imm8 mod=00 [base] (0F BA /4 + ModRM + imm8)。指定ビットを CF に入れる.
+/// BT m32,imm8 mod=00 [base] (0F BA /4 + ModRM + imm8)。指定ビットを CF に入れる。
 pub fn bt_m32_imm<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     let addr = eff_addr(b, base, 0);
     let x32: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -11143,7 +11139,7 @@ pub fn bt_m32_imm<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// BT m32,imm8 [base+index*scale] (0F BA /4 SIB mod=00)。指定ビットを CF に入れる.
+/// BT m32,imm8 [base+index*scale] (0F BA /4 SIB mod=00)。指定ビットを CF に入れる。
 pub fn bt_m32_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, imm: u8) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let x32: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -11159,7 +11155,7 @@ pub fn bt_m32_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, im
     Ok(())
 }
 
-/// BT m32,imm8 [base+disp8] (0F BA /4 SIB mod=01 no_index)。指定ビットを CF に入れる.
+/// BT m32,imm8 [base+disp8] (0F BA /4 SIB mod=01 no_index)。指定ビットを CF に入れる。
 pub fn bt_m32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x32: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -11175,7 +11171,7 @@ pub fn bt_m32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u8) -> F
     Ok(())
 }
 
-/// BT m32,imm8 [base+index*scale+disp8] (0F BA /4 SIB mod=01)。指定ビットを CF に入れる.
+/// BT m32,imm8 [base+index*scale+disp8] (0F BA /4 SIB mod=01)。指定ビットを CF に入れる。
 pub fn bt_m32_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -11198,7 +11194,7 @@ pub fn bt_m32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// BTS r32, imm8 (0F BA /5 ib reg-direct)。指定ビットを CF に入れ、立てて書戻す.
+/// BTS r32, imm8 (0F BA /5 ib reg-direct)。指定ビットを CF に入れ、立てて書戻す。
 pub fn bts_r32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     let x32 = read(b, dst);
     let n = b.konst::<W32>(u32::from(imm & 31));
@@ -11216,7 +11212,7 @@ pub fn bts_r32_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// BTS r64, imm8 (REX.W + 0F BA /5 ib reg-direct)。指定ビットを CF に入れ、立てて書戻す.
+/// BTS r64, imm8 (REX.W + 0F BA /5 ib reg-direct)。指定ビットを CF に入れ、立てて書戻す。
 pub fn bts_r64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     let x64 = read64(b, dst);
     let n = b.konst::<W64>(u64::from(imm & 63));
@@ -11235,7 +11231,7 @@ pub fn bts_r64_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// BT r/m32,r32 (0F A3 /r mod=11)。src 下位5ビット指定の1ビットを CF に入れる。他旗は不変.
+/// BT r/m32,r32 (0F A3 /r mod=11)。src 下位5ビット指定の1ビットを CF に入れる。他旗は不変。
 pub fn bt_r32_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x32 = read(b, dst);
     let s32 = read(b, src);
@@ -11252,8 +11248,8 @@ pub fn bt_r32_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// BT r/m64,r64 (REX.W + 0F A3 /r mod=11)。src 下位6ビット指定を CF に入れる。他旗は不変.
-/// hexdump 0x5c8dd9 (49 0F A3 D6) 対応。bit32 判定に必要.
+/// BT r/m64,r64 (REX.W + 0F A3 /r mod=11)。src 下位6ビット指定を CF に入れる。他旗は不変。
+/// hexdump 0x5c8dd9 (49 0F A3 D6) 対応。bit32 判定に必要。
 pub fn bt_r64_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x64 = read64(b, dst);
     let s64 = read64(b, src);
@@ -11271,7 +11267,7 @@ pub fn bt_r64_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// BTS r/m32,r32 (0F AB /r mod=11)。src 下位5ビット指定を CF に入れ、立てて書戻す.
+/// BTS r/m32,r32 (0F AB /r mod=11)。src 下位5ビット指定を CF に入れ、立てて書戻す。
 pub fn bts_r32_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x32 = read(b, dst);
     let s32 = read(b, src);
@@ -11291,7 +11287,7 @@ pub fn bts_r32_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// BTS r/m64,r64 (REX.W + 0F AB /r mod=11)。src 下位6ビット指定を CF に入れ、立てて書戻す.
+/// BTS r/m64,r64 (REX.W + 0F AB /r mod=11)。src 下位6ビット指定を CF に入れ、立てて書戻す。
 pub fn bts_r64_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x64 = read64(b, dst);
     let s64 = read64(b, src);
@@ -11312,7 +11308,7 @@ pub fn bts_r64_rm<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOVZX r32,m8 [base] (0F B6 mod=00)。8ビットを読んでゼロ拡張.
+/// MOVZX r32,m8 [base] (0F B6 mod=00)。8ビットを読んでゼロ拡張。
 pub fn movzx_r32_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -11332,7 +11328,7 @@ pub fn movzx_r64_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B>
     Ok(())
 }
 
-/// MOVSX r32,m8 [base] (0F BE mod=00)。8ビットを読んで符号拡張.
+/// MOVSX r32,m8 [base] (0F BE mod=00)。8ビットを読んで符号拡張。
 pub fn movsx_r32_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -11566,7 +11562,7 @@ pub fn movzx_r64_m8_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOVSX r32,m16 [base+disp32] (0F BF SIB mod=10, no_index)。16ビットを符号拡張する.
+/// MOVSX r32,m16 [base+disp32] (0F BF SIB mod=10, no_index)。16ビットを符号拡張する。
 pub fn movsx_r32_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -11575,7 +11571,7 @@ pub fn movsx_r32_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32
     Ok(())
 }
 
-/// MOVSX r32,m16 [base+disp8] (0F BF mod=01)。16ビットを符号拡張する.
+/// MOVSX r32,m16 [base+disp8] (0F BF mod=01)。16ビットを符号拡張する。
 pub fn movsx_r32_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -11584,7 +11580,7 @@ pub fn movsx_r32_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) 
     Ok(())
 }
 
-/// MOVSX r64,m16 [base+disp8] (0F BF mod=01, REX.W)。lpq 0x4c336d 対応.
+/// MOVSX r64,m16 [base+disp8] (0F BF mod=01, REX.W)。lpq 0x4c336d 対応。
 pub fn movsx_r64_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let v16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -11618,7 +11614,7 @@ pub fn movsx_r32_m16_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOVSX r64,m16 [base+index*scale+disp32] (0F BF SIB mod=10, REX.W)。iostat 0x4be9fb 対応.
+/// MOVSX r64,m16 [base+index*scale+disp32] (0F BF SIB mod=10, REX.W)。iostat 0x4be9fb 対応。
 pub fn movsx_r64_m16_sibd32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -11734,7 +11730,7 @@ pub fn movsx_r64_m8_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOVZX r64,r/m8 reg-direct (REX.W + 0F B6)。8ビットを読んでゼロ拡張する.
+/// MOVZX r64,r/m8 reg-direct (REX.W + 0F B6)。8ビットを読んでゼロ拡張する。
 pub fn movzx_r64_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let v8 = read8(b, src, high);
@@ -11743,7 +11739,7 @@ pub fn movzx_r64_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Fl
     Ok(())
 }
 
-/// MOVSX r64,r/m8 reg-direct (0F BE /r mod=11、REX.W)。8ビットを符号拡張する.
+/// MOVSX r64,r/m8 reg-direct (0F BE /r mod=11、REX.W)。8ビットを符号拡張する。
 pub fn movsx_r64_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let v8 = read8(b, src, high);
@@ -11752,7 +11748,7 @@ pub fn movsx_r64_r8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, high: bool) -> Fl
     Ok(())
 }
 
-/// MOV m32, imm32 RIP (C7 05)。32ビットストア.
+/// MOV m32, imm32 RIP (C7 05)。32ビットストア。
 pub fn mov_rm32_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11762,7 +11758,7 @@ pub fn mov_rm32_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u3
     Ok(())
 }
 
-/// MOV m64, imm32 RIP (C7 05 + REX.W)。imm32 は符号拡張する.
+/// MOV m64, imm32 RIP (C7 05 + REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11780,7 +11776,7 @@ pub fn mov_rm32_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// MOV m64, [disp32] abs (C7 SIB 直接番地、REX.W)。imm32 は符号拡張する.
+/// MOV m64, [disp32] abs (C7 SIB 直接番地、REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B> {
     let addr = b.konst::<W64>(addr32 as u64);
     let v = b.konst::<W64>(imm as i32 as u64);
@@ -11788,7 +11784,7 @@ pub fn mov_rm64_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// OR m32, r32 RIP (09 05)。32ビット OR し、5 旗を更新する.
+/// OR m32, r32 RIP (09 05)。32ビット OR し、5 旗を更新する。
 pub fn or_m32_r32_rip<B: Backend>(b: &mut B, src: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11812,7 +11808,7 @@ pub fn or_m32_r32_abs<B: Backend>(b: &mut B, src: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// OR r32, m32 RIP (0B 15)。32ビット OR し、5 旗を更新する.
+/// OR r32, m32 RIP (0B 15)。32ビット OR し、5 旗を更新する。
 pub fn or_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11882,7 +11878,7 @@ pub fn or_r32_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// OR m32, imm32 RIP (81 0D)。32ビット OR し、5 旗を更新する.
+/// OR m32, imm32 RIP (81 0D)。32ビット OR し、5 旗を更新する。
 pub fn or_rm32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11906,7 +11902,7 @@ pub fn or_rm32_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// AND m32, imm32 RIP (81 25)。32ビット AND し、5 旗を更新する.
+/// AND m32, imm32 RIP (81 25)。32ビット AND し、5 旗を更新する。
 pub fn and_rm32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11919,7 +11915,7 @@ pub fn and_rm32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -
     Ok(())
 }
 
-/// CMP m32, imm32 RIP (81 3D)。dst は変えず 6 旗を更新する。udhcpd 0x445747 対応.
+/// CMP m32, imm32 RIP (81 3D)。dst は変えず 6 旗を更新する。udhcpd 0x445747 対応。
 pub fn cmp_rm32_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11941,7 +11937,7 @@ pub fn cmp_rm32_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// CMP m16, imm16 [base+disp8] (66 81 /7 mod=01)。blkid 0x47d6bf 対応.
+/// CMP m16, imm16 [base+disp8] (66 81 /7 mod=01)。blkid 0x47d6bf 対応。
 pub fn cmp_rm16_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -11963,7 +11959,7 @@ pub fn and_rm32_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// ADD m32, imm32 RIP (81 05)。32ビット ADD し、6 旗を更新する.
+/// ADD m32, imm32 RIP (81 05)。32ビット ADD し、6 旗を更新する。
 pub fn add_rm32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -11987,7 +11983,7 @@ pub fn add_rm32_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// CMP m16, imm8 (66 83 /7, RIP相対)。16ビットを読んで比較する.
+/// CMP m16, imm8 (66 83 /7, RIP相対)。16ビットを読んで比較する。
 pub fn cmp_rm16_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -11995,11 +11991,11 @@ pub fn cmp_rm16_imm8_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: i
     let addr = b.add::<W64>(base, d);
     let x16: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
     let x = b.zext::<W16, W32>(x16);
-    // imm8 は16ビットに符号拡張してから比較するが、旗計算は下位16で十分.
-    // 簡略化のため32ビットに拡張して比較する（上位は0のため等価）.
+    // imm8 は16ビットに符号拡張してから比較するが、旗計算は下位16で十分。
+    // 簡略化のため32ビットに拡張して比較する（上位は0のため等価）。
     let y = b.konst::<W32>(imm as i32 as u32);
     let v = b.sub::<W32>(x, y);
-    // 16ビットの SZP のため上位を消してから旗更新する.
+    // 16ビットの SZP のため上位を消してから旗更新する。
     let mask = b.konst::<W32>(0xffff);
     let xv = b.and::<W32>(x, mask);
     let yv = b.and::<W32>(y, mask);
@@ -12028,7 +12024,7 @@ pub fn movzx_r32_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32
     Ok(())
 }
 
-/// MOV [RIP+disp32], r16 (66 89, 16ビット)。上位は保存する.
+/// MOV [RIP+disp32], r16 (66 89, 16ビット)。上位は保存する。
 pub fn mov_rip_r16<B: Backend>(b: &mut B, src: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -12039,7 +12035,7 @@ pub fn mov_rip_r16<B: Backend>(b: &mut B, src: Gpr, next_rip: u64, disp: i32) ->
     Ok(())
 }
 
-/// MOV r16, [RIP+disp32] (66 8B, 16ビット)。上位は保存する.
+/// MOV r16, [RIP+disp32] (66 8B, 16ビット)。上位は保存する。
 pub fn mov_r16_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -12317,7 +12313,7 @@ pub fn ror_rm64_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     Ok(())
 }
 
-/// ROL r16,imm8 (66 C1 /0)。下位 16 ビットだけ回し、上位は残す。回数 0 では旗を変えない。httpd 0x4be767 対応.
+/// ROL r16,imm8 (66 C1 /0)。下位 16 ビットだけ回し、上位は残す。回数 0 では旗を変えない。httpd 0x4be767 対応。
 pub fn rol_rm16_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let cnt = (n & 31) as u32;
     let rot = cnt % 16;
@@ -12479,7 +12475,7 @@ pub fn rol_rm32_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SHL r/m32,imm8。論理左シフトし、CF/OF/SZP を更新する.
+/// SHL r/m32,imm8。論理左シフトし、CF/OF/SZP を更新する。
 pub fn shl_rm32_imm8<B: Backend>(b: &mut B, dst: Gpr, n: u8) -> Flow<B> {
     let x = read(b, dst);
     let count = b.konst::<W32>((n & 31) as u32);
@@ -12601,7 +12597,7 @@ pub fn shl_m64_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, n: u8) -> F
     Ok(())
 }
 
-/// SHR r/m32,1。論理右シフトし、CF/OF/SZP を更新する.
+/// SHR r/m32,1。論理右シフトし、CF/OF/SZP を更新する。
 pub fn shr_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let count = b.konst::<W32>(1);
@@ -12657,7 +12653,7 @@ pub fn shr_rm64_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SHL r/m32,1。論理左シフトし、CF/OF/SZP を更新する.
+/// SHL r/m32,1。論理左シフトし、CF/OF/SZP を更新する。
 pub fn shl_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let count = b.konst::<W32>(1);
@@ -12674,8 +12670,8 @@ pub fn shl_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let v_top = b.shr_l::<W32>(v, n31);
     let v31 = b.and::<W32>(v_top, one);
     let cf01 = b.and::<W32>(top, one);
-    // NOTE: top は 0x80000000 マスク済みのため cf01 は常に 0 になる旧実装のまま.
-    // 正しくは追い出しビット (x の bit31) を使うべきだが、現行の shl_eax と整合させる.
+    // NOTE: top は 0x80000000 マスク済みのため cf01 は常に 0 になる旧実装のまま。
+    // 正しくは追い出しビット (x の bit31) を使うべきだが、現行の shl_eax と整合させる。
     let _ = cf01;
     let out_bit = b.and::<W32>(top, one);
     let _ = out_bit;
@@ -12685,7 +12681,7 @@ pub fn shl_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
         let nz = b.cmp::<W32>(Cmp::Ne, t, zero);
         b.select::<W32>(nz, one, zero)
     };
-    // 簡略化: OF は shl_eax と同じ式で求める.
+    // 簡略化: OF は shl_eax と同じ式で求める。
     let shifted = b.shl::<W32>(x, zero);
     let out_top = b.shr_l::<W32>(shifted, n31);
     let out1 = b.and::<W32>(out_top, one);
@@ -12693,7 +12689,7 @@ pub fn shl_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let of_new = pick(b, of_raw, FLAG_OF);
     let of_mask = b.konst::<W32>(FLAG_OF);
     let old_of = b.and::<W32>(old, of_mask);
-    // count=1 固定のため常に更新.
+    // count=1 固定のため常に更新。
     let szp = szp_bits(b, v);
     let clear_mask = b.konst::<W32>(!FLAG_OSZPC);
     let mut new_flags = b.and::<W32>(old, clear_mask);
@@ -12727,7 +12723,7 @@ pub fn shl_rm64_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SAR r/m32,1。算術右シフトし、CF/OF/SZP を更新する.
+/// SAR r/m32,1。算術右シフトし、CF/OF/SZP を更新する。
 pub fn sar_rm32_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let count = b.konst::<W32>(1);
@@ -12775,7 +12771,7 @@ pub fn sar_rm64_1<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// IMUL r32, r/m32 (0F AF /r reg-direct)。符号付き積の下位32ビット.
+/// IMUL r32, r/m32 (0F AF /r reg-direct)。符号付き積の下位32ビット。
 pub fn imul_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -12851,7 +12847,7 @@ pub fn imul_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Fl
     Ok(())
 }
 
-/// IMUL r32, m32 SIB+disp8 (no_index)。hexdump 0x5c8ca2 対応.
+/// IMUL r32, m32 SIB+disp8 (no_index)。hexdump 0x5c8ca2 対応。
 pub fn imul_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -13050,7 +13046,7 @@ pub fn imul_r32_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// JMP r/m64 reg-direct (FF /4 mod=11)。64ビット間接ジャンプ.
+/// JMP r/m64 reg-direct (FF /4 mod=11)。64ビット間接ジャンプ。
 pub fn jmp_r64_rm<B: Backend>(b: &mut B, src: Gpr) -> Flow<B> {
     let target64: B::V<W64> = read64(b, src);
     let t32: B::V<W32> = b.trunc::<W64, W32>(target64);
@@ -13068,7 +13064,7 @@ pub fn jmp_r32_rm<B: Backend>(b: &mut B, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// JMP [base] (FF /4 mod=00)。64ビット.
+/// JMP [base] (FF /4 mod=00)。64ビット。
 pub fn jmp_r64_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13088,7 +13084,7 @@ pub fn jmp_r32_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// JMP [base+index*scale] (FF /4 SIB mod=00)。64ビット間接ジャンプ.
+/// JMP [base+index*scale] (FF /4 SIB mod=00)。64ビット間接ジャンプ。
 pub fn jmp_r64_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13098,7 +13094,7 @@ pub fn jmp_r64_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Fl
     Ok(())
 }
 
-/// JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。64ビット.
+/// JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。64ビット。
 pub fn jmp_r64_sibabs<B: Backend>(b: &mut B, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13108,7 +13104,7 @@ pub fn jmp_r64_sibabs<B: Backend>(b: &mut B, idx: Gpr, shift: u32, disp: i32) ->
     Ok(())
 }
 
-/// JMP [disp32] (FF /4 SIB mod=00 base=直接番地、index なし)。64ビット.
+/// JMP [disp32] (FF /4 SIB mod=00 base=直接番地、index なし)。64ビット。
 pub fn jmp_r64_abs<B: Backend>(b: &mut B, disp: i32) -> Flow<B> {
     let addr = b.konst::<W64>(disp as i64 as u64);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13118,7 +13114,7 @@ pub fn jmp_r64_abs<B: Backend>(b: &mut B, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。32ビット.
+/// JMP [index*scale+disp32] (FF /4 SIB mod=00 base=直接番地)。32ビット。
 pub fn jmp_r32_sibabs<B: Backend>(b: &mut B, idx: Gpr, shift: u32, disp: i32) -> Flow<B> {
     let addr = sib_addr_scaled_abs(b, shift, disp, idx);
     let target: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -13138,7 +13134,7 @@ pub fn jmp_r32_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Fl
     Ok(())
 }
 
-/// JMP [base+disp8] (FF /4 mod=01)。64ビット.
+/// JMP [base+disp8] (FF /4 mod=01)。64ビット。
 pub fn jmp_r64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13158,7 +13154,7 @@ pub fn jmp_r32_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JMP [base+disp32] (FF /4 mod=10)。64ビット.
+/// JMP [base+disp32] (FF /4 mod=10)。64ビット。
 pub fn jmp_r64_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -13178,7 +13174,7 @@ pub fn jmp_r32_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     Ok(())
 }
 
-/// JMP [RIP+disp32] (FF /4 RIP)。64ビット.
+/// JMP [RIP+disp32] (FF /4 RIP)。64ビット。
 pub fn jmp_r64_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -13204,7 +13200,7 @@ pub fn jmp_r32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
 pub fn pcmpeqb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
-    // 8ビットずつ比較してマスクを作る.
+    // 8ビットずつ比較してマスクを作る。
     let mut acc: B::V<W128> = b.konst::<W128>(0);
     for i in 0..16 {
         let shift = b.konst::<W128>((i * 8) as u128);
@@ -13224,7 +13220,7 @@ pub fn pcmpeqb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// POR xmm1, xmm2。128ビット OR する.
+/// POR xmm1, xmm2。128ビット OR する。
 pub fn por_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -13233,7 +13229,7 @@ pub fn por_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// PMOVMSKB r32,xmm。XMM各バイトの最上位を集めて16ビットマスクを作る.
+/// PMOVMSKB r32,xmm。XMM各バイトの最上位を集めて16ビットマスクを作る。
 pub fn pmovmskb_r32<B: Backend>(b: &mut B, dst: Gpr, src: Xmm) -> Flow<B> {
     let v: B::V<W128> = b.get(xmm_ref(src));
     let mut acc: B::V<W32> = b.konst::<W32>(0);
@@ -13254,7 +13250,7 @@ pub fn pmovmskb_r32<B: Backend>(b: &mut B, dst: Gpr, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// PMOVMSKB r64,xmm (REX.W)。上位32はゼロ.
+/// PMOVMSKB r64,xmm (REX.W)。上位32はゼロ。
 pub fn pmovmskb_r64<B: Backend>(b: &mut B, dst: Gpr, src: Xmm) -> Flow<B> {
     let v: B::V<W128> = b.get(xmm_ref(src));
     let mut acc: B::V<W64> = b.konst::<W64>(0);
@@ -13562,7 +13558,7 @@ pub fn add_m32_r32_abs<B: Backend>(b: &mut B, addr32: u32, src: Gpr) -> Flow<B> 
     Ok(())
 }
 
-/// PCMPEQB xmm,[base] (66 0F 74 mod=00)。16Bロードして比較.
+/// PCMPEQB xmm,[base] (66 0F 74 mod=00)。16Bロードして比較。
 pub fn pcmpeqb_xmm_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let c: B::V<W128> = b.load::<W128>(addr, DATA_READ)?;
@@ -13634,7 +13630,7 @@ pub fn pcmpeqb_xmm_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) 
     Ok(())
 }
 
-/// PMINUB xmm,[base] (66 0F DA mod=00)。符号なしバイト毎に小さい方を選ぶ.
+/// PMINUB xmm,[base] (66 0F DA mod=00)。符号なしバイト毎に小さい方を選ぶ。
 pub fn pminub_xmm_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let c: B::V<W128> = b.load::<W128>(addr, DATA_READ)?;
@@ -13700,7 +13696,7 @@ pub fn pminub_xmm_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -
     Ok(())
 }
 
-/// FNSTCW m16 [base] (D9 /7 mod=00)。x87 制御ワードを書く.
+/// FNSTCW m16 [base] (D9 /7 mod=00)。x87 制御ワードを書く。
 pub fn fnstcw_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v: B::V<W16> = b.get(fcw_ref());
@@ -13716,7 +13712,7 @@ pub fn fnstcw_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// FNSTCW m16 [base+index*scale+disp8] (D9 /7 SIB mod=01)。seq 0x4d0c17 対応.
+/// FNSTCW m16 [base+index*scale+disp8] (D9 /7 SIB mod=01)。seq 0x4d0c17 対応。
 pub fn fnstcw_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp: i8) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
     let v: B::V<W16> = b.get(fcw_ref());
@@ -14077,7 +14073,7 @@ pub(crate) fn push_f64<B: Backend>(b: &mut B, bits: B::V<W64>) -> Flow<B> {
     push_ext(b, sig, exp)
 }
 
-/// FLDS [RIP+disp32] (D9 /0 mod=00 rm=101)。seq 0x402335 対応.
+/// FLDS [RIP+disp32] (D9 /0 mod=00 rm=101)。seq 0x402335 対応。
 pub fn fld_m32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -14086,7 +14082,7 @@ pub fn fld_m32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     push_f32(b, bits)
 }
 
-/// FMUL m32 [RIP+disp32] (D8 /1 mod=00 rm=101)。ST(0) に単精度を掛ける。seq 0x4d0bf4 対応.
+/// FMUL m32 [RIP+disp32] (D8 /1 mod=00 rm=101)。ST(0) に単精度を掛ける。seq 0x4d0bf4 対応。
 pub fn fmul_m32_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -14158,19 +14154,19 @@ pub(crate) fn fstp_m80_at<B: Backend>(b: &mut B, addr: B::V<W64>) -> Flow<B> {
     })
 }
 
-/// FSTP m80 [base] (DB /7 mod=00)。仮数 8 バイトと指数 2 バイトを書いて捨てる。seq 0x4d0725 対応.
+/// FSTP m80 [base] (DB /7 mod=00)。仮数 8 バイトと指数 2 バイトを書いて捨てる。seq 0x4d0725 対応。
 pub fn fstp_m80_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     fstp_m80_at(b, addr)
 }
 
-/// FSTP m80 [base+index*scale] (DB /7 SIB mod=00)。seq 0x4d0869 の (%rsp) は no_index 側.
+/// FSTP m80 [base+index*scale] (DB /7 SIB mod=00)。seq 0x4d0869 の (%rsp) は no_index 側。
 pub fn fstp_m80_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     fstp_m80_at(b, addr)
 }
 
-/// FSTP m80 [base+disp32] (DB /7 SIB mod=10, no_index)。seq 0x4d0874 対応.
+/// FSTP m80 [base+disp32] (DB /7 SIB mod=10, no_index)。seq 0x4d0874 対応。
 pub fn fstp_m80_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     fstp_m80_at(b, addr)
@@ -14188,7 +14184,7 @@ pub fn fstp_m80_sibd32<B: Backend>(
     fstp_m80_at(b, addr)
 }
 
-/// FSTP m80 [base+disp8] (DB /7 SIB mod=01, no_index)。seq 0x4d74d7 対応.
+/// FSTP m80 [base+disp8] (DB /7 SIB mod=01, no_index)。seq 0x4d74d7 対応。
 pub fn fstp_m80_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     fstp_m80_at(b, addr)
@@ -14200,7 +14196,7 @@ pub fn fstp_m80_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, dis
     fstp_m80_at(b, addr)
 }
 
-/// FLD m80 [base+disp32] (DB /5 SIB mod=10, no_index)。seq 0x4d0853 対応.
+/// FLD m80 [base+disp32] (DB /5 SIB mod=10, no_index)。seq 0x4d0853 対応。
 pub fn fld_m80_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let sig: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -14226,7 +14222,7 @@ pub fn fld_m80_sibd32<B: Backend>(
     push_ext(b, sig, exp)
 }
 
-/// FLD m80 [RIP+disp32] (DB /5 mod=00 rm=5)。10 バイトを載せる。dd 0x4d0e58 対応.
+/// FLD m80 [RIP+disp32] (DB /5 mod=00 rm=5)。10 バイトを載せる。dd 0x4d0e58 対応。
 pub fn fld_m80_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -14248,7 +14244,7 @@ pub fn fld_m80_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     push_ext(b, sig, exp)
 }
 
-/// FLD m80 [base] (DB /5 SIB mod=00, no_index)。seq 0x4d74d4 対応.
+/// FLD m80 [base] (DB /5 SIB mod=00, no_index)。seq 0x4d74d4 対応。
 pub fn fld_m80_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let sig: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -14268,7 +14264,7 @@ pub fn fld_m80_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> Fl
     push_ext(b, sig, exp)
 }
 
-/// FLD m80 [base+disp8] (DB /5 SIB mod=01, no_index)。seq 0x4d7466 対応.
+/// FLD m80 [base+disp8] (DB /5 SIB mod=01, no_index)。seq 0x4d7466 対応。
 pub fn fld_m80_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let sig: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -14288,14 +14284,14 @@ pub fn fld_m80_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp
     push_ext(b, sig, exp)
 }
 
-/// FLDZ (D9 EE)。+0 を載せる。seq 0x4d097f 対応.
+/// FLDZ (D9 EE)。+0 を載せる。seq 0x4d097f 対応。
 pub fn fldz<B: Backend>(b: &mut B) -> Flow<B> {
     let sig = b.konst::<W64>(0);
     let exp = b.konst::<W16>(0);
     push_ext(b, sig, exp)
 }
 
-/// FXCH ST(i) (D9 C8+i)。ST(0) と ST(i) を入れ替える。seq 0x4d0981 対応.
+/// FXCH ST(i) (D9 C8+i)。ST(0) と ST(i) を入れ替える。seq 0x4d0981 対応。
 pub fn fxch_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let (sig0, exp0, fault0) = read_st_source(b, top);
@@ -14421,7 +14417,7 @@ pub(crate) fn cmp_f80<B: Backend>(
     (zf, unordered, cf)
 }
 
-/// FUCOMI ST(0), ST(i) (DB E8+i)。比較結果を EFLAGS に書き、スタックは戻さない。seq 0x4d0983 対応.
+/// FUCOMI ST(0), ST(i) (DB E8+i)。比較結果を EFLAGS に書き、スタックは戻さない。seq 0x4d0983 対応。
 pub fn fucomi_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     fucomi_impl(b, i, false, false)
 }
@@ -14466,12 +14462,12 @@ fn fucomi_impl<B: Backend>(b: &mut B, i: u8, pop: bool, ordered: bool) -> Flow<B
     })
 }
 
-/// FUCOMIP ST(0), ST(i) (DF E8+i)。比較のあと先頭の段を捨てる。dd 0x4d0ea6 対応.
+/// FUCOMIP ST(0), ST(i) (DF E8+i)。比較のあと先頭の段を捨てる。dd 0x4d0ea6 対応。
 pub fn fucomip_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     fucomi_impl(b, i, true, false)
 }
 
-/// FLD ST(i) (D9 C0+i)。ST(i) の複製を載せる。元の段は残す。seq 0x4d0867 対応.
+/// FLD ST(i) (D9 C0+i)。ST(i) の複製を載せる。元の段は残す。seq 0x4d0867 対応。
 pub fn fld_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let ii = b.konst::<W16>(i as u16);
@@ -14489,7 +14485,7 @@ pub fn fld_m32_abs<B: Backend>(b: &mut B, addr32: u32) -> Flow<B> {
     push_f32(b, bits)
 }
 
-/// FILD m32 [base+disp8] (DB /0 SIB mod=01, no_index)。seq 0x4018bc 対応.
+/// FILD m32 [base+disp8] (DB /0 SIB mod=01, no_index)。seq 0x4018bc 対応。
 pub fn fild_m32_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let bits: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -14503,7 +14499,7 @@ pub fn fild_m32_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, dis
     push_i32(b, bits)
 }
 
-/// FILD m64 [base] (DF /5 SIB mod=00, no_index)。seq 0x4018c4 対応.
+/// FILD m64 [base] (DF /5 SIB mod=00, no_index)。seq 0x4018c4 対応。
 pub fn fild_m64_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let bits: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -14517,7 +14513,7 @@ pub fn fild_m64_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32) -> F
     push_i64(b, bits)
 }
 
-/// FILD m64 [base+disp8] (DF /5 SIB mod=01, no_index)。seq 0x4d0c4d 対応.
+/// FILD m64 [base+disp8] (DF /5 SIB mod=01, no_index)。seq 0x4d0c4d 対応。
 pub fn fild_m64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let bits: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -14531,7 +14527,7 @@ pub fn fild_m64_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, dis
     push_i64(b, bits)
 }
 
-/// FSTP ST(i) (DD D8+i)。ST(0) を ST(i) へ写してからスタックを一つ捨てる。seq 0x4024ee 対応.
+/// FSTP ST(i) (DD D8+i)。ST(0) を ST(i) へ写してからスタックを一つ捨てる。seq 0x4024ee 対応。
 pub fn fstp_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let ii = b.konst::<W16>(i as u16);
@@ -16315,7 +16311,7 @@ pub(crate) fn div_ext<B: Backend>(
     (rs, re, suppress)
 }
 
-/// FADD ST(0), ST(i) (D8 C0+i)。ST(0) に和を書き、スタックは戻さない。seq 0x4d097d 対応.
+/// FADD ST(0), ST(i) (D8 C0+i)。ST(0) に和を書き、スタックは戻さない。seq 0x4d097d 対応。
 pub fn fadd_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let (sig0, exp0, fault0) = read_st_source(b, top);
@@ -16347,7 +16343,7 @@ pub fn fadd_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     })
 }
 
-/// FMULP ST(i), ST(0) (DE C8+i)。ST(i) に積を書いてからスタックを一つ捨てる。seq 0x4018c7 対応.
+/// FMULP ST(i), ST(0) (DE C8+i)。ST(i) に積を書いてからスタックを一つ捨てる。seq 0x4018c7 対応。
 pub fn fmulp_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let (sig0, exp0, fault0) = read_st_source(b, top);
@@ -16379,7 +16375,7 @@ pub fn fmulp_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     })
 }
 
-/// FSUBP ST(i), ST(0) (DE E8+i)。ST(i) から ST(0) を引いて書き、スタックを一つ捨てる。seq 0x4d0c51 対応.
+/// FSUBP ST(i), ST(0) (DE E8+i)。ST(i) から ST(0) を引いて書き、スタックを一つ捨てる。seq 0x4d0c51 対応。
 pub fn fsubp_st<B: Backend>(b: &mut B, i: u8) -> Flow<B> {
     let top = b.get(top_ref());
     let (sig0, exp0, fault0) = read_st_source(b, top);
@@ -16620,7 +16616,7 @@ pub(crate) fn fistp_m64_at<B: Backend>(b: &mut B, addr: B::V<W64>) -> Flow<B> {
     })
 }
 
-/// FISTP m64 [base+disp8] (DF /7 SIB mod=01, no_index)。seq 0x4d0c31 対応.
+/// FISTP m64 [base+disp8] (DF /7 SIB mod=01, no_index)。seq 0x4d0c31 対応。
 pub fn fistp_m64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     fistp_m64_at(b, addr)
@@ -16656,7 +16652,7 @@ pub(crate) fn fstp_m64_at<B: Backend>(b: &mut B, addr: B::V<W64>) -> Flow<B> {
     })
 }
 
-/// FSTP m64 [base+disp8] (DD /3 SIB mod=01, no_index)。seq 0x4d3169 対応.
+/// FSTP m64 [base+disp8] (DD /3 SIB mod=01, no_index)。seq 0x4d3169 対応。
 pub fn fstp_m64_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     fstp_m64_at(b, addr)
@@ -16668,7 +16664,7 @@ pub fn fstp_m64_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, dis
     fstp_m64_at(b, addr)
 }
 
-/// FLDCW m16 [base] (D9 /5 mod=00)。x87 制御ワードを読む.
+/// FLDCW m16 [base] (D9 /5 mod=00)。x87 制御ワードを読む。
 pub fn fldcw_memnd<B: Backend>(b: &mut B, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -16684,7 +16680,7 @@ pub fn fldcw_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// FLDCW m16 [base+index*scale+disp8] (D9 /5 SIB mod=01)。seq 0x4d0c2d 対応.
+/// FLDCW m16 [base+index*scale+disp8] (D9 /5 SIB mod=01)。seq 0x4d0c2d 対応。
 pub fn fldcw_sibd<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, disp: i8) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, disp as i32, base, idx);
     let v: B::V<W16> = b.load::<W16>(addr, DATA_READ)?;
@@ -16730,7 +16726,7 @@ pub fn por_xmm_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -> F
     Ok(())
 }
 
-/// POR xmm,[base+index*scale+disp32] (66 0F EB SIB mod=10)。grep 0x43d15b 対応.
+/// POR xmm,[base+index*scale+disp32] (66 0F EB SIB mod=10)。grep 0x43d15b 対応。
 pub fn por_xmm_sibd32<B: Backend>(
     b: &mut B,
     dst: Xmm,
@@ -16747,7 +16743,7 @@ pub fn por_xmm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CALL [RIP+disp32] (FF /2 RIP)。64ビット間接コール.
+/// CALL [RIP+disp32] (FF /2 RIP)。64ビット間接コール。
 pub fn call_r64_rip<B: Backend>(b: &mut B, eip_next: u64, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -16784,7 +16780,7 @@ pub fn call_r32_abs<B: Backend>(b: &mut B, eip_next: u32, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// MOV r8,[base] (8A /r mod=00)。8ビットロード.
+/// MOV r8,[base] (8A /r mod=00)。8ビットロード。
 pub fn mov_r8_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, base: Gpr) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -16793,7 +16789,7 @@ pub fn mov_r8_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, base: Gp
     Ok(())
 }
 
-/// XOR r8,[base] (32 /r mod=00)。cksum 0x5c7fc7 対応.
+/// XOR r8,[base] (32 /r mod=00)。cksum 0x5c7fc7 対応。
 pub fn xor_r8_m8_memnd<B: Backend>(b: &mut B, dst: Gpr, dst_high: bool, base: Gpr) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -16906,7 +16902,7 @@ pub fn movzx_r64_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) 
     Ok(())
 }
 
-/// MOV [base+index*scale+disp8],r16 (66 89 SIB mod=01)。16ビットストア.
+/// MOV [base+index*scale+disp8],r16 (66 89 SIB mod=01)。16ビットストア。
 pub fn mov_m16_r16_sibd<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -16922,7 +16918,7 @@ pub fn mov_m16_r16_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOV r16,[base+index*scale+disp8] (66 8B SIB mod=01)。上位は保存.
+/// MOV r16,[base+index*scale+disp8] (66 8B SIB mod=01)。上位は保存。
 pub fn mov_r16_m16_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -16938,7 +16934,7 @@ pub fn mov_r16_m16_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOV [base+disp8],r16 (66 89 mod=01)。16ビットストア.
+/// MOV [base+disp8],r16 (66 89 mod=01)。16ビットストア。
 pub fn mov_m16_r16_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -16947,7 +16943,7 @@ pub fn mov_m16_r16_mem8<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i8) ->
     Ok(())
 }
 
-/// MOV [base+disp32],r16 (66 89 mod=10)。16ビットストア.
+/// MOV [base+disp32],r16 (66 89 mod=10)。16ビットストア。
 pub fn mov_m16_r16_mem32<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
@@ -16956,7 +16952,7 @@ pub fn mov_m16_r16_mem32<B: Backend>(b: &mut B, src: Gpr, base: Gpr, disp: i32) 
     Ok(())
 }
 
-/// MOV r16,[base+disp8] (66 8B mod=01)。上位は保存.
+/// MOV r16,[base+disp8] (66 8B mod=01)。上位は保存。
 pub fn mov_r16_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -16965,7 +16961,7 @@ pub fn mov_r16_m16_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) ->
     Ok(())
 }
 
-/// XCHG r32,r/m32 reg-direct。dst=reg, src=rm を交換.
+/// XCHG r32,r/m32 reg-direct。dst=reg, src=rm を交換。
 /// XCHG r8, r8 (86 /r mod=11)。フラグは変えない。同じレジスタの上下バイトも交換できる。
 pub fn xchg_r8<B: Backend>(b: &mut B, a: Gpr, a_high: bool, c: Gpr, c_high: bool) -> Flow<B> {
     let av = read8(b, a, a_high);
@@ -17144,7 +17140,7 @@ pub fn cmpxchg_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
         let n = b.select::<W32>(zf, one, zero);
         b.cmp::<W32>(Cmp::Ne, n, zero)
     };
-    // is_eq が真なら dst=r、偽なら dst=acc? 実際は mem/reg 交換だが reg-direct では dst が mem 役.
+    // is_eq が真なら dst=r、偽なら dst=acc? 実際は mem/reg 交換だが reg-direct では dst が mem 役。
     // dst(mem役)= is_eq ? r : m (m はそのまま)、RAX = is_eq ? acc : m.
     // 等価時は宛先のみ、非等価時はアキュムレータのみ書く（書かれない
     // 側の上位 32 ビットは消えない。ホスト CPU 実測）。
@@ -17404,7 +17400,7 @@ pub fn cmpxchg_r64_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, src: Gpr
     )
 }
 
-/// JO rel8。OF=1 なら分岐.
+/// JO rel8。OF=1 なら分岐。
 pub fn jo<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let of = read_of(b);
     let target = eip.wrapping_add(2).wrapping_add(disp as i32 as u32);
@@ -17418,7 +17414,7 @@ pub fn jo<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JNO rel8。OF=0 なら分岐.
+/// JNO rel8。OF=0 なら分岐。
 pub fn jno<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let of = read_of(b);
     let zero = b.konst::<W32>(0);
@@ -17436,7 +17432,7 @@ pub fn jno<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JS rel8。SF=1 なら分岐.
+/// JS rel8。SF=1 なら分岐。
 pub fn js<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let sf = read_sf(b);
     let target = eip.wrapping_add(2).wrapping_add(disp as i32 as u32);
@@ -17450,7 +17446,7 @@ pub fn js<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JNS rel8。SF=0 なら分岐.
+/// JNS rel8。SF=0 なら分岐。
 pub fn jns<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let sf = read_sf(b);
     let zero = b.konst::<W32>(0);
@@ -17468,7 +17464,7 @@ pub fn jns<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JP rel8。PF=1 なら分岐.
+/// JP rel8。PF=1 なら分岐。
 pub fn jp<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let pf = read_pf(b);
     let target = eip.wrapping_add(2).wrapping_add(disp as i32 as u32);
@@ -17482,7 +17478,7 @@ pub fn jp<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// JNP rel8。PF=0 なら分岐.
+/// JNP rel8。PF=0 なら分岐。
 pub fn jnp<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     let pf = read_pf(b);
     let zero = b.konst::<W32>(0);
@@ -17500,7 +17496,7 @@ pub fn jnp<B: Backend>(b: &mut B, eip: u32, disp: i8) -> Flow<B> {
     Ok(())
 }
 
-/// SHL r/m32,CL (D3 /4)。CL 下位5ビットで論理左シフトし、CF/OF/SZP を更新する.
+/// SHL r/m32,CL (D3 /4)。CL 下位5ビットで論理左シフトし、CF/OF/SZP を更新する。
 pub fn shl_rm32_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let cl8 = read8(b, Gpr(1), false);
@@ -17573,7 +17569,7 @@ pub fn shl_rm64_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SHR r/m32,CL (D3 /5)。CL 下位5ビットで論理右シフトし、CF/OF/SZP を更新する.
+/// SHR r/m32,CL (D3 /5)。CL 下位5ビットで論理右シフトし、CF/OF/SZP を更新する。
 pub fn shr_rm32_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let cl8 = read8(b, Gpr(1), false);
@@ -17641,7 +17637,7 @@ pub fn shr_rm64_cl<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVO r32, r/m32。OF=1 なら src を dst に移す.
+/// CMOVO r32, r/m32。OF=1 なら src を dst に移す。
 pub fn cmovo_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_of(b);
     let srcv = read(b, src);
@@ -17661,7 +17657,7 @@ pub fn cmovo_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNO r32。OF=0 なら移す.
+/// CMOVNO r32。OF=0 なら移す。
 pub fn cmovno_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let of = read_of(b);
     let zero = b.konst::<W32>(0);
@@ -17689,7 +17685,7 @@ pub fn cmovno_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVS r32。SF=1 なら移す.
+/// CMOVS r32。SF=1 なら移す。
 pub fn cmovs_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_sf(b);
     let srcv = read(b, src);
@@ -17699,7 +17695,7 @@ pub fn cmovs_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVS r32, m32 SIB mod=00 (no_index)。SF=1 なら mem32 を dst に移す。sed 0x4c9eb0 対応.
+/// CMOVS r32, m32 SIB mod=00 (no_index)。SF=1 なら mem32 を dst に移す。sed 0x4c9eb0 対応。
 pub fn cmovs_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, 0);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -17710,7 +17706,7 @@ pub fn cmovs_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVS r64, m64 SIB mod=00 (no_index, REX.W)。SF=1 なら mem64 を dst に移す.
+/// CMOVS r64, m64 SIB mod=00 (no_index, REX.W)。SF=1 なら mem64 を dst に移す。
 pub fn cmovs_r64_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, 0);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -17731,7 +17727,7 @@ pub fn cmovs_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVP r32。PF=1 なら移す.
+/// CMOVP r32。PF=1 なら移す。
 pub fn cmovp_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let take = read_pf(b);
     let srcv = read(b, src);
@@ -17751,7 +17747,7 @@ pub fn cmovp_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNP r32。PF=0 なら移す.
+/// CMOVNP r32。PF=0 なら移す。
 pub fn cmovnp_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let pf = read_pf(b);
     let zero = b.konst::<W32>(0);
@@ -17779,7 +17775,7 @@ pub fn cmovnp_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVL r32。SF!=OF なら移す.
+/// CMOVL r32。SF!=OF なら移す。
 pub fn cmovl_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let sf = read_sf(b);
     let of = read_of(b);
@@ -17811,7 +17807,7 @@ pub fn cmovl_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVGE r32。SF==OF なら移す.
+/// CMOVGE r32。SF==OF なら移す。
 pub fn cmovge_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let sf = read_sf(b);
     let of = read_of(b);
@@ -17843,7 +17839,7 @@ pub fn cmovge_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVGE r32, m32 SIB+disp8 (no_index)。SF==OF なら mem32 を dst に移す。seq 0x4d137a 対応.
+/// CMOVGE r32, m32 SIB+disp8 (no_index)。SF==OF なら mem32 を dst に移す。seq 0x4d137a 対応。
 pub fn cmovge_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -17860,7 +17856,7 @@ pub fn cmovge_r32_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVL r32, m32 SIB mod=00 (no_index)。SF!=OF なら mem32 を dst に移す。cut 0x492257 対応.
+/// CMOVL r32, m32 SIB mod=00 (no_index)。SF!=OF なら mem32 を dst に移す。cut 0x492257 対応。
 pub fn cmovl_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, 0);
     let srcv: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -17877,7 +17873,7 @@ pub fn cmovl_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVL r64, m64 SIB mod=00 (no_index, REX.W)。SF!=OF なら mem64 を dst に移す.
+/// CMOVL r64, m64 SIB mod=00 (no_index, REX.W)。SF!=OF なら mem64 を dst に移す。
 pub fn cmovl_r64_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = eff_addr(b, base, 0);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -17894,7 +17890,7 @@ pub fn cmovl_r64_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVGE r64, m64 SIB+disp8 (no_index, REX.W)。SF==OF なら mem64 を dst に移す.
+/// CMOVGE r64, m64 SIB+disp8 (no_index, REX.W)。SF==OF なら mem64 を dst に移す。
 pub fn cmovge_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let srcv: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -17911,7 +17907,7 @@ pub fn cmovge_r64_sibd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> 
     Ok(())
 }
 
-/// CMOVLE r32。ZF=1 または SF!=OF なら移す.
+/// CMOVLE r32。ZF=1 または SF!=OF なら移す。
 pub fn cmovle_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zf = read_zf(b);
     let sf = read_sf(b);
@@ -17953,7 +17949,7 @@ pub fn cmovle_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVG r32。ZF=0 かつ SF==OF なら移す.
+/// CMOVG r32。ZF=0 かつ SF==OF なら移す。
 pub fn cmovg_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zf = read_zf(b);
     let sf = read_sf(b);
@@ -18064,7 +18060,7 @@ pub fn imul_r32_imm8_sibd<B: Backend>(
 }
 
 /// IMUL r32, [base+disp8], imm8 (6B /r mod=01)。imm8 は符号拡張する。フラグは変えない。
-/// nmeter 0x44a5eb の `imul $0xa, 0x1c(%rax), %ecx` 対応.
+/// nmeter 0x44a5eb の `imul $0xa, 0x1c(%rax), %ecx` 対応。
 pub fn imul_r32_imm8_mem8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -18099,7 +18095,7 @@ pub fn imul_r32_imm8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: i8) 
     Ok(())
 }
 
-/// IMUL r64, m64, imm8 [base] (6B /r SIB mod=00, no_index, REX.W)。mpstat 0x449c01 対応.
+/// IMUL r64, m64, imm8 [base] (6B /r SIB mod=00, no_index, REX.W)。mpstat 0x449c01 対応。
 pub fn imul_r64_imm8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: i8) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -18112,7 +18108,7 @@ pub fn imul_r64_imm8_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, imm: i8) 
     Ok(())
 }
 
-/// IMUL r32, [base+disp32], imm8 (6B /r mod=10)。imm8 は符号拡張する。i386 iostat 0x808b648 対応.
+/// IMUL r32, [base+disp32], imm8 (6B /r mod=10)。imm8 は符号拡張する。i386 iostat 0x808b648 対応。
 pub fn imul_r32_imm8_mem32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -18131,7 +18127,7 @@ pub fn imul_r32_imm8_mem32<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, [base+disp32], imm8 (6B /r mod=10、REX.W)。imm8 は符号拡張する.
+/// IMUL r64, [base+disp32], imm8 (6B /r mod=10、REX.W)。imm8 は符号拡張する。
 pub fn imul_r64_imm8_mem32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -18150,7 +18146,7 @@ pub fn imul_r64_imm8_mem32<B: Backend>(
     Ok(())
 }
 
-/// IMUL r64, m64, imm8 SIB+disp8 (no_index, REX.W)。imm8 は符号拡張する。iostat 0x44897d 対応.
+/// IMUL r64, m64, imm8 SIB+disp8 (no_index, REX.W)。imm8 は符号拡張する。iostat 0x44897d 対応。
 pub fn imul_r64_imm8_sibd<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -18405,7 +18401,7 @@ pub fn add_rm32_imm8_abs<B: Backend>(b: &mut B, addr32: u32, imm: i8) -> Flow<B>
     Ok(())
 }
 
-/// PMINUB xmm1, xmm2。符号なしバイト毎に小さい方を選ぶ.
+/// PMINUB xmm1, xmm2。符号なしバイト毎に小さい方を選ぶ。
 pub fn pminub_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -18426,7 +18422,7 @@ pub fn pminub_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// PMAXUB xmm1, xmm2。df 0x4d0bcd 対応。符号なしバイト毎に大きい方を選ぶ.
+/// PMAXUB xmm1, xmm2。df 0x4d0bcd 対応。符号なしバイト毎に大きい方を選ぶ。
 pub fn pmaxub_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -18447,7 +18443,7 @@ pub fn pmaxub_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// CALL [base] (FF /2 SIB mod=00 no_index)。64ビット間接コール.
+/// CALL [base] (FF /2 SIB mod=00 no_index)。64ビット間接コール。
 pub fn call_r64_memnd<B: Backend>(b: &mut B, eip_next: u64, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -18464,7 +18460,7 @@ pub fn call_r64_memnd<B: Backend>(b: &mut B, eip_next: u64, base: Gpr) -> Flow<B
     Ok(())
 }
 
-/// CALL [base+index*scale] (FF /2 SIB mod=00)。64ビット間接コール.
+/// CALL [base+index*scale] (FF /2 SIB mod=00)。64ビット間接コール。
 pub fn call_r64_sib<B: Backend>(
     b: &mut B,
     eip_next: u64,
@@ -18487,7 +18483,7 @@ pub fn call_r64_sib<B: Backend>(
     Ok(())
 }
 
-/// CALL [disp32] (FF /2 SIB mod=00 base=直接番地、index なし)。64ビット間接コール.
+/// CALL [disp32] (FF /2 SIB mod=00 base=直接番地、index なし)。64ビット間接コール。
 pub fn call_r64_abs<B: Backend>(b: &mut B, eip_next: u64, disp: i32) -> Flow<B> {
     let addr = b.konst::<W64>(disp as i64 as u64);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -18503,7 +18499,7 @@ pub fn call_r64_abs<B: Backend>(b: &mut B, eip_next: u64, disp: i32) -> Flow<B> 
     Ok(())
 }
 
-/// CALL [index*scale+disp32] (FF /2 SIB mod=00 base=直接番地)。64ビット間接コール.
+/// CALL [index*scale+disp32] (FF /2 SIB mod=00 base=直接番地)。64ビット間接コール。
 pub fn call_r64_sibabs<B: Backend>(
     b: &mut B,
     eip_next: u64,
@@ -18525,7 +18521,7 @@ pub fn call_r64_sibabs<B: Backend>(
     Ok(())
 }
 
-/// CALL [index*scale+disp32] (FF /2 SIB mod=00 base=直接番地)。32ビット間接コール.
+/// CALL [index*scale+disp32] (FF /2 SIB mod=00 base=直接番地)。32ビット間接コール。
 pub fn call_r32_sibabs<B: Backend>(
     b: &mut B,
     eip_next: u32,
@@ -18548,7 +18544,7 @@ pub fn call_r32_sibabs<B: Backend>(
     Ok(())
 }
 
-/// CALL [base+index*scale+disp8] (FF /2 SIB mod=01)。64ビット間接コール.
+/// CALL [base+index*scale+disp8] (FF /2 SIB mod=01)。64ビット間接コール。
 pub fn call_r64_sibd<B: Backend>(
     b: &mut B,
     eip_next: u64,
@@ -18572,7 +18568,7 @@ pub fn call_r64_sibd<B: Backend>(
     Ok(())
 }
 
-/// CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。64ビット間接コール.
+/// CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。64ビット間接コール。
 pub fn call_r64_sibd32<B: Backend>(
     b: &mut B,
     eip_next: u64,
@@ -18638,7 +18634,7 @@ pub fn call_r32_sib<B: Backend>(
     Ok(())
 }
 
-/// CALL [base+index*scale+disp8] (FF /2 SIB mod=01)。32ビット間接コール.
+/// CALL [base+index*scale+disp8] (FF /2 SIB mod=01)。32ビット間接コール。
 pub fn call_r32_sibd<B: Backend>(
     b: &mut B,
     eip_next: u32,
@@ -18663,7 +18659,7 @@ pub fn call_r32_sibd<B: Backend>(
     Ok(())
 }
 
-/// CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。32ビット間接コール.
+/// CALL [base+index*scale+disp32] (FF /2 SIB mod=10)。32ビット間接コール。
 pub fn call_r32_sibd32<B: Backend>(
     b: &mut B,
     eip_next: u32,
@@ -18688,7 +18684,7 @@ pub fn call_r32_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOVSXD r32, m32 [base] (63 /r mod=00)。32ビット転送と等価.
+/// MOVSXD r32, m32 [base] (63 /r mod=00)。32ビット転送と等価。
 pub fn movsxd_rm32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -18696,7 +18692,7 @@ pub fn movsxd_rm32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> 
     Ok(())
 }
 
-/// MOVSXD r64, m32 [base] (REX.W + 63 /r mod=00)。符号拡張する.
+/// MOVSXD r64, m32 [base] (REX.W + 63 /r mod=00)。符号拡張する。
 pub fn movsxd_rm64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v32: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -18830,7 +18826,7 @@ pub fn movsxd_rm64_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMOVE r64, m64 [RIP+disp32] (0F 44 /r RIP、REX.W)。ZF=1 なら移す.
+/// CMOVE r64, m64 [RIP+disp32] (0F 44 /r RIP、REX.W)。ZF=1 なら移す。
 pub fn cmove_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18843,7 +18839,7 @@ pub fn cmove_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) 
     Ok(())
 }
 
-/// CMOVE r32, m32 [RIP+disp32]。ZF=1 なら移す.
+/// CMOVE r32, m32 [RIP+disp32]。ZF=1 なら移す。
 pub fn cmove_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18867,7 +18863,7 @@ pub fn cmove_r32_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// CMOVNE r64, m64 [RIP+disp32] (0F 45 /r RIP、REX.W)。ZF=0 なら移す.
+/// CMOVNE r64, m64 [RIP+disp32] (0F 45 /r RIP、REX.W)。ZF=0 なら移す。
 pub fn cmovne_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18884,7 +18880,7 @@ pub fn cmovne_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32)
     Ok(())
 }
 
-/// CMOVNE r32, m32 [RIP+disp32]。ZF=0 なら移す.
+/// CMOVNE r32, m32 [RIP+disp32]。ZF=0 なら移す。
 pub fn cmovne_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18901,7 +18897,7 @@ pub fn cmovne_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32)
     Ok(())
 }
 
-/// CMOVBE r32, m32 [RIP+disp32]。CF=1 または ZF=1 なら移す。sv 0x4512c9 対応.
+/// CMOVBE r32, m32 [RIP+disp32]。CF=1 または ZF=1 なら移す。sv 0x4512c9 対応。
 pub fn cmovbe_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18918,7 +18914,7 @@ pub fn cmovbe_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32)
     Ok(())
 }
 
-/// CMOVBE r64, m64 [RIP+disp32]。CF=1 または ZF=1 なら移す.
+/// CMOVBE r64, m64 [RIP+disp32]。CF=1 または ZF=1 なら移す。
 pub fn cmovbe_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -18965,7 +18961,7 @@ pub fn cmovne_r32_abs<B: Backend>(b: &mut B, dst: Gpr, addr32: u32) -> Flow<B> {
     Ok(())
 }
 
-/// CALL r/m64 [base+disp32] (FF /2 mod=10)。リターン先を積んで間接ジャンプ.
+/// CALL r/m64 [base+disp32] (FF /2 mod=10)。リターン先を積んで間接ジャンプ。
 pub fn call_r64_mem32<B: Backend>(b: &mut B, eip_next: u64, base: Gpr, disp: i32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let target64: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -19000,7 +18996,7 @@ pub fn call_r32_mem32<B: Backend>(b: &mut B, eip_next: u32, base: Gpr, disp: i32
     Ok(())
 }
 
-/// PUSH imm8 (6A ib、32ビット)。4バイト積む.
+/// PUSH imm8 (6A ib、32ビット)。4バイト積む。
 pub fn push_imm8_32<B: Backend>(b: &mut B, imm: i8) -> Flow<B> {
     let v = b.konst::<W32>(imm as i32 as u32);
     let esp = read(b, Gpr(4));
@@ -19012,7 +19008,7 @@ pub fn push_imm8_32<B: Backend>(b: &mut B, imm: i8) -> Flow<B> {
     Ok(())
 }
 
-/// PUSH imm8 (6A ib、64ビット)。符号拡張して8バイト積む.
+/// PUSH imm8 (6A ib、64ビット)。符号拡張して8バイト積む。
 pub fn push_imm8_64<B: Backend>(b: &mut B, imm: i8) -> Flow<B> {
     let v = b.konst::<W64>(imm as i64 as u64);
     let rsp = read64(b, Gpr(4));
@@ -19023,7 +19019,7 @@ pub fn push_imm8_64<B: Backend>(b: &mut B, imm: i8) -> Flow<B> {
     Ok(())
 }
 
-/// PUSH imm32 (68 id、32ビット)。4バイト積む.
+/// PUSH imm32 (68 id、32ビット)。4バイト積む。
 pub fn push_imm32_32<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     let v = b.konst::<W32>(imm);
     let esp = read(b, Gpr(4));
@@ -19035,7 +19031,7 @@ pub fn push_imm32_32<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// PUSH imm32 (68 id、64ビット)。符号拡張して8バイト積む.
+/// PUSH imm32 (68 id、64ビット)。符号拡張して8バイト積む。
 pub fn push_imm32_64<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     let v = b.konst::<W64>(imm as i32 as i64 as u64);
     let rsp = read64(b, Gpr(4));
@@ -19046,7 +19042,7 @@ pub fn push_imm32_64<B: Backend>(b: &mut B, imm: u32) -> Flow<B> {
     Ok(())
 }
 
-/// CMPB m8,imm8 [base] (80 /7 mod=00)。8ビットを比較し、6 旗を更新する.
+/// CMPB m8,imm8 [base] (80 /7 mod=00)。8ビットを比較し、6 旗を更新する。
 pub fn cmp_rm8_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = read64(b, base);
@@ -19057,7 +19053,7 @@ pub fn cmp_rm8_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// CMPB m8,imm8 [base+index*scale] (80 /7 SIB mod=00 indexed)。grep 0x43e0e4 対応.
+/// CMPB m8,imm8 [base+index*scale] (80 /7 SIB mod=00 indexed)。grep 0x43e0e4 対応。
 pub fn cmp_rm8_imm_sib_idx<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -19074,7 +19070,7 @@ pub fn cmp_rm8_imm_sib_idx<B: Backend>(
     Ok(())
 }
 
-/// XCHG r32, RAX (91-97)。dst と RAX を交換.
+/// XCHG r32, RAX (91-97)。dst と RAX を交換。
 pub fn xchg_r32_ax<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     let a = read(b, dst);
     let c = read(b, Gpr(0));
@@ -19092,7 +19088,7 @@ pub fn xchg_r64_ax<B: Backend>(b: &mut B, dst: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOV r8,[base+index*scale] (8A /r SIB mod=00)。8ビットロード.
+/// MOV r8,[base+index*scale] (8A /r SIB mod=00)。8ビットロード。
 pub fn mov_r8_m8_sib<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19178,7 +19174,7 @@ pub fn dec_r64<B: Backend>(b: &mut B, rd: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CMP r/m8, r8 reg-direct (38 /r mod=11)。mem役=dst rm を src reg と比較.
+/// CMP r/m8, r8 reg-direct (38 /r mod=11)。mem役=dst rm を src reg と比較。
 pub fn cmp_m8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19194,7 +19190,7 @@ pub fn cmp_m8_r8<B: Backend>(
     Ok(())
 }
 
-/// SUB r/m8, r8 reg-direct (28 /r mod=11)。dst rm から src reg を引いて書き戻す.
+/// SUB r/m8, r8 reg-direct (28 /r mod=11)。dst rm から src reg を引いて書き戻す。
 pub fn sub_m8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19242,7 +19238,7 @@ pub fn sub_m8_r8_sib<B: Backend>(
     Ok(())
 }
 
-/// OR [base+disp8], r8 (08 /r SIB mod=01, no_index)。sed 0x4a87dd 対応.
+/// OR [base+disp8], r8 (08 /r SIB mod=01, no_index)。sed 0x4a87dd 対応。
 pub fn or_m8_r8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr, high: bool) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = eff_addr(b, base, disp);
@@ -19254,7 +19250,7 @@ pub fn or_m8_r8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr, high:
     Ok(())
 }
 
-/// OR [base+disp32], r8 (08 /r mod=10)。udhcpc 0x44426d 対応.
+/// OR [base+disp32], r8 (08 /r mod=10)。udhcpc 0x44426d 対応。
 pub fn or_m8_r8_mem32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -19292,7 +19288,7 @@ pub fn or_m8_r8_sibd<B: Backend>(
     Ok(())
 }
 
-/// OR [rip+disp32], r8 (08 /r mod=00 rm=101)。hdparm 0x417721 対応.
+/// OR [rip+disp32], r8 (08 /r mod=00 rm=101)。hdparm 0x417721 対応。
 pub fn or_m8_r8_rip<B: Backend>(
     b: &mut B,
     next_rip: u64,
@@ -19324,7 +19320,7 @@ pub fn or_m8_r8_abs<B: Backend>(b: &mut B, addr32: u32, src: Gpr, high: bool) ->
     Ok(())
 }
 
-/// OR r/m8, r8 reg-direct (08 /r mod=11)。dst rm と src reg の OR で 5 旗を更新する.
+/// OR r/m8, r8 reg-direct (08 /r mod=11)。dst rm と src reg の OR で 5 旗を更新する。
 pub fn or_m8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19341,7 +19337,7 @@ pub fn or_m8_r8<B: Backend>(
     Ok(())
 }
 
-/// XOR r/m8, r8 reg-direct (30 /r mod=11)。dst rm と src reg の XOR で 5 旗を更新する.
+/// XOR r/m8, r8 reg-direct (30 /r mod=11)。dst rm と src reg の XOR で 5 旗を更新する。
 pub fn xor_m8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19389,7 +19385,7 @@ pub fn xor_m8_r8_sib<B: Backend>(
     Ok(())
 }
 
-/// AND r/m8, r8 reg-direct (20 /r mod=11)。dst rm と src reg の AND で 5 旗を更新する.
+/// AND r/m8, r8 reg-direct (20 /r mod=11)。dst rm と src reg の AND で 5 旗を更新する。
 pub fn and_m8_r8<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -19418,7 +19414,7 @@ pub fn and_m8_r8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, src: Gpr, high
     Ok(())
 }
 
-/// XADD r32, m32 [base] (0F C1 mod=00)。dst とメモリを交換加算し、ADD の旗を立てる.
+/// XADD r32, m32 [base] (0F C1 mod=00)。dst とメモリを交換加算し、ADD の旗を立てる。
 pub fn xadd_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -19431,7 +19427,7 @@ pub fn xadd_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// XADD r32, m32 [RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視.
+/// XADD r32, m32 [RIP+disp32] (0F C1 mod=00 rm=101)。LOCK は無視。
 pub fn xadd_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -19446,7 +19442,7 @@ pub fn xadd_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -
     Ok(())
 }
 
-/// SHLD r/m32,r32,CL (0F A5 /r mod=11)。dst を count だけ左へ二重シフトする.
+/// SHLD r/m32,r32,CL (0F A5 /r mod=11)。dst を count だけ左へ二重シフトする。
 pub fn shld_r32_cl<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -19464,7 +19460,7 @@ pub fn shld_r32_cl<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let v = b.select::<W32>(active, v0, x);
     write(b, dst, v);
     clear_hi(b, dst);
-    // 旗は SHL に準じる。count==0 では保存.
+    // 旗は SHL に準じる。count==0 では保存。
     let old: B::V<W32> = b.get(eflags_ref());
     let one = b.konst::<W32>(1);
     let c1 = b.sub::<W32>(count, one);
@@ -19550,7 +19546,7 @@ pub fn shld_r64_cl<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// SHRD r/m32,r32,CL (0F AD /r mod=11)。dst を count だけ右へ二重シフトする.
+/// SHRD r/m32,r32,CL (0F AD /r mod=11)。dst を count だけ右へ二重シフトする。
 pub fn shrd_r32_cl<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read(b, dst);
     let y = read(b, src);
@@ -19568,7 +19564,7 @@ pub fn shrd_r32_cl<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let v = b.select::<W32>(active, v0, x);
     write(b, dst, v);
     clear_hi(b, dst);
-    // 旗は SHR に準じる。count==0 では保存.
+    // 旗は SHR に準じる。count==0 では保存。
     let old: B::V<W32> = b.get(eflags_ref());
     let one = b.konst::<W32>(1);
     let c1 = b.sub::<W32>(count, one);
@@ -19743,7 +19739,7 @@ pub fn shrd_r64_imm8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, n: u8) -> Flow<B
     Ok(())
 }
 
-/// SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。i386 sha 系の 64bit シフト.
+/// SHLD r/m32,r32,imm8 (0F A4 /r ib mod=11)。i386 sha 系の 64bit シフト。
 pub fn shld_r32_imm8<B: Backend>(b: &mut B, dst: Gpr, src: Gpr, n: u8) -> Flow<B> {
     let n = n & 31;
     if n == 0 {
@@ -20070,7 +20066,7 @@ pub fn psrldq_xmm<B: Backend>(b: &mut B, dst: Xmm, imm: u8) -> Flow<B> {
     Ok(())
 }
 
-/// PSUBB xmm1, xmm2 (66 0F F8 /r)。バイト毎に wraparound 減算する.
+/// PSUBB xmm1, xmm2 (66 0F F8 /r)。バイト毎に wraparound 減算する。
 pub fn psubb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -20091,7 +20087,7 @@ pub fn psubb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// PADDB xmm1, xmm2 (66 0F FC /r)。バイト毎に wraparound 加算する.
+/// PADDB xmm1, xmm2 (66 0F FC /r)。バイト毎に wraparound 加算する。
 pub fn paddb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let a: B::V<W128> = b.get(xmm_ref(dst));
     let c: B::V<W128> = b.get(xmm_ref(src));
@@ -20123,7 +20119,7 @@ pub fn pcmpgtb_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
         let bias = b.konst::<W128>(0x80);
         let ab = b.shr_l::<W128>(a, shift);
         let cb = b.shr_l::<W128>(c, shift);
-        // 符号付き比較は 0x80 バイアスで符号なし比較に直す.
+        // 符号付き比較は 0x80 バイアスで符号なし比較に直す。
         let ab8 = b.and::<W128>(ab, mask);
         let cb8 = b.and::<W128>(cb, mask);
         let au = b.xor::<W128>(ab8, bias);
@@ -20150,7 +20146,7 @@ pub fn pandn_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
 }
 
 /// CVTSI2SD xmm, r64 (F2 REX.W 0F 2A /r reg-direct)。64ビット整数を倍精度に変換し
-/// XMM 下位64に置く。上位64は保持する。丸めは最近接偶数 (rm=0) とする.
+/// XMM 下位64に置く。上位64は保持する。丸めは最近接偶数 (rm=0) とする。
 pub fn cvtsi2sd_r64<B: Backend>(b: &mut B, dst: Xmm, src: Gpr) -> Flow<B> {
     use polyisa_sem::F64;
     let v64: B::V<W64> = read64(b, src);
@@ -20167,7 +20163,7 @@ pub fn cvtsi2sd_r64<B: Backend>(b: &mut B, dst: Xmm, src: Gpr) -> Flow<B> {
 }
 
 /// CVTSI2SD xmm, m32 [base+disp8] (F2 0F 2A /r mod=01)。32ビット整数を倍精度に変換し
-/// XMM 下位64に置く。上位64は保持する。丸めは最近接偶数 (rm=0) とする.
+/// XMM 下位64に置く。上位64は保持する。丸めは最近接偶数 (rm=0) とする。
 pub fn cvtsi2sd_xmm_m32_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::F64;
     let addr = eff_addr(b, base, disp);
@@ -20329,7 +20325,7 @@ pub fn cvtsi2sd_xmm_m64_sib<B: Backend>(
     Ok(())
 }
 
-/// ADDSD xmm1, xmm2 (F2 0F 58 /r reg-direct)。下位64の倍精度加算。上位64は dst のまま.
+/// ADDSD xmm1, xmm2 (F2 0F 58 /r reg-direct)。下位64の倍精度加算。上位64は dst のまま。
 pub fn addsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20349,7 +20345,7 @@ pub fn addsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// ADDSD xmm,m64 [base+disp32] (F2 0F 58 mod=10)。上位64は dst のまま.
+/// ADDSD xmm,m64 [base+disp32] (F2 0F 58 mod=10)。上位64は dst のまま。
 pub fn addsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20369,7 +20365,7 @@ pub fn addsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32
     Ok(())
 }
 
-/// ADDSD xmm,m64 [base] (F2 0F 58 mod=00)。[base] の倍精度を下位64に加える。上位64は dst のまま.
+/// ADDSD xmm,m64 [base] (F2 0F 58 mod=00)。[base] の倍精度を下位64に加える。上位64は dst のまま。
 pub fn addsd_xmm_m64_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20415,7 +20411,7 @@ pub fn addsd_xmm_m64_sib<B: Backend>(
     Ok(())
 }
 
-/// ADDSD xmm,m64 [base+disp8] (F2 0F 58 SIB mod=01, no_index)。seq 0x499253 対応.
+/// ADDSD xmm,m64 [base+disp8] (F2 0F 58 SIB mod=01, no_index)。seq 0x499253 対応。
 pub fn addsd_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20462,7 +20458,7 @@ pub fn addsd_xmm_m64_sibd<B: Backend>(
     Ok(())
 }
 
-/// ADDSD xmm,m64 RIP (F2 0F 58)。[RIP+disp] の倍精度を下位64に加える。上位64は dst のまま.
+/// ADDSD xmm,m64 RIP (F2 0F 58)。[RIP+disp] の倍精度を下位64に加える。上位64は dst のまま。
 pub fn addsd_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let base = b.konst::<W64>(next_rip);
@@ -20504,7 +20500,7 @@ pub fn addsd_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// SUBSD xmm,m64 RIP (F2 0F 5C)。[RIP+disp] の倍精度を下位64から引く。上位64は dst のまま.
+/// SUBSD xmm,m64 RIP (F2 0F 5C)。[RIP+disp] の倍精度を下位64から引く。上位64は dst のまま。
 pub fn subsd_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let base = b.konst::<W64>(next_rip);
@@ -20526,7 +20522,7 @@ pub fn subsd_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i
     Ok(())
 }
 
-/// SUBSD xmm,m64 [base+disp8] (F2 0F 5C SIB mod=01, no_index)。上位64は dst のまま.
+/// SUBSD xmm,m64 [base+disp8] (F2 0F 5C SIB mod=01, no_index)。上位64は dst のまま。
 pub fn subsd_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20546,7 +20542,7 @@ pub fn subsd_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) 
     Ok(())
 }
 
-/// SUBSD xmm,m64 [base+index*scale+disp8] (F2 0F 5C SIB mod=01)。上位64は dst のまま.
+/// SUBSD xmm,m64 [base+index*scale+disp8] (F2 0F 5C SIB mod=01)。上位64は dst のまま。
 pub fn subsd_xmm_m64_sibd<B: Backend>(
     b: &mut B,
     dst: Xmm,
@@ -20573,7 +20569,7 @@ pub fn subsd_xmm_m64_sibd<B: Backend>(
     Ok(())
 }
 
-/// SUBSD xmm,m64 [base+index*scale+disp32] (F2 0F 5C SIB mod=10)。ntpd 0x42c207 対応.
+/// SUBSD xmm,m64 [base+index*scale+disp32] (F2 0F 5C SIB mod=10)。ntpd 0x42c207 対応。
 pub fn subsd_xmm_m64_sibd32<B: Backend>(
     b: &mut B,
     dst: Xmm,
@@ -20600,7 +20596,7 @@ pub fn subsd_xmm_m64_sibd32<B: Backend>(
     Ok(())
 }
 
-/// SUBSD xmm,m64 [base+disp32] (F2 0F 5C mod=10)。上位64は dst のまま.
+/// SUBSD xmm,m64 [base+disp32] (F2 0F 5C mod=10)。上位64は dst のまま。
 pub fn subsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let addr = eff_addr32(b, base, disp);
@@ -20620,7 +20616,7 @@ pub fn subsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32
     Ok(())
 }
 
-/// SUBSD xmm,[disp32] (32ビット絶対番地)。下位64の倍精度減算。上位64は dst のまま.
+/// SUBSD xmm,[disp32] (32ビット絶対番地)。下位64の倍精度減算。上位64は dst のまま。
 pub fn subsd_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B> {
     use polyisa_sem::F64;
     let addr = b.konst::<W64>(addr32 as u64);
@@ -20640,7 +20636,7 @@ pub fn subsd_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// SUBSD xmm1, xmm2 (F2 0F 5C /r reg-direct)。下位64の倍精度減算。上位64は dst のまま.
+/// SUBSD xmm1, xmm2 (F2 0F 5C /r reg-direct)。下位64の倍精度減算。上位64は dst のまま。
 pub fn subsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20660,7 +20656,7 @@ pub fn subsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// CVTSS2SD xmm,m32 (F3 0F 5A mod=00)。[base] の単精度を倍精度にして dst の下位64へ書く。上位64は dst のまま.
+/// CVTSS2SD xmm,m32 (F3 0F 5A mod=00)。[base] の単精度を倍精度にして dst の下位64へ書く。上位64は dst のまま。
 pub fn cvtss2sd_xmm_m32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     use polyisa_sem::{F32, F64};
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20678,7 +20674,7 @@ pub fn cvtss2sd_xmm_m32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CVTSD2SS xmm,m64 (F2 0F 5A mod=00)。[base] の倍精度を単精度にして dst の下位32へ書く。上位96は dst のまま.
+/// CVTSD2SS xmm,m64 (F2 0F 5A mod=00)。[base] の倍精度を単精度にして dst の下位32へ書く。上位96は dst のまま。
 pub fn cvtsd2ss_xmm_m64<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     use polyisa_sem::{F32, F64};
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20695,7 +20691,7 @@ pub fn cvtsd2ss_xmm_m64<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// CVTSD2SS xmm,xmm (F2 0F 5A /r)。src の下位64の倍精度を単精度にして dst の下位32へ書く。上位96は dst のまま.
+/// CVTSD2SS xmm,xmm (F2 0F 5A /r)。src の下位64の倍精度を単精度にして dst の下位32へ書く。上位96は dst のまま。
 pub fn cvtsd2ss_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::{F32, F64};
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20712,7 +20708,7 @@ pub fn cvtsd2ss_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// CVTSS2SD xmm,xmm (F3 0F 5A /r)。src の下位32の単精度を倍精度にして dst の下位64へ書く。上位64は dst のまま.
+/// CVTSS2SD xmm,xmm (F3 0F 5A /r)。src の下位32の単精度を倍精度にして dst の下位64へ書く。上位64は dst のまま。
 pub fn cvtss2sd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::{F32, F64};
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20730,7 +20726,7 @@ pub fn cvtss2sd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// SQRTSD xmm,xmm (F2 0F 51 /r)。src の下位64の平方根を dst の下位64へ書く。上位64は dst のまま.
+/// SQRTSD xmm,xmm (F2 0F 51 /r)。src の下位64の平方根を dst の下位64へ書く。上位64は dst のまま。
 pub fn sqrtsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20748,7 +20744,7 @@ pub fn sqrtsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// MULSD xmm1, xmm2 (F2 0F 59 /r reg-direct)。下位64の倍精度乗算。上位64は dst のまま.
+/// MULSD xmm1, xmm2 (F2 0F 59 /r reg-direct)。下位64の倍精度乗算。上位64は dst のまま。
 pub fn mulsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20768,7 +20764,7 @@ pub fn mulsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// MINSD xmm,xmm (F2 0F 5D /r)。下位64の小さい方を dst に置く。上位64は dst のまま。ping 0x42e6d9 対応.
+/// MINSD xmm,xmm (F2 0F 5D /r)。下位64の小さい方を dst に置く。上位64は dst のまま。ping 0x42e6d9 対応。
 pub fn minsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20788,7 +20784,7 @@ pub fn minsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// DIVSD xmm,xmm (F2 0F 5E /r)。src の下位64で dst の下位64を割る。上位64は dst のまま。dd 0x492911 対応.
+/// DIVSD xmm,xmm (F2 0F 5E /r)。src の下位64で dst の下位64を割る。上位64は dst のまま。dd 0x492911 対応。
 pub fn divsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20808,7 +20804,7 @@ pub fn divsd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// DIVSD xmm,m64 RIP (F2 0F 5E)。[RIP+disp] の倍精度で下位64を割る。上位64は dst のまま。dd 0x4928e8 対応.
+/// DIVSD xmm,m64 RIP (F2 0F 5E)。[RIP+disp] の倍精度で下位64を割る。上位64は dst のまま。dd 0x4928e8 対応。
 pub fn divsd_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let base = b.konst::<W64>(next_rip);
@@ -20850,7 +20846,7 @@ pub fn divsd_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// MULSD xmm,m64 RIP (F2 0F 59)。[RIP+disp] の倍精度を下位64に掛ける。上位64は dst のまま.
+/// MULSD xmm,m64 RIP (F2 0F 59)。[RIP+disp] の倍精度を下位64に掛ける。上位64は dst のまま。
 pub fn mulsd_xmm_m64_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let base = b.konst::<W64>(next_rip);
@@ -20892,7 +20888,7 @@ pub fn mulsd_xmm_m64_abs<B: Backend>(b: &mut B, dst: Xmm, addr32: u32) -> Flow<B
     Ok(())
 }
 
-/// MULSD xmm,m64 [base+disp32] (F2 0F 59 mod=10)。上位64は dst のまま.
+/// MULSD xmm,m64 [base+disp32] (F2 0F 59 mod=10)。上位64は dst のまま。
 pub fn mulsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20912,7 +20908,7 @@ pub fn mulsd_xmm_m64_mem32<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i32
     Ok(())
 }
 
-/// MULSD xmm,m64 [base] (F2 0F 59 SIB mod=00、index なし)。上位64は dst のまま.
+/// MULSD xmm,m64 [base] (F2 0F 59 SIB mod=00、index なし)。上位64は dst のまま。
 pub fn mulsd_xmm_m64_memnd<B: Backend>(b: &mut B, dst: Xmm, base: Gpr) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -20958,7 +20954,7 @@ pub fn mulsd_xmm_m64_sib<B: Backend>(
     Ok(())
 }
 
-/// MULSD xmm,m64 [base+disp8] (F2 0F 59 SIB mod=01, no_index)。seq 0x49924a 対応.
+/// MULSD xmm,m64 [base+disp8] (F2 0F 59 SIB mod=01, no_index)。seq 0x49924a 対応。
 pub fn mulsd_xmm_m64_mem8<B: Backend>(b: &mut B, dst: Xmm, base: Gpr, disp: i8) -> Flow<B> {
     use polyisa_sem::F64;
     let a128: B::V<W128> = b.get(xmm_ref(dst));
@@ -21005,7 +21001,7 @@ pub fn mulsd_xmm_m64_sibd<B: Backend>(
     Ok(())
 }
 
-/// COMISD xmm1, xmm2 (66 0F 2F /r reg-direct)。下位64の倍精度を比較し ZF/PF/CF を立てる.
+/// COMISD xmm1, xmm2 (66 0F 2F /r reg-direct)。下位64の倍精度を比較し ZF/PF/CF を立てる。
 /// OF/SF/AF は 0 にする。順序なし (NaN) では ZF=PF=CF=1。
 pub fn comisd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
@@ -21017,7 +21013,7 @@ pub fn comisd_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm) -> Flow<B> {
     let c: B::V<F64> = b.trunc::<W64, F64>(clo64);
     let one32 = b.konst::<W32>(1);
     let zero32 = b.konst::<W32>(0);
-    // B 同士の論理演算はないため、0/1 に整数化して組み立てる.
+    // B 同士の論理演算はないため、0/1 に整数化して組み立てる。
     let aa = b.feq(a, a);
     let aa1 = b.select::<W32>(aa, one32, zero32);
     let cc = b.feq(c, c);
@@ -21195,7 +21191,7 @@ pub fn ucomisd_xmm_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32
     Ok(())
 }
 
-/// CVTTSD2SI r64, m64 [base] (F2 REX.W 0F 2C /r SIB mod=00、index なし)。切り捨て変換.
+/// CVTTSD2SI r64, m64 [base] (F2 REX.W 0F 2C /r SIB mod=00、index なし)。切り捨て変換。
 pub fn cvttsd2si_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::F64;
     let addr = read64(b, base);
@@ -21206,7 +21202,7 @@ pub fn cvttsd2si_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B
     Ok(())
 }
 
-/// CVTTSD2SI r32, m64 [base]。32ビット結果は上位を clear_hi が消す.
+/// CVTTSD2SI r32, m64 [base]。32ビット結果は上位を clear_hi が消す。
 pub fn cvttsd2si_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::F64;
     let addr = read64(b, base);
@@ -21251,7 +21247,7 @@ pub fn cvttsd2si_r32_sib<B: Backend>(
     Ok(())
 }
 
-/// CVTTSD2SI r64, xmm (F2 REX.W 0F 2C /r reg-direct)。倍精度を64ビット整数に切り捨て変換.
+/// CVTTSD2SI r64, xmm (F2 REX.W 0F 2C /r reg-direct)。倍精度を64ビット整数に切り捨て変換。
 pub fn cvttsd2si_r64<B: Backend>(b: &mut B, dst: Gpr, src: Xmm) -> Flow<B> {
     use polyisa_sem::F64;
     let c128: B::V<W128> = b.get(xmm_ref(src));
@@ -21262,7 +21258,7 @@ pub fn cvttsd2si_r64<B: Backend>(b: &mut B, dst: Gpr, src: Xmm) -> Flow<B> {
     Ok(())
 }
 
-/// CALL r/m64 reg-direct (FF /2 mod=11)。64ビット間接コール.
+/// CALL r/m64 reg-direct (FF /2 mod=11)。64ビット間接コール。
 pub fn call_r64_rm<B: Backend>(b: &mut B, eip_next: u64, src: Gpr) -> Flow<B> {
     let target64: B::V<W64> = read64(b, src);
     let ret_addr = eip_next;
@@ -21295,7 +21291,7 @@ pub fn call_r32_rm<B: Backend>(b: &mut B, eip_next: u32, src: Gpr) -> Flow<B> {
     Ok(())
 }
 
-/// MOV r8,imm8 (B0+r ib)。8ビット即値を書く.
+/// MOV r8,imm8 (B0+r ib)。8ビット即値を書く。
 pub fn mov_r8_imm<B: Backend>(b: &mut B, dst: Gpr, high: bool, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let v = b.konst::<W8>(imm);
@@ -21379,7 +21375,7 @@ pub fn and_rm64_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -
     Ok(())
 }
 
-/// AND m16,imm8 [base+disp8] (66 83 /4 mod=01)。16ビット AND で書戻す.
+/// AND m16,imm8 [base+disp8] (66 83 /4 mod=01)。16ビット AND で書戻す。
 pub fn and_m16_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -21482,7 +21478,7 @@ pub fn or_rm64_imm8_sibd<B: Backend>(
     Ok(())
 }
 
-/// ADD m32,imm8 [base+index*scale+disp8] (83 /0 SIB mod=01)。test 0x5b1d4e 対応.
+/// ADD m32,imm8 [base+index*scale+disp8] (83 /0 SIB mod=01)。test 0x5b1d4e 対応。
 pub fn add_rm32_imm8_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -21500,7 +21496,7 @@ pub fn add_rm32_imm8_sibd<B: Backend>(
     Ok(())
 }
 
-/// ADD m64,imm8 [base+index*scale+disp8] (83 /0 SIB mod=01, REX.W)。test 0x5b1d4e 対応.
+/// ADD m64,imm8 [base+index*scale+disp8] (83 /0 SIB mod=01, REX.W)。test 0x5b1d4e 対応。
 pub fn add_rm64_imm8_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -21518,7 +21514,7 @@ pub fn add_rm64_imm8_sibd<B: Backend>(
     Ok(())
 }
 
-/// OR m32,imm8 [base+index*scale] (83 /1 SIB mod=00)。awk 0x4a1704 対応.
+/// OR m32,imm8 [base+index*scale] (83 /1 SIB mod=00)。awk 0x4a1704 対応。
 pub fn or_rm32_imm8_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -21606,7 +21602,7 @@ pub fn cmp_rm64_imm8_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: i8) -
     Ok(())
 }
 
-/// CMP m32,imm8 [base+index*scale+disp8] (83 /7 SIB mod=01)。seq 10 の停止点 0x45bbd8 対応.
+/// CMP m32,imm8 [base+index*scale+disp8] (83 /7 SIB mod=01)。seq 10 の停止点 0x45bbd8 対応。
 pub fn cmp_rm32_imm8_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -21699,7 +21695,7 @@ pub fn cmp_rm64_imm8_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMP m64,imm8 [base+index*scale+disp8] (83 /7 SIB mod=01, REX.W)。seq 10 の停止点 0x45bbd8 対応.
+/// CMP m64,imm8 [base+index*scale+disp8] (83 /7 SIB mod=01, REX.W)。seq 10 の停止点 0x45bbd8 対応。
 pub fn cmp_rm64_imm8_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -21788,7 +21784,7 @@ pub fn test_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     Ok(())
 }
 
-/// TEST r16,r16 (66 85 /r reg-direct)。AND 結果で 5 旗を更新する（CF=0、OF=0）.
+/// TEST r16,r16 (66 85 /r reg-direct)。AND 結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn test_rm16<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let x = read16(b, dst);
     let y = read16(b, src);
@@ -21808,7 +21804,7 @@ pub fn test_m16_r16_memnd<B: Backend>(b: &mut B, base: Gpr, src: Gpr) -> Flow<B>
     Ok(())
 }
 
-/// TEST m16,imm16 [base] (66 F7 /0 mod=00)。16ビット AND の結果で 5 旗を更新する（CF=0、OF=0）.
+/// TEST m16,imm16 [base] (66 F7 /0 mod=00)。16ビット AND の結果で 5 旗を更新する（CF=0、OF=0）。
 pub fn test_m16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
@@ -21819,7 +21815,7 @@ pub fn test_m16_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u16) -> Flow<B>
     Ok(())
 }
 
-/// TEST m16,imm16 [base+disp8] (66 F7 /0 mod=01)。hexdump 0x5c8822 対応.
+/// TEST m16,imm16 [base+disp8] (66 F7 /0 mod=01)。hexdump 0x5c8822 対応。
 pub fn test_m16_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr(b, base, disp);
@@ -21830,7 +21826,7 @@ pub fn test_m16_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u16) -
     Ok(())
 }
 
-/// TEST m32,imm32 RIP (F7 05 + disp32 + imm32)。[RIP+disp] の32ビット AND で 5 旗を更新する.
+/// TEST m32,imm32 RIP (F7 05 + disp32 + imm32)。[RIP+disp] の32ビット AND で 5 旗を更新する。
 pub fn test_rm32_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -21842,7 +21838,7 @@ pub fn test_rm32_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u
     Ok(())
 }
 
-/// TEST m64,imm32 RIP (REX.W F7 05)。imm32 は符号拡張する.
+/// TEST m64,imm32 RIP (REX.W F7 05)。imm32 は符号拡張する。
 pub fn test_rm64_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -21864,7 +21860,7 @@ pub fn test_rm32_imm_abs<B: Backend>(b: &mut B, addr32: u32, imm: u32) -> Flow<B
     Ok(())
 }
 
-/// TEST m16,imm16 RIP (66 F7 05 + disp32 + imm16)。[RIP+disp] の16ビット AND で 5 旗を更新する.
+/// TEST m16,imm16 RIP (66 F7 05 + disp32 + imm16)。[RIP+disp] の16ビット AND で 5 旗を更新する。
 pub fn test_m16_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u16) -> Flow<B> {
     use polyisa_sem::W16;
     let base = b.konst::<W64>(next_rip);
@@ -21925,7 +21921,7 @@ pub fn pshuflw_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm, imm: u8) -> Flow<B
         let part = b.shl::<W128>(w, pos);
         acc = b.or::<W128>(acc, part);
     }
-    // 上位 64 ビットは src のまま.
+    // 上位 64 ビットは src のまま。
     let hi_shift = b.konst::<W128>(64);
     let hi = b.shr_l::<W128>(v, hi_shift);
     let hi_back = b.shl::<W128>(hi, hi_shift);
@@ -21934,7 +21930,7 @@ pub fn pshuflw_xmm<B: Backend>(b: &mut B, dst: Xmm, src: Xmm, imm: u8) -> Flow<B
     Ok(())
 }
 
-/// MOVQ [base],xmm (66 0F D6 /r mod=00)。XMM 下位64を書く.
+/// MOVQ [base],xmm (66 0F D6 /r mod=00)。XMM 下位64を書く。
 pub fn movq_m64_xmm_memnd<B: Backend>(b: &mut B, src: Xmm, base: Gpr) -> Flow<B> {
     let addr = read64(b, base);
     let v128: B::V<W128> = b.get(xmm_ref(src));
@@ -21961,7 +21957,7 @@ pub fn movq_m64_xmm_mem32<B: Backend>(b: &mut B, src: Xmm, base: Gpr, disp: i32)
     Ok(())
 }
 
-/// ADD r32, [base+index*scale] (03 /r SIB mod=00)。md5sum 0x5ca46d 対応.
+/// ADD r32, [base+index*scale] (03 /r SIB mod=00)。md5sum 0x5ca46d 対応。
 pub fn add_r32_sib<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, idx: Gpr, shift: u32) -> Flow<B> {
     let addr = sib_addr_scaled(b, shift, 0, base, idx);
     let y: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -22165,7 +22161,7 @@ pub fn xor_r64_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV [base],r16 (66 89 mod=00)。16ビットストア.
+/// MOV [base],r16 (66 89 mod=00)。16ビットストア。
 pub fn mov_m16_r16_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
@@ -22174,7 +22170,7 @@ pub fn mov_m16_r16_memnd<B: Backend>(b: &mut B, src: Gpr, base: Gpr) -> Flow<B> 
     Ok(())
 }
 
-/// MOV [base+index*scale+disp32],r16 (66 89 SIB mod=10)。gzip 0x4859e4 対応.
+/// MOV [base+index*scale+disp32],r16 (66 89 SIB mod=10)。gzip 0x4859e4 対応。
 pub fn mov_m16_r16_sibd32<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -22190,7 +22186,7 @@ pub fn mov_m16_r16_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV [base+index*scale],r16 (66 89 SIB mod=00)。16ビットストア.
+/// MOV [base+index*scale],r16 (66 89 SIB mod=00)。16ビットストア。
 pub fn mov_m16_r16_sib<B: Backend>(
     b: &mut B,
     src: Gpr,
@@ -22205,7 +22201,7 @@ pub fn mov_m16_r16_sib<B: Backend>(
     Ok(())
 }
 
-/// MOV r16,[base] (66 8B mod=00)。上位は保存.
+/// MOV r16,[base] (66 8B mod=00)。上位は保存。
 pub fn mov_r16_m16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = read64(b, base);
@@ -22214,7 +22210,7 @@ pub fn mov_r16_m16_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> 
     Ok(())
 }
 
-/// MOV r16,[base+index*scale] (66 8B SIB mod=00)。上位は保存.
+/// MOV r16,[base+index*scale] (66 8B SIB mod=00)。上位は保存。
 pub fn mov_r16_m16_sib<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -22229,7 +22225,7 @@ pub fn mov_r16_m16_sib<B: Backend>(
     Ok(())
 }
 
-/// MOV r16,[base+disp32] (66 8B mod=10)。上位は保存.
+/// MOV r16,[base+disp32] (66 8B mod=10)。上位は保存。
 pub fn mov_r16_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = eff_addr32(b, base, disp);
@@ -22238,7 +22234,7 @@ pub fn mov_r16_m16_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) 
     Ok(())
 }
 
-/// MOV r16,[base+index*scale+disp32] (66 8B SIB mod=10)。上位は保存.
+/// MOV r16,[base+index*scale+disp32] (66 8B SIB mod=10)。上位は保存。
 pub fn mov_r16_m16_sibd32<B: Backend>(
     b: &mut B,
     dst: Gpr,
@@ -22254,7 +22250,7 @@ pub fn mov_r16_m16_sibd32<B: Backend>(
     Ok(())
 }
 
-/// MOV r16,[disp32] (66 8B の i386 絶対番地形)。上位は保存.
+/// MOV r16,[disp32] (66 8B の i386 絶対番地形)。上位は保存。
 pub fn mov_r16_m16_abs<B: Backend>(b: &mut B, dst: Gpr, disp: u32) -> Flow<B> {
     use polyisa_sem::W16;
     let addr = b.konst::<W64>(u64::from(disp));
@@ -22272,7 +22268,7 @@ pub fn mov_m16_r16_abs<B: Backend>(b: &mut B, src: Gpr, disp: u32) -> Flow<B> {
     Ok(())
 }
 
-/// MOVB [RIP+disp32],imm8 (C6 05 + disp32 + imm8)。1バイト書く.
+/// MOVB [RIP+disp32],imm8 (C6 05 + disp32 + imm8)。1バイト書く。
 pub fn mov_rm8_imm_rip<B: Backend>(b: &mut B, next_rip: u64, disp: i32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let base = b.konst::<W64>(next_rip);
@@ -22306,7 +22302,7 @@ pub fn mov_rm32_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// MOV m64, imm32 (C7 /0 SIB mod=00, REX.W)。imm32 は符号拡張する.
+/// MOV m64, imm32 (C7 /0 SIB mod=00, REX.W)。imm32 は符号拡張する。
 pub fn mov_rm64_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -22350,7 +22346,7 @@ pub fn mov_rm64_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// MOVD xmm, m32 [RIP+disp32] (66 0F 6E /r mod=00)。32ビットを読んで上位96を消す.
+/// MOVD xmm, m32 [RIP+disp32] (66 0F 6E /r mod=00)。32ビットを読んで上位96を消す。
 pub fn movd_xmm_rip<B: Backend>(b: &mut B, dst: Xmm, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -22483,7 +22479,7 @@ pub fn sub_m64_r64_sibd<B: Backend>(
     Ok(())
 }
 
-/// SUB m32,r32 [base+index*scale+disp32] (29 /r SIB mod=10)。i386 deluser 0x804fce9 対応.
+/// SUB m32,r32 [base+index*scale+disp32] (29 /r SIB mod=10)。i386 deluser 0x804fce9 対応。
 pub fn sub_m32_r32_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -22519,7 +22515,7 @@ pub fn sub_m64_r64_sibd32<B: Backend>(
     Ok(())
 }
 
-/// ADC m32,r32 [base+index*scale+disp32] (11 /r SIB mod=10)。i386 iostat 0x808b68d 対応.
+/// ADC m32,r32 [base+index*scale+disp32] (11 /r SIB mod=10)。i386 iostat 0x808b68d 対応。
 pub fn adc_m32_r32_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -22601,7 +22597,7 @@ pub fn adc_m64_r64_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr) 
     Ok(())
 }
 
-/// AND m32,r32 [base+index*scale+disp8] (21 /r SIB mod=01)。i386 nologin 0x80968e5 対応.
+/// AND m32,r32 [base+index*scale+disp8] (21 /r SIB mod=01)。i386 nologin 0x80968e5 対応。
 pub fn and_m32_r32_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -22681,7 +22677,7 @@ pub fn or_m32_r32_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr) -
     Ok(())
 }
 
-/// OR m32,r32 [base+index*scale+disp8] (09 /r SIB mod=01)。sed 0x400d55 対応.
+/// OR m32,r32 [base+index*scale+disp8] (09 /r SIB mod=01)。sed 0x400d55 対応。
 pub fn or_m32_r32_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -22989,7 +22985,7 @@ pub fn or_m64_r64_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, src: Gpr) -
     Ok(())
 }
 
-/// MOVSXD r32, m32 [RIP+disp32] (63 /r RIP)。32ビット転送と等価.
+/// MOVSXD r32, m32 [RIP+disp32] (63 /r RIP)。32ビット転送と等価。
 pub fn movsxd_rm32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -22999,7 +22995,7 @@ pub fn movsxd_rm32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32
     Ok(())
 }
 
-/// MOVSXD r64, m32 [RIP+disp32] (REX.W + 63 /r RIP)。符号拡張する.
+/// MOVSXD r64, m32 [RIP+disp32] (REX.W + 63 /r RIP)。符号拡張する。
 pub fn movsxd_rm64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) -> Flow<B> {
     let base = b.konst::<W64>(next_rip);
     let d = b.konst::<W64>(disp as i64 as u64);
@@ -23029,7 +23025,7 @@ pub fn or_rm32_imm8_memnd<B: Backend>(b: &mut B, base: Gpr, imm: i8) -> Flow<B> 
     Ok(())
 }
 
-/// CMP m32,imm32 [base+index*scale] (81 /7 SIB mod=00)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base+index*scale] (81 /7 SIB mod=00)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23045,7 +23041,7 @@ pub fn cmp_rm32_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// CMP m64,imm32 [base+index*scale] (81 /7 SIB mod=00、REX.W)。imm32 は符号拡張する.
+/// CMP m64,imm32 [base+index*scale] (81 /7 SIB mod=00、REX.W)。imm32 は符号拡張する。
 pub fn cmp_rm64_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23061,7 +23057,7 @@ pub fn cmp_rm64_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// CMP m32,imm32 [base] (81 /7 mod=00)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base] (81 /7 mod=00)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23071,7 +23067,7 @@ pub fn cmp_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// CMP m32,imm32 [base+index*scale+disp8] (81 /7 SIB mod=01)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base+index*scale+disp8] (81 /7 SIB mod=01)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23088,7 +23084,7 @@ pub fn cmp_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// CMP m32,imm32 [base+index*scale+disp32] (81 /7 SIB mod=10)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base+index*scale+disp32] (81 /7 SIB mod=10)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_sibd32<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23105,7 +23101,7 @@ pub fn cmp_rm32_imm_sibd32<B: Backend>(
     Ok(())
 }
 
-/// CMP m32,imm32 [base+disp8] (81 /7 mod=01)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base+disp8] (81 /7 mod=01)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23115,7 +23111,7 @@ pub fn cmp_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -
     Ok(())
 }
 
-/// CMP m32,imm32 [base+disp32] (81 /7 mod=10)。dst は変えず 6 旗を更新する.
+/// CMP m32,imm32 [base+disp32] (81 /7 mod=10)。dst は変えず 6 旗を更新する。
 pub fn cmp_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23125,7 +23121,7 @@ pub fn cmp_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// CMP m64,imm32 [base] (81 /7 mod=00、REX.W)。imm32 は符号拡張する.
+/// CMP m64,imm32 [base] (81 /7 mod=00、REX.W)。imm32 は符号拡張する。
 pub fn cmp_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23135,7 +23131,7 @@ pub fn cmp_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// OR m32,imm32 [base+index*scale] (81 /1 SIB mod=00)。awk 0x4a4354 対応.
+/// OR m32,imm32 [base+index*scale] (81 /1 SIB mod=00)。awk 0x4a4354 対応。
 pub fn or_rm32_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23152,7 +23148,7 @@ pub fn or_rm32_imm_sib<B: Backend>(
     Ok(())
 }
 
-/// OR m64,imm32 [base+index*scale] (81 /1 SIB mod=00, REX.W)。imm32 は符号拡張する.
+/// OR m64,imm32 [base+index*scale] (81 /1 SIB mod=00, REX.W)。imm32 は符号拡張する。
 pub fn or_rm64_imm_sib<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23180,7 +23176,7 @@ pub fn or_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> 
     Ok(())
 }
 
-/// OR m32,imm32 [base+disp8] (81 /1 mod=01)。メモリを読み書きする.
+/// OR m32,imm32 [base+disp8] (81 /1 mod=01)。メモリを読み書きする。
 pub fn or_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23209,7 +23205,7 @@ pub fn or_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// OR m64,imm32 [base+index*scale+disp8] (81 /1 SIB mod=01, REX.W)。imm32 は符号拡張する.
+/// OR m64,imm32 [base+index*scale+disp8] (81 /1 SIB mod=01, REX.W)。imm32 は符号拡張する。
 pub fn or_rm64_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23238,7 +23234,7 @@ pub fn and_rm32_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B>
     Ok(())
 }
 
-/// AND m64,imm32 [base] (81 /4 mod=00, REX.W)。imm32 は符号拡張する.
+/// AND m64,imm32 [base] (81 /4 mod=00, REX.W)。imm32 は符号拡張する。
 pub fn and_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23271,7 +23267,7 @@ pub fn xor_rm32_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -
     Ok(())
 }
 
-/// XOR m64,imm32 [base+disp8] (81 /6 mod=01、REX.W)。imm32 は符号拡張する.
+/// XOR m64,imm32 [base+disp8] (81 /6 mod=01、REX.W)。imm32 は符号拡張する。
 pub fn xor_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23300,7 +23296,7 @@ pub fn xor_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// XOR m64,imm32 [base+index*scale+disp8] (81 /6 SIB mod=01, REX.W)。imm32 は符号拡張する.
+/// XOR m64,imm32 [base+index*scale+disp8] (81 /6 SIB mod=01, REX.W)。imm32 は符号拡張する。
 pub fn xor_rm64_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23318,7 +23314,7 @@ pub fn xor_rm64_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND m64,imm32 [base+disp8] (81 /4 mod=01、REX.W)。imm32 は符号拡張する.
+/// AND m64,imm32 [base+disp8] (81 /4 mod=01、REX.W)。imm32 は符号拡張する。
 pub fn and_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23347,7 +23343,7 @@ pub fn and_rm32_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND m64,imm32 [base+index*scale+disp8] (81 /4 SIB mod=01, REX.W)。imm32 は符号拡張する.
+/// AND m64,imm32 [base+index*scale+disp8] (81 /4 SIB mod=01, REX.W)。imm32 は符号拡張する。
 pub fn and_rm64_imm_sibd<B: Backend>(
     b: &mut B,
     base: Gpr,
@@ -23365,7 +23361,7 @@ pub fn and_rm64_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// AND m32,imm32 [base+disp32] (81 /4 mod=10)。i386 script 0x80baad6 対応.
+/// AND m32,imm32 [base+disp32] (81 /4 mod=10)。i386 script 0x80baad6 対応。
 pub fn and_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23376,7 +23372,7 @@ pub fn and_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// AND m64,imm32 [base+disp32] (81 /4 mod=10、REX.W)。imm32 は符号拡張する.
+/// AND m64,imm32 [base+disp32] (81 /4 mod=10、REX.W)。imm32 は符号拡張する。
 pub fn and_rm64_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23387,7 +23383,7 @@ pub fn and_rm64_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// ADD m32,imm32 [base+disp32] (81 /0 mod=10)。i386 script 0x80baae0 対応.
+/// ADD m32,imm32 [base+disp32] (81 /0 mod=10)。i386 script 0x80baae0 対応。
 pub fn add_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W32> = b.load::<W32>(addr, DATA_READ)?;
@@ -23398,7 +23394,7 @@ pub fn add_rm32_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// ADD m64,imm32 [base+disp32] (81 /0 mod=10、REX.W)。imm32 は符号拡張する.
+/// ADD m64,imm32 [base+disp32] (81 /0 mod=10、REX.W)。imm32 は符号拡張する。
 pub fn add_rm64_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32) -> Flow<B> {
     let addr = eff_addr32(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23409,7 +23405,7 @@ pub fn add_rm64_imm_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: u32)
     Ok(())
 }
 
-/// OR m64,imm32 [base+disp8] (81 /1 mod=01、REX.W)。imm32 は符号拡張する.
+/// OR m64,imm32 [base+disp8] (81 /1 mod=01、REX.W)。imm32 は符号拡張する。
 pub fn or_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) -> Flow<B> {
     let addr = eff_addr(b, base, disp);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23420,7 +23416,7 @@ pub fn or_rm64_imm_mem8<B: Backend>(b: &mut B, base: Gpr, disp: i8, imm: u32) ->
     Ok(())
 }
 
-/// OR m64,imm32 [base] (81 /1 mod=00, REX.W)。imm32 は符号拡張する.
+/// OR m64,imm32 [base] (81 /1 mod=00, REX.W)。imm32 は符号拡張する。
 pub fn or_rm64_imm_memnd<B: Backend>(b: &mut B, base: Gpr, imm: u32) -> Flow<B> {
     let addr = read64(b, base);
     let x: B::V<W64> = b.load::<W64>(addr, DATA_READ)?;
@@ -23486,7 +23482,7 @@ pub fn or_rm64_imm8_mem32<B: Backend>(b: &mut B, base: Gpr, disp: i32, imm: i8) 
     Ok(())
 }
 
-/// MOV r32, FS:[base] (FS + 8B mod=00)。FS base + base レジスタから32bit読む.
+/// MOV r32, FS:[base] (FS + 8B mod=00)。FS base + base レジスタから32bit読む。
 pub fn mov_r32_fs_memnd<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, base: Gpr) -> Flow<B> {
     let f = b.konst::<W64>(fs_base);
     let r = read64(b, base);
@@ -23506,7 +23502,7 @@ pub fn mov_r64_fs_memnd<B: Backend>(b: &mut B, dst: Gpr, fs_base: u64, base: Gpr
     Ok(())
 }
 
-/// MOV FS:[base], r32 (FS + 89 mod=00)。FS base + base レジスタへ32bit格納.
+/// MOV FS:[base], r32 (FS + 89 mod=00)。FS base + base レジスタへ32bit格納。
 pub fn mov_m32_fs_memnd<B: Backend>(b: &mut B, src: Gpr, fs_base: u64, base: Gpr) -> Flow<B> {
     let f = b.konst::<W64>(fs_base);
     let r = read64(b, base);
@@ -23562,7 +23558,7 @@ pub fn test_m8_imm_sibd<B: Backend>(
     Ok(())
 }
 
-/// TEST m8,imm8 [base+index*scale] (F6 /0 SIB mod=00)。ls -l 0x40e342 対応.
+/// TEST m8,imm8 [base+index*scale] (F6 /0 SIB mod=00)。ls -l 0x40e342 対応。
 pub fn test_m8_imm_sib<B: Backend>(b: &mut B, base: Gpr, idx: Gpr, shift: u32, imm: u8) -> Flow<B> {
     use polyisa_sem::W8;
     let addr = sib_addr_scaled(b, shift, 0, base, idx);

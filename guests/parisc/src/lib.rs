@@ -1,13 +1,10 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! PA-RISC のゲスト ISA。段階17の骨格。
+//! PA-RISC のゲスト ISA。
 //!
-//! `CpuState` と機能・モデル宣言、ISADL から生成した命令集合・
-//! デコード・逆アセンブルの殻を提供する。命令の意味論は `sem`
-//! 層として後続の段階で足す。
+//! `CpuState`、機能・モデル宣言、ISADL 生成デコーダ／逆アセンブラ、および命令意味論（`sem`）を提供する。
 //!
-//! 対象は PA-RISC 1.1・2.0 と MAX 拡張（1.0 は公開の根拠資料が
-//! ないため範囲外。段階17 の着手条件で除外を決定）。
+//! 対象は PA-RISC 1.1・2.0 と MAX 拡張（1.0 は公開の一次資料がないため対象外）。
 //! 出典は SPEC-PARISC-11・SPEC-PARISC-20 である。
 //! Ref: SPEC-PARISC-11, SPEC-PARISC-20.
 

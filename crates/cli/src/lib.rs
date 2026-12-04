@@ -45,7 +45,6 @@ pub mod run_vax;
 pub mod run_wasm;
 #[cfg(feature = "guest-x86")]
 pub mod run_x86;
-mod x87_trans;
 
 /// ELF 入口がパーソナリティに要求する初期化面。`TrapHandler` と
 /// 合わせて `run_elf_*_impl` が使う。実装しないパーソナリティは
@@ -131,10 +130,29 @@ pub struct CpuSpec {
     pub params: Vec<(String, String)>,
 }
 
+/// 実行結果 `Outcome` を CLI 向けの終了コードまたはエラー文字列へ変換する。
+#[allow(dead_code)]
+pub(crate) fn outcome_to_result(outcome: polyisa_engine::run::Outcome) -> Result<u64, String> {
+    match outcome {
+        polyisa_engine::run::Outcome::Exit(code) => Ok(code),
+        other => Err(other.to_string()),
+    }
+}
+
+/// ゲスト機能が無効なビルドでの共通エラー。
+#[allow(dead_code)]
+fn disabled_guest(isa: &str) -> Result<u64, String> {
+    Err(format!("このビルドでは {isa} ゲストが無効"))
+}
+
+/// `--root` 対応 ELF アーキテクチャ一覧の共通エラー文言。
+const ROOT_UNSUPPORTED_ELF: &str =
+    "--root は現状 aarch64・x86-64・ppc64・s390x・loongarch・openrisc・hexagon のみ対応";
+
 /// `--cpu` の値を解析する。`+機能`、`-機能`、`パラメータ=値` を列に分ける。
 pub fn parse_cpu_spec(s: &str) -> Result<CpuSpec, String> {
     let Some((family, rest)) = s.split_once(':') else {
-        return Err(format!("--cpu は <ファミリ>:<モデル> の形: {s}"));
+        return Err(format!("--cpu は <ファミリ>:<モデル> 形式で指定: {s}"));
     };
     let mut it = rest.split(',');
     let model = it.next().unwrap_or_default().to_string();
@@ -154,7 +172,7 @@ pub fn parse_cpu_spec(s: &str) -> Result<CpuSpec, String> {
             spec.params.push((k.to_string(), v.to_string()));
         } else {
             return Err(format!(
-                "--cpu の項は +機能、-機能、パラメータ=値 の形: {item}"
+                "--cpu のオプションは +機能 / -機能 / パラメータ=値 形式で指定: {item}"
             ));
         }
     }
@@ -188,9 +206,8 @@ fn resolve_sel(
 ) -> Result<polyisa_isadl::select::CpuSel, String> {
     if !spec.params.is_empty() {
         let (k, _) = &spec.params[0];
-        return Err(format!(
-            "挙動パラメータの `param=` 上書きは未接続（GAP-0027）: {k}"
-        ));
+        // Gap: GAP-0027
+        return Err(format!("--cpu の挙動パラメータ上書きは未対応: {k}"));
     }
     let add: Vec<&str> = spec.add.iter().map(String::as_str).collect();
     let remove: Vec<&str> = spec.remove.iter().map(String::as_str).collect();
@@ -221,7 +238,7 @@ fn run_x86_32_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result
 
 #[cfg(not(feature = "guest-x86"))]
 fn run_x86_32_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は x86 ゲストなしでビルドされた".to_string())
+    disabled_guest("x86")
 }
 
 /// ELFCLASS32 + EM_X86_64 の x32（ILP32）ELF を実行する。
@@ -246,7 +263,7 @@ fn run_x86_x32_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Resul
 
 #[cfg(not(feature = "guest-x86"))]
 fn run_x86_x32_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は x86 ゲストなしでビルドされた".to_string())
+    disabled_guest("x86")
 }
 
 #[cfg(feature = "guest-x86")]
@@ -282,7 +299,7 @@ fn run_x86_64_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は x86 ゲストなしでビルドされた".to_string())
+    disabled_guest("x86")
 }
 
 #[cfg(feature = "guest-mips")]
@@ -303,7 +320,7 @@ fn run_mips_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<u
 
 #[cfg(not(feature = "guest-mips"))]
 fn run_mips_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は mips ゲストなしでビルドされた".to_string())
+    disabled_guest("mips")
 }
 
 #[cfg(feature = "guest-m68k")]
@@ -325,7 +342,7 @@ fn run_m68k_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<u
 
 #[cfg(not(feature = "guest-m68k"))]
 fn run_m68k_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は m68k ゲストなしでビルドされた".to_string())
+    disabled_guest("m68k")
 }
 
 #[cfg(feature = "guest-sparc")]
@@ -347,7 +364,7 @@ fn run_sparc_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<
 
 #[cfg(not(feature = "guest-sparc"))]
 fn run_sparc_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は sparc ゲストなしでビルドされた".to_string())
+    disabled_guest("sparc")
 }
 
 #[cfg(feature = "guest-ia64")]
@@ -368,7 +385,7 @@ fn run_ia64_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<u
 
 #[cfg(not(feature = "guest-ia64"))]
 fn run_ia64_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は ia64 ゲストなしでビルドされた".to_string())
+    disabled_guest("ia64")
 }
 
 #[cfg(feature = "guest-alpha")]
@@ -394,7 +411,7 @@ fn run_alpha_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result<
 
 #[cfg(not(feature = "guest-alpha"))]
 fn run_alpha_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は alpha ゲストなしでビルドされた".to_string())
+    disabled_guest("alpha")
 }
 
 #[cfg(feature = "guest-parisc")]
@@ -415,7 +432,7 @@ fn run_parisc_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result
 
 #[cfg(not(feature = "guest-parisc"))]
 fn run_parisc_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は parisc ゲストなしでビルドされた".to_string())
+    disabled_guest("parisc")
 }
 
 #[cfg(feature = "guest-superh")]
@@ -436,7 +453,7 @@ fn run_superh_elf(path: &str, argv: &[String], spec: Option<&CpuSpec>) -> Result
 
 #[cfg(not(feature = "guest-superh"))]
 fn run_superh_elf(_path: &str, _argv: &[String], _spec: Option<&CpuSpec>) -> Result<u64, String> {
-    Err("この polyisa は superh ゲストなしでビルドされた".to_string())
+    disabled_guest("superh")
 }
 
 #[cfg(feature = "guest-loongarch")]
@@ -467,7 +484,7 @@ fn run_loongarch_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は loongarch ゲストなしでビルドされた".to_string())
+    disabled_guest("loongarch")
 }
 
 #[cfg(feature = "guest-openrisc")]
@@ -498,7 +515,7 @@ fn run_openrisc_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は openrisc ゲストなしでビルドされた".to_string())
+    disabled_guest("openrisc")
 }
 
 #[cfg(feature = "guest-hexagon")]
@@ -529,7 +546,7 @@ fn run_hexagon_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は hexagon ゲストなしでビルドされた".to_string())
+    disabled_guest("hexagon")
 }
 
 #[cfg(feature = "guest-arm")]
@@ -567,7 +584,7 @@ fn run_arm_elf(
     _root: Option<&str>,
     _semi: bool,
 ) -> Result<u64, String> {
-    Err("この polyisa は arm ゲストなしでビルドされた".to_string())
+    disabled_guest("arm")
 }
 
 #[cfg(feature = "guest-aarch64")]
@@ -605,7 +622,7 @@ fn run_aarch64_elf(
     _root: Option<&str>,
     _semi: bool,
 ) -> Result<u64, String> {
-    Err("この polyisa は aarch64 ゲストなしでビルドされた".to_string())
+    disabled_guest("aarch64")
 }
 
 #[cfg(feature = "guest-power")]
@@ -636,7 +653,7 @@ fn run_power_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は power ゲストなしでビルドされた".to_string())
+    disabled_guest("power")
 }
 
 #[cfg(feature = "guest-s390")]
@@ -667,7 +684,7 @@ fn run_s390_elf(
     _spec: Option<&CpuSpec>,
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は s390 ゲストなしでビルドされた".to_string())
+    disabled_guest("s390")
 }
 
 #[cfg(feature = "guest-riscv")]
@@ -705,7 +722,7 @@ fn run_riscv_elf(
     _root: Option<&str>,
     _semi: bool,
 ) -> Result<u64, String> {
-    Err("この polyisa は riscv ゲストなしでビルドされた".to_string())
+    disabled_guest("riscv")
 }
 
 /// `run -g <port>` の rv64 経路。linux パーソナリティのみ。
@@ -719,7 +736,7 @@ fn run_riscv_gdb(
     // `-g` は rv64 ELF のみを受け付ける（他 ISA は GD6 の残件）。
     // EM_RISCV=243。`load_elf_env` でも確かめるが、`-g` 向けに早く弾く。
     const EM_RISCV: u16 = 243;
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let Ok(ehdr) = polyisa_loader::elf::parse_ehdr(&bytes) else {
         return Err("-g は現状 rv64 の ELF のみ対応".to_string());
     };
@@ -756,7 +773,7 @@ fn run_riscv_gdb(
     _spec: Option<&CpuSpec>,
     _port: u16,
 ) -> Result<u64, String> {
-    Err("この polyisa は riscv ゲストなしでビルドされた".to_string())
+    disabled_guest("riscv")
 }
 
 #[cfg(feature = "guest-wasm")]
@@ -776,7 +793,7 @@ fn run_wasm_mod(
     _argv: &[String],
     _root: Option<&str>,
 ) -> Result<u64, String> {
-    Err("この polyisa は wasm ゲストなしでビルドされた".to_string())
+    disabled_guest("wasm")
 }
 
 /// PDP-11 の a.out を Unix V7 パーソナリティで実行する。
@@ -898,20 +915,19 @@ pub fn run_path_opts_env(
             if os.is_some() {
                 return Err("--os は ELF のみ対応".to_string());
             }
-            let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+            let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
             return run_wasm_mod(&bytes, path, argv, root);
         }
     }
-    // e_machine の嗅探も root 内のパス解決を通る（run_aarch64 側と同じ規則）。
+    // e_machine の判別もゲストルート内のパス解決を通す（run_aarch64 側と同じ規則）。
     let host_path = match root {
         Some(root) => polyisa_os_linux::guest_path::resolve_guest_path_links(root, "/", path)
-            .ok_or_else(|| format!("{path}: ゲストルートの外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host_path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(&host_path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if bytes.len() < 6 || bytes[0..4] != MAGIC {
-        // a.out の magic は機種を同定しない —— `--cpu` の
-        // ファミリで振り分ける。
+        // a.out の magic は機種を同定しないため、`--cpu` のファミリで振り分ける。
         if os.is_some() {
             return Err("--os は ELF のみ対応".to_string());
         }
@@ -929,11 +945,13 @@ pub fn run_path_opts_env(
                     return Err(format!("--cpu {f} では a.out を実行できない"));
                 }
                 None => {
-                    return Err("a.out の実行には --cpu（pdp11 など）が要る".to_string());
+                    return Err("a.out の実行には --cpu（pdp11 または vax）が必要".to_string());
                 }
             }
         }
-        return Err(format!("{path} は ELF でも a.out でもない"));
+        return Err(format!(
+            "{path}: 未対応の実行ファイル形式（ELF・a.out・Wasm のみ対応）"
+        ));
     }
     let check = |want: &str| match &spec {
         Some(s) if s.family != want => Err(format!(
@@ -944,16 +962,13 @@ pub fn run_path_opts_env(
     };
     match bytes[4] {
         CLASS_32 => {
-            let ehdr =
-                polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+            let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+                .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
             if semi && ehdr.machine != 40 {
                 return Err("--os semihost は aarch64・arm・riscv のみ対応".to_string());
             }
             if root.is_some() && !matches!(ehdr.machine, 92 | 164) {
-                return Err(
-                    "--root は現状 aarch64・ppc64・s390x・loongarch・openrisc・hexagon のみ対応"
-                        .to_string(),
-                );
+                return Err(ROOT_UNSUPPORTED_ELF.to_string());
             }
             // EM_386=3。Ref: SRC-LINUX (7.3).
             if ehdr.machine == 3 {
@@ -1006,16 +1021,13 @@ pub fn run_path_opts_env(
             }
         }
         CLASS_64 => {
-            let ehdr =
-                polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+            let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+                .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
             if semi && !matches!(ehdr.machine, 183 | 243) {
                 return Err("--os semihost は aarch64・arm・riscv のみ対応".to_string());
             }
             if root.is_some() && !matches!(ehdr.machine, 183 | 21 | 22 | 258 | 62) {
-                return Err(
-                    "--root は現状 aarch64・ppc64・s390x・loongarch・openrisc・x86-64 のみ対応"
-                        .to_string(),
-                );
+                return Err(ROOT_UNSUPPORTED_ELF.to_string());
             }
             // EM_RISCV=243。Ref: SPEC-RISCV-PSABI (v1.0).
             if ehdr.machine == 243 {
@@ -1063,12 +1075,12 @@ pub fn run_path_opts_env(
                 Err(format!("未対応の e_machine: {}", ehdr.machine))
             }
         }
-        _ => Err(format!("{path} は未知の ELF クラスである")),
+        other => Err(format!("{path}: 未対応の ELF クラス（{other:#x}）")),
     }
 }
 
 /// `run -g <port>`：GDB リモートシリアルプロトコルのサーバを開き、
-/// GDB の接続を待ってからゲストを始める（observability.md「GDB の接続」）。
+/// GDB の接続を待ってからゲストを始める（`docs/architecture/tooling.md`「GDB 接続」）。
 /// 現状は linux パーソナリティの rv64 ELF のみを受け付ける。
 pub fn run_path_gdb(
     path: &str,

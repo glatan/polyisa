@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! ホスト依存の機能。標準ライブラリにないものだけを自前の FFI で補う。
 //!
-//! FFI 宣言は後の段階で足す。ここでは OS 非依存の問い合わせだけを提供する。
+//! 実行可能メモリ（`exec_mem`）、ソケット操作（`sock`）、および端末・時刻等の
+//! Unix 向け補助関数を安全な API で提供する。
 
 // unsafe 許可クレート（docs/architecture/workspace.md「`unsafe` の扱い」）。
 // 自前の FFI 宣言を呼ぶため。
@@ -24,7 +25,7 @@ pub fn flock(file: &std::fs::File, op: i32) -> std::io::Result<()> {
     unsafe extern "C" {
         fn flock(fd: i32, op: i32) -> i32;
     }
-    // safety: flock は fd を消費しない。file は借用で生きている。
+    // SAFETY: flock は fd を消費せず、file は呼び出し中借用により生存している。
     let rc = unsafe { flock(file.as_raw_fd(), op) };
     if rc == 0 {
         Ok(())
@@ -66,7 +67,7 @@ pub fn malloc_stats() -> (u64, u64, u64) {
     unsafe extern "C" {
         fn mallinfo2() -> Mallinfo2;
     }
-    // safety: mallinfo2 は状態を読むだけで副作用を持たない。
+    // SAFETY: Mallinfo2 は glibc の struct mallinfo2 と同じ C レイアウトを持ち、mallinfo2 は引数を取らず状態を読むだけ。
     let mi = unsafe { mallinfo2() };
     (mi.uordblks as u64, mi.fordblks as u64, mi.hblkhd as u64)
 }

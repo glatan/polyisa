@@ -6,7 +6,7 @@
 //! 生成ベクタはリポジトリに含めず `.testdata/testfloat` に取得する。
 //! データがなければ `devtool test:plan` がこのバイナリを実行対象から外す。
 //!
-//! 対象データは台帳 TEST-TESTFLOAT（Release 3e）.
+//! 対象データは台帳 TEST-TESTFLOAT（Release 3e）。
 
 use std::path::PathBuf;
 

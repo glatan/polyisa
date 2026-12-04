@@ -124,6 +124,7 @@ impl Compiled {
     pub unsafe fn call(&self, ctx: *mut RtCtx) {
         // SAFETY: `mem` は `compile` が置いたこの形の関数。
         let f: BlockFn = unsafe { core::mem::transmute(self.mem.ptr()) };
+        // SAFETY: 呼び出し元が ctx とその backend/state の有効性を保証しており、f は sysv64 ABI に従う実行可能コード。
         unsafe { f(ctx) };
     }
 
@@ -182,6 +183,7 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     // 値レジスタキャッシュを再現し、スロットが一度も読まれない値を
     // 洗い出す（旧来は捨て emission の Gen::build で同じ
     // シミュレーションを回していた）。
+    // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
     let t0 = unsafe { core::arch::x86_64::_rdtsc() };
     let tabs = scan_tables(&rec.ir);
     let deadstore = if std::env::var_os("POLYISA_JIT_NODEADSTORE").is_some() {
@@ -198,6 +200,7 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
         }
         Some(ds)
     };
+    // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
     let t1 = unsafe { core::arch::x86_64::_rdtsc() };
     {
         let (ld, st) = memfast_scan(&rec.ir.ops);
@@ -211,9 +214,11 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     g.e.deadstore = deadstore;
     g.chain = chain;
     if !nofuse_enabled() {
+        // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
         let ft0 = unsafe { core::arch::x86_64::_rdtsc() };
         let (skip, br) = detect_flag_fuse(&rec.ir, &g.uses);
         crate::PROF_FUSE_TICKS.fetch_add(
+            // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
             unsafe { core::arch::x86_64::_rdtsc() } - ft0,
             core::sync::atomic::Ordering::Relaxed,
         );
@@ -221,6 +226,7 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
         g.fuse_br = br;
     }
     let code = g.build();
+    // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
     let t2 = unsafe { core::arch::x86_64::_rdtsc() };
     if std::env::var_os("POLYISA_JIT_DUMP_CODE").is_some() {
         use std::io::Write as _;
@@ -235,6 +241,7 @@ pub fn compile_opts(rec: &Recorded, chain: bool) -> Option<Compiled> {
     let mut mem = ExecMem::new(code.len().max(64))?;
     mem.write(&code)?;
     let mem = mem.finalize()?;
+    // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
     let t3 = unsafe { core::arch::x86_64::_rdtsc() };
     crate::PROF_C_PASS1.fetch_add(t1 - t0, core::sync::atomic::Ordering::Relaxed);
     crate::PROF_C_PASS2.fetch_add(t2 - t1, core::sync::atomic::Ordering::Relaxed);
@@ -1487,7 +1494,7 @@ impl Gen<'_> {
         self.e.cmp8_m32(RBX, coff!(invalidate));
         let miss1 = self.e.jcc(0x5); // jnz: 破棄要求が残っている
         let r_exp = self.e.cmp_rip(RAX);
-        let hook1 = self.e.jcc(0x5); // jne: 未パッチ/多形态の別先
+        let hook1 = self.e.jcc(0x5); // jne: 未パッチ/多形態の別先
         self.e.mov_rm32d(RDX, RBX, coff!(chain_epoch));
         let r_epo = self.e.cmp_rip(RDX);
         let hook2 = self.e.jcc(0x5); // jne: エポックが古い（invalidate 等）

@@ -22,7 +22,7 @@
 //! `handle_unimpl` を経ず `Unimplemented` に畳む。
 //! Ref: SPEC-SUPERH-SH2 §6（遅延分岐の規則）, SPEC-SUPERH-SH4A
 //! §5（遅延分岐命令の一覧: JMP, JSR, BRA, BRAF, BSR, BSRF, RTS, RTE,
-//! BT/S, BF/S）.
+//! BT/S, BF/S）。
 //!
 //! `trapa` は `ExceptionKind::Trap` を上げ、code は即値。Linux の
 //! syscall 発行点（#0x10-#0x1f）は OS パーソナリティが拾う。
@@ -476,19 +476,20 @@ pub fn run_elf_superh_sys(
     use polyisa_mem::PAGE_SIZE;
     use polyisa_sem::Backend as _;
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if !matches!(bytes.get(4), Some(1)) {
         return Err("superh は ELFCLASS32 のみ対応".to_string());
     }
-    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_SH=42。Ref: SRC-LINUX (include/uapi/linux/elf-em.h)。
     const EM_SH: u16 = 42;
     if ehdr.machine != EM_SH {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
     let endian = if ehdr.little { Endian::Le } else { Endian::Be };
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある SuperH ELF は未対応（静的のみ）".to_string());
     }
@@ -557,7 +558,7 @@ pub fn run_elf_superh_sys(
         .unwrap_or(0)
         .wrapping_add(main_bias);
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     let phdr_addr = match phdrs
         .iter()
         .find(|p| p.seg_type == 1 && p.offset <= ehdr.phoff && ehdr.phoff < p.offset + p.filesz)
@@ -631,11 +632,11 @@ pub fn run_elf_superh_sys(
             stack_pages,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     if std::env::var_os("POLYISA_SUPERH_DEBUG").is_some() {
         let mut b = [0u8; 64];
         let _ = env.backend.mem.read(
@@ -662,11 +663,5 @@ pub fn run_elf_superh_sys(
             limit: top - 0x200_0000,
         }),
     );
-    match outcome {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("実行予算を使い切った: pc={pc:#x}")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント: pc={pc:#x}")),
-    }
+    crate::outcome_to_result(outcome)
 }

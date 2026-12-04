@@ -364,7 +364,7 @@ impl FpFmt {
 /// canonical NaN を返すので、NaN 入力がある経路は backend の
 /// 結果を使わずここで自前選択する。
 // Ref: SPEC-PARISC-11 §6 Table 6-4 / §6-23, SPEC-PARISC-20 §8.
-// design/floating-point.md（PA-RISC の sNaN 極性反転）。
+// docs/architecture/arithmetic.md（PA-RISC の sNaN 極性反転）。
 struct FpNan<B: Backend> {
     nan: B::V<W64>,
     snan: B::V<W64>,

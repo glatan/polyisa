@@ -2,14 +2,14 @@ version: "3"
 
 tasks:
   check:
-    desc: "rustfmt、clippy、devtool による規則の検査"
+    desc: "rustfmt、clippy、devtool による規則を検査する"
     cmds:
       - cargo fmt --all -- --check
       - cargo clippy --workspace --all-targets -- -D warnings
       - cargo run -q -p polyisa-devtool -- check
 
   check:targets:
-    desc: "BE/32bit ターゲットでの cargo check"
+    desc: "BE/32 ビット/wasm32 ターゲットで cargo check を実行する"
     cmds:
       - rustup target list --installed
       - cargo check --workspace --target powerpc64-unknown-linux-gnu
@@ -18,12 +18,12 @@ tasks:
       - cargo check --workspace --target wasm32-wasip1
 
   refs:check:
-    desc: "台帳の検査だけを行う"
+    desc: "参照資料台帳の検査だけを行う"
     cmds:
       - cargo run -q -p polyisa-devtool -- refs:check
 
   test:
-    desc: "nextest の default プロファイルと doctest"
+    desc: "nextest の default プロファイルと doctest を実行する"
     cmds:
       - cargo nextest run --profile default --config-file .config/nextest.toml
       - cargo test --doc --workspace
@@ -57,7 +57,7 @@ tasks:
       - cargo run -q -p polyisa-devtool -- testdata:fetch
 
   isagen:dump:
-    desc: "ISADL から生成したコードを書き出す (例: task isagen:dump ISA=riscv)"
+    desc: "ISADL から生成したコードを書き出す（例: task isagen:dump ISA=riscv）"
     cmds:
       - cargo run -q -p polyisa-devtool -- isagen:dump {{.ISA}}
     requires:
@@ -74,69 +74,69 @@ tasks:
       - cargo run -q -p polyisa-devtool -- status --dump
 
   bench:
-    desc: "性能の計測（汎用意味論と直接実装の比較。背景は docs/architecture/execution.md）"
+    desc: "ジェネリック意味論と直接実装の比較ベンチマークを実行する（背景は docs/architecture/execution.md）"
     cmds:
       - cargo test --release -p polyisa-engine --test bench_generic_direct -- --nocapture
 
-  # --- x86 エミュレータ性能計測(tools/perf/bench の task 面)---
-  # 設計は .local/bench-redesign.md、ベンチ定義の正本は tools/perf/bench.defs。
-  # task bench(上)は engine 内部のベンチで別物。
+  # --- x86 エミュレータ性能計測（tools/perf/bench の task ラッパー） ---
+  # 設計と使い方は tools/perf/README.md、ベンチ定義の正本は tools/perf/bench.defs。
+  # 上の task bench は engine 内部のベンチマークで別物。
   perf:prepare:
-    desc: "perf 計測の前提(release cli と bench バイナリ)を用意する"
+    desc: "perf 計測の前提（release 版 CLI とベンチマークバイナリ）を用意する"
     internal: true
     cmds:
       - cargo build --release -p polyisa-cli
       - python3 tools/perf/bench build
 
   perf:quick:
-    desc: "壊滅的退化の単発スクリーン(~1分・コミット前用)"
+    desc: "大幅な性能劣化を検出する簡易チェックを実行する（約 1 分・コミット前用）"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench quick
 
   perf:micro:
-    desc: "micro 5種 x host/jit 交差計測"
+    desc: "マイクロベンチマーク 5 種を host/JIT 交互実行で計測する"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench micro {{.CLI_ARGS}}
 
   perf:compile:
-    desc: "compile bench host/jit 交差計測"
+    desc: "compile ベンチマークを host/JIT 交互実行で計測する"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench compile {{.CLI_ARGS}}
 
   perf:compare:
-    desc: "N腕 A/B 判定(例: task perf:compare -- --arm base:.local/snaps/base --arm new)"
+    desc: "複数条件の性能を A/B 比較する（例: task perf:compare -- --arm base:<パス> --arm new）"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench compare {{.CLI_ARGS}}
 
   perf:record:
-    desc: "正典キャンペーン(例: task perf:record -- <tag>)"
+    desc: "基準ベンチマーク一式を実行し results.tsv に記録する（例: task perf:record -- <tag>）"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench record {{.CLI_ARGS}}
 
   perf:profile:
-    desc: "PROF 分解(判定用ではない。例: task perf:profile -- --bench cpubench)"
+    desc: "実行時間の内訳をプロファイリングする（合否判定用ではない。例: task perf:profile -- --bench cpubench）"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench profile {{.CLI_ARGS}}
 
   perf:seed:
-    desc: "compile bench 用依存の seed+SEED 記録"
+    desc: "compile ベンチマーク用の依存クレートを事前ビルドし記録する"
     cmds:
       - python3 tools/perf/bench seed
 
   perf:snapshot:
-    desc: "cli を provenance つきで保存(例: task perf:snapshot -- base)"
+    desc: "CLI バイナリをビルド情報付きで保存する（例: task perf:snapshot -- base）"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench snapshot {{.CLI_ARGS}}
 
   perf:calibrate:
-    desc: "iters 再較正の提案を表示する"
+    desc: "ベンチマーク反復回数（iters）の再較正案を表示する"
     deps: [perf:prepare]
     cmds:
       - python3 tools/perf/bench calibrate
@@ -173,21 +173,22 @@ tasks:
         $(env | sed -n 's/^\(POLYISA_[A-Za-z0-9_]*\)=.*/-e \1/p')
         localhost/polyisa-dev {{.CLI_ARGS | default "task --list"}}
 
-  # --- エミュレーション内 selftest(x86-64 ホスト専用)---
-  # polyisa 自身の cargo test を polyisa エミュレーション内で実行する。
-  # 他 arch ホストは outer JIT がなく実用にならないため、runner が明示エラーにする。
-  # 変数:
-  #   EMU_STEPS   ゲスト命令ステップ予算(既定 400000000000)
-  #   EMU_JOBS    形態B のホスト並列数(memory-aware に小さく始めること)
+  # --- エミュレーション内セルフテスト（x86-64 ホスト専用） ---
+  # polyisa 自身の cargo test を polyisa エミュレーション内で実行する（詳細は tools/selftest/README.md）。
+  # 他アーキテクチャのホストは JIT がなく実用にならないため、実行スクリプトが明示エラーにする。
+  # 主な変数：
+  #   EMU_STEPS   ゲスト命令ステップ予算（既定 400000000000）
+  #   JOBS        test:emulated:shard のホスト並列数（メモリ消費を考慮して小さい値から始める）
+  #   BASELINE    test:emulated:report が比較するネイティブ基準ファイル
   test:emulated:fixture:
-    desc: "fixture cargo test をエミュレーション内で実行する回帰ゲート"
+    desc: "fixture の cargo test をエミュレーション内で回帰実行する"
     cmds:
       - cargo build --release -p polyisa-cli
       - tools/selftest/run-emulated.sh .testdata/emu-ctest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ctest/Cargo.toml"
       - tools/selftest/run-emulated.sh .testdata/emu-ptest -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" test --manifest-path "$PWD/.testdata/cargo-fixtures/ptest/Cargo.toml"
 
   test:emulated:build:
-    desc: "指定クレートの cargo check をエミュレーション内で実行する(ビルドラダー)"
+    desc: "指定クレートの cargo check をエミュレーション内で実行する"
     cmds:
       - cargo build --release -p polyisa-cli
       - tools/selftest/run-emulated.sh ".testdata/emu-build-{{.CRATE}}" -- "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" check -p "{{.CRATE}}"
@@ -195,12 +196,12 @@ tasks:
       vars: [CRATE]
 
   test:emulated:shard:
-    desc: "形態B: host ビルドのテストバイナリをエミュレーションで分割実行する"
+    desc: "ホストビルド済みテストバイナリをエミュレーション内で分割実行する"
     cmds:
       - cargo test --workspace --no-run
       - 'tools/selftest/shard-run.sh .testdata/emu-shards "{{.JOBS}}"'
 
   test:emulated:report:
-    desc: "エミュレーション結果と native baseline のカウント対称性を報告する"
+    desc: "エミュレーション結果とネイティブ基準値のテスト件数差分を報告する"
     cmds:
-      - tools/selftest/summarize.sh .testdata/emu-shards .local/selftest/native-baseline-full.txt
+      - tools/selftest/summarize.sh .testdata/emu-shards "{{.BASELINE | default ".local/selftest/native-baseline-full.txt"}}"

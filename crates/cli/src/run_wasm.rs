@@ -18,7 +18,8 @@ use polyisa_os_wasi::WasiCtx;
 /// wasm バイナリを `ctx` で実行する。`_start`/`_initialize` を呼び、
 /// `proc_exit` のコードを返す。トラップ・リンク失敗は Err。
 pub fn run_wasm_bytes(bytes: &[u8], ctx: Rc<RefCell<WasiCtx>>) -> Result<u64, String> {
-    let v = polyisa_guest_wasm::compile(bytes).map_err(|e| format!("wasm: {}", e.msg()))?;
+    let v = polyisa_guest_wasm::compile(bytes)
+        .map_err(|e| format!("Wasm モジュールの解析に失敗: {}", e.msg()))?;
     let mut store = Store::default();
     let host = polyisa_os_wasi::Wasi::shared(Rc::clone(&ctx));
     let inst = match exec::instantiate(&mut store, Rc::new(v), &exec::Registry::new(), &host) {
@@ -30,18 +31,18 @@ pub fn run_wasm_bytes(bytes: &[u8], ctx: Rc<RefCell<WasiCtx>>) -> Result<u64, St
             };
             return Ok(u64::from(c));
         }
-        Err(e) => return Err(format!("wasm instantiate: {}", e.msg())),
+        Err(e) => return Err(format!("Wasm のインスタンス化に失敗: {}", e.msg())),
     };
     // コマンドモジュールは _start、リアクターは _initialize。
     let entry = inst.export("_start").or_else(|| inst.export("_initialize"));
     let Some(ExternVal::Func(f)) = entry else {
-        return Err("wasm: _start/_initialize のエクスポートがない".to_string());
+        return Err("Wasm: _start/_initialize のエクスポートがない".to_string());
     };
     match exec::invoke(&mut store, f, &[]) {
         Ok(_) => Ok(0),
         Err(t) => match t.kind {
             TrapKind::Exited(c) => Ok(u64::from(c)),
-            _ => Err(format!("wasm trap: {}", t.msg())),
+            _ => Err(format!("Wasm トラップ: {}", t.msg())),
         },
     }
 }
@@ -68,6 +69,6 @@ pub fn run_wasm_prog(
 /// `path` の wasm を実行する。`argv` は `args[0]` の後ろに並ぶ。
 /// `root` があればプリオープン `/` → `root` を用意する。
 pub fn run_wasm(path: &str, argv: &[String], root: Option<&str>) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     run_wasm_prog(&bytes, path, argv, root)
 }

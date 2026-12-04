@@ -1,12 +1,12 @@
 # polyisa の開発・検証環境。task check / task test / task test:full など
 # すべての検証がホストに依存せずコンテナ内で完結する。
 #
-# ビルドと実行は Taskfile 経由（podman を直接叩かない）:
+# ビルドと実行は Taskfile 経由で行う（podman を直接実行しない）:
 #   task container:build
 #   task container -- task check
 #
 # ツールの版は docs/references.md の TOOL-* エントリと対応する。
-# ARG で版を固定するのは Rust / nextest / Task / wasmtime / XED / SDE。
+# ARG で版を固定するのは Rust / nextest / Task / wasmtime / XED / SDE / Sail RISC-V。
 # apt 由来（LLVM、qemu、gdb、x32 ツールチェーンなど）はディストリビューションの
 # 版に従い、台帳にはイメージ内で確認した版を記録する。
 
@@ -43,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         llvm-23 \
     && rm -rf /var/lib/apt/lists/*
 
-# unversioned 名で呼ぶためのリンク。
+# バージョン番号なしの名前で呼ぶためのシンボリックリンクを作成する。
 RUN for tool in clang clang++ llvm-mc llvm-objdump llvm-mca ld.lld; do \
         name=$(ls /usr/bin/${tool}-23 2>/dev/null || ls /usr/lib/llvm-23/bin/${tool} 2>/dev/null); \
         ln -sf "$name" "/usr/local/bin/${tool}"; \

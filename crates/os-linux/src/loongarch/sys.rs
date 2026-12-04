@@ -1592,7 +1592,7 @@ impl Linux {
             | loongarch::nr::RT_SIGRETURN
             | loongarch::nr::SCHED_YIELD => Ok(0),
             loongarch::nr::GETPRIORITY => Ok(0),
-            // clock_nanosleep は相对時刻のみ nanosleep に委ねる。
+            // clock_nanosleep は相対時刻のみ nanosleep に委ねる。
             loongarch::nr::CLOCK_NANOSLEEP => self.sys_nanosleep(env, a[2], a[3]),
             // 単一プロセス・単一スレッド模型: fork/exec/待機/パイプ
             // 系は ENOSYS。GAP-0062。
@@ -1602,7 +1602,10 @@ impl Linux {
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
                     if std::env::var_os("POLYISA_LOONGARCH_DEBUG").is_some() {
-                        eprintln!("loongarch: 未実装 syscall {nr}");
+                        eprintln!(
+                            "loongarch: 未実装の syscall {nr}（{}）",
+                            loongarch::name(nr).unwrap_or("?")
+                        );
                     }
                 }
                 Err(errno::ENOSYS)

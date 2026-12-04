@@ -1,10 +1,10 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! RV64/RV32 ユーザーモード実行の run loop。fetch/decode/dispatch を回す.
+//! RV64/RV32 ユーザーモード実行の run loop。fetch/decode/dispatch を回す。
 //!
 //! riscv-tests の適合実行と `cli run` で共有する。OS 依存の ecall 処理は
 //! 呼び出し側が `EcallHandler` で渡す。CPU 状態・メモリの用意（ELF 配置、
-//! 権限レベル、初期スタック）は呼び出し側の仕事である.
+//! 権限レベル、初期スタック）は呼び出し側の仕事である。
 //!
 //! モデル（XLEN）の解決はデコード時に `decode_model` で行う（ADR-0006）。
 
@@ -2804,8 +2804,9 @@ pub fn run_elf_sel(
 pub(crate) fn load_elf_env(path: &str, argv: &[String]) -> Result<(BareEnv, u64), String> {
     use polyisa_mem::{PAGE_SIZE, Perms};
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // `run` は RV64 リトルエンディアンの実行のみを受け持つ。
     // EM_RISCV=243。BE や他 ISA は後の段階の入口で受ける。
     // Ref: SPEC-RISCV-PSABI (v1.0) §1（RISC-V の e_machine 値）。
@@ -2816,11 +2817,11 @@ pub(crate) fn load_elf_env(path: &str, argv: &[String]) -> Result<(BareEnv, u64)
     if ehdr.machine != EM_RISCV {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_riscv::CpuState>());
     polyisa_loader::elf::load_segments(&bytes, &phdrs, &mut env.backend.mem)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 初期スタックを写像する。`build_initial_stack` の返す像を置く。
     let top = 0x7fff_0000u64;
     let mut arg_bytes = vec![path.as_bytes().to_vec()];
@@ -2838,11 +2839,11 @@ pub(crate) fn load_elf_env(path: &str, argv: &[String]) -> Result<(BareEnv, u64)
             count,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(polyisa_mem::VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     env.backend.set(Gpr(2).state(), sp);
     Ok((env, ehdr.entry))
 }
@@ -2885,11 +2886,5 @@ fn run_elf_handler_priv(
         priv_level,
     );
     let feats = sel.map_or(DEFAULT_FEATS, |s| s.feats);
-    match run_ex(&mut env, entry, false, feats, handler) {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(run_ex(&mut env, entry, false, feats, handler))
 }

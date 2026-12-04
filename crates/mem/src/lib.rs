@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! ゲストメモリ。ソフトウェアページ表、ページフレーム、ソフトウェア TLB。
 //!
-//! 詳しくは [ゲストメモリ](../../docs/architecture/memory.md) を見る。
+//! 詳しくは [ゲストメモリ](../../../docs/architecture/memory.md) を参照。
 
 // unsafe 許可クレート（docs/architecture/workspace.md「`unsafe` の扱い」）。
 // TLB 高速経路でページフレームのホストポインタを直接読み書きするため。
@@ -656,7 +656,7 @@ impl AddressSpace {
     }
 
     /// ページが写像済みかどうか。許可は問わない。
-    /// brk 縮小後の再拡張や mmap の空き探索で既存内容の保護に使う.
+    /// brk 縮小後の再拡張や mmap の空き探索で既存内容の保護に使う。
     #[must_use]
     pub fn is_mapped(&self, page: PageNo) -> bool {
         self.pages.contains_key(&page)
@@ -1198,6 +1198,18 @@ pub enum MemError {
     NotAligned,
     OutOfMemory,
 }
+
+impl core::fmt::Display for MemError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PageFault => f.write_str("ページフォールト（未写像または権限違反）"),
+            Self::NotAligned => f.write_str("アライメント違反"),
+            Self::OutOfMemory => f.write_str("メモリ不足"),
+        }
+    }
+}
+
+impl core::error::Error for MemError {}
 
 /// vCPU ごとの変換キャッシュ。直接写像の小さな表として持つ。
 #[derive(Clone, Debug)]

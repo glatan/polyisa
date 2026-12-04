@@ -524,8 +524,8 @@ fn run_div_exit_quotient() {
 
 #[test]
 fn run_imul_rm64() {
-    // run 経由で 48 F7 EF (IMUL RDI) を回す。ls -l 0x4a479e 対応.
-    // RAX=7、RDI=6 -> RAX=42、RDX=0、eip は 0x1003 に進む.
+    // run 経由で 48 F7 EF (IMUL RDI) を回す。ls -l 0x4a479e 対応。
+    // RAX=7、RDI=6 -> RAX=42、RDX=0、eip は 0x1003 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -731,9 +731,9 @@ fn run_rep_movsb() {
 
 #[test]
 fn run_rep_stosb_zero_count() {
-    // run 経由で F3 AA (REP STOSB) を RCX=0 で回す。od 0x5ad076 対応.
+    // run 経由で F3 AA (REP STOSB) を RCX=0 で回す。od 0x5ad076 対応。
     // RDI=0x2000、[0x2000]=0x00、AL=0xFF、RCX=0 -> [0x2000]==0x00、exit(0)。
-    // 旧実装は1バイト格納して 2^64 回ループし step limit になった.
+    // 旧実装は1バイト格納して 2^64 回ループし step limit になった。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -836,7 +836,7 @@ fn run_xmm_movd_punpck_pshufd() {
 
 #[test]
 fn run_por_sibd32() {
-    // run 経由で 66 0F EB 84 33 20 00 00 00 (POR xmm0,[RBX+RSI+0x20]) を回す。grep 0x43d15b 対応.
+    // run 経由で 66 0F EB 84 33 20 00 00 00 (POR xmm0,[RBX+RSI+0x20]) を回す。grep 0x43d15b 対応。
     // RBX=0x2000、RSI=0x10、[0x2020]=0x0F..、xmm0=0xF0.. -> xmm0=0xFF..、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -1663,7 +1663,7 @@ fn run_subsd_reg_direct() {
 
 #[test]
 fn run_mulsd_xmm_m64_rip() {
-    // run 経由で F2 0F 59 05 + disp32 (MULSD xmm0,[RIP]) を回す.
+    // run 経由で F2 0F 59 05 + disp32 (MULSD xmm0,[RIP]) を回す。
     // [0x1500]=2.0、xmm0 下位=3.0 -> 6.0、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -1907,7 +1907,7 @@ fn run_add_r_sibd() {
 
 #[test]
 fn run_add_r_sibd_indexed() {
-    // run 経由で 48 03 7C B4 28 (ADD RDI,[RSP+RSI*4+0x28]) を回す。sha1sum 0x5cab68 対応.
+    // run 経由で 48 03 7C B4 28 (ADD RDI,[RSP+RSI*4+0x28]) を回す。sha1sum 0x5cab68 対応。
     // RSP=0x2000、RSI=0x10、[0x2068]=5、RDI=3 -> RDI=8、exit(8)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -1982,7 +1982,7 @@ fn run_movzx_r32_m16_mem8() {
 
 #[test]
 fn run_movzx_r32_m16_memnd() {
-    // run 経由で 0F B7 0E (MOVZX ECX,[RSI]) を回す。ls -l 0x4824c4 対応.
+    // run 経由で 0F B7 0E (MOVZX ECX,[RSI]) を回す。ls -l 0x4824c4 対応。
     // [0x2000]=0xABCD -> ECX=0xABCD、eip は 0x1003 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2378,7 +2378,7 @@ fn run_test_r_mem8() {
 
 #[test]
 fn run_test_rm32_memnd() {
-    // run 経由で 85 07 (TEST EAX,(RDI)) を回す。find 0x5d17f7 対応.
+    // run 経由で 85 07 (TEST EAX,(RDI)) を回す。find 0x5d17f7 対応。
     // EAX=0xFF、RDI=0x2000、[0x2000]=0x0F -> ZF=0、eip は 0x1002 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2630,7 +2630,7 @@ fn run_sete_m8_mem32() {
 
 #[test]
 fn run_setle_m8_mem32() {
-    // run 経由で 0F 9E 85 73 FD FF FF (SETLE -0x28D(%rbp)) を回す。grep 0x43e091 対応.
+    // run 経由で 0F 9E 85 73 FD FF FF (SETLE -0x28D(%rbp)) を回す。grep 0x43e091 対応。
     // RBP=0x500、ZF=1 -> [0x273]=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2666,7 +2666,7 @@ fn run_setle_m8_mem32() {
 
 #[test]
 fn run_sete_m8_mem8() {
-    // run 経由で 0F 94 45 97 (SETE -0x69(%rbp)) を回す。grep 0x442245 対応.
+    // run 経由で 0F 94 45 97 (SETE -0x69(%rbp)) を回す。grep 0x442245 対応。
     // RBP=0x500、ZF=1 -> [0x497]=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2702,7 +2702,7 @@ fn run_sete_m8_mem8() {
 
 #[test]
 fn run_setne_m8_mem32() {
-    // run 経由で 0F 95 85 C0 FD FF FF (SETNE -0x240(%rbp)) を回す。grep 0x43ddc1 対応.
+    // run 経由で 0F 95 85 C0 FD FF FF (SETNE -0x240(%rbp)) を回す。grep 0x43ddc1 対応。
     // RBP=0x2000、ZF=0 -> [0x1DC0]=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2737,8 +2737,8 @@ fn run_setne_m8_mem32() {
 
 #[test]
 fn run_setne_m8_sibd() {
-    // run 経由で 0F 95 44 F0 06 (SETNE 0x06(%rax,%rsi,8)) を回す。ls -l 対応.
-    // RAX=0x2000、RSI=0x10、ZF=0 -> [0x2086]=1、eip は 0x1005 に進む.
+    // run 経由で 0F 95 44 F0 06 (SETNE 0x06(%rax,%rsi,8)) を回す。ls -l 対応。
+    // RAX=0x2000、RSI=0x10、ZF=0 -> [0x2086]=1、eip は 0x1005 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -2812,7 +2812,7 @@ fn run_test_m8_r8_sibd_rsp() {
 
 #[test]
 fn run_test_m8_imm_sib() {
-    // run 経由で 41 F6 04 24 04 (TESTB $0x04,(%r12)) を回す。ls -l 0x40e342 対応.
+    // run 経由で 41 F6 04 24 04 (TESTB $0x04,(%r12)) を回す。ls -l 0x40e342 対応。
     // R12=0x1500、[0x1500]=0x04 -> ZF=0、eip は 0x1005 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2866,7 +2866,7 @@ fn run_cmp_rm8_imm_mem32() {
 
 #[test]
 fn run_and_rm8_imm_mem8() {
-    // run 経由で 80 67 38 90 (ANDB $0x90,0x38(%rdi)) を回す。grep 0x442d1d 対応.
+    // run 経由で 80 67 38 90 (ANDB $0x90,0x38(%rdi)) を回す。grep 0x442d1d 対応。
     // RDI=0x2000、[0x2038]=0xFF -> [0x2038]=0x90、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2902,7 +2902,7 @@ fn run_and_rm8_imm_mem8() {
 
 #[test]
 fn run_or_rm8_imm_mem8() {
-    // run 経由で 80 4B 44 02 (ORB $0x02,0x44(%rbx)) を回す。sed 0x5bde04 対応.
+    // run 経由で 80 4B 44 02 (ORB $0x02,0x44(%rbx)) を回す。sed 0x5bde04 対応。
     // RBX=0x2000、[0x2044]=0x01 -> [0x2044]=0x03、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -2938,7 +2938,7 @@ fn run_or_rm8_imm_mem8() {
 
 #[test]
 fn run_and_rm8_imm_sibd() {
-    // run 経由で 80 64 0F 3A F3 (ANDB $0xF3,0x3A(%rdi,%rcx)) を回す。grep 0x434710 対応.
+    // run 経由で 80 64 0F 3A F3 (ANDB $0xF3,0x3A(%rdi,%rcx)) を回す。grep 0x434710 対応。
     // RDI=0x2000、RCX=0x40、[0x207A]=0xFF -> [0x207A]=0xF3、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3048,7 +3048,7 @@ fn run_cmp_rm8_imm_sibd_no_index() {
 
 #[test]
 fn run_cmp_rm8_imm_sibd32() {
-    // run 経由で 80 BC 05 F0 FE FF FF 00 (CMPB $0x00,-0x110(%rbp,%rax)) を回す。stat 対応.
+    // run 経由で 80 BC 05 F0 FE FF FF 00 (CMPB $0x00,-0x110(%rbp,%rax)) を回す。stat 対応。
     // RBP=0x2000、RAX=0x100、[0x1FF0]=0x00 -> ZF=1、eip は 0x1008 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3138,7 +3138,7 @@ fn run_cmp_rm_imm8_sibd() {
 #[test]
 fn run_cmp_rm_imm8_mem32() {
     // run 経由で 83 BD 14 00 00 00 00 (CMPL $0,0x14(%rbp)) を回す。
-    // [0x2014]=0 で ZF=1 のまま exit(0)。seq の停止点に対応.
+    // [0x2014]=0 で ZF=1 のまま exit(0)。seq の停止点に対応。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -3289,7 +3289,7 @@ fn run_cmp_rm8_imm_sib() {
 
 #[test]
 fn run_cmp_rm8_imm_sib_idx() {
-    // run 経由で 80 3C 13 00 (CMPB $0x00,(%rbx,%rdx)) を回す。grep 0x43e0e4 対応.
+    // run 経由で 80 3C 13 00 (CMPB $0x00,(%rbx,%rdx)) を回す。grep 0x43e0e4 対応。
     // RBX=0x2000、RDX=0x10、[0x2010]=0x00 -> ZF=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3430,7 +3430,7 @@ fn run_mov_rm8_imm_sibd() {
 
 #[test]
 fn run_mov_rm16_imm_sibd() {
-    // run 経由で 66 C7 44 24 11 53 00 (MOVW $0x53,0x11(%rsp)) を回す。stat 対応.
+    // run 経由で 66 C7 44 24 11 53 00 (MOVW $0x53,0x11(%rsp)) を回す。stat 対応。
     // RSP=0x2000 -> [0x2011]=0x53、eip は 0x1007 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3578,7 +3578,7 @@ fn run_and_rm_imm8_sibd() {
 
 #[test]
 fn run_add_rm_imm8_sibd() {
-    // run 経由で 48 83 44 24 08 08 (ADDQ $8,0x08(%rsp)) を回す。test 0x5b1d4e 対応.
+    // run 経由で 48 83 44 24 08 08 (ADDQ $8,0x08(%rsp)) を回す。test 0x5b1d4e 対応。
     // RSP=0x2000、[0x2008]=0 -> 8 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3617,8 +3617,8 @@ fn run_add_rm_imm8_sibd() {
 
 #[test]
 fn run_or_r_sib_no_index() {
-    // run 経由で 0B 04 24 (ORL (%rsp),%eax) を回す。sed 0x5be0c9 対応.
-    // RSP=0x2000、[0x2000]=0x0F、EAX=0xF0 -> EAX=0xFF。exit 系列で EAX が潰れるため [0x2100] に退避して検証.
+    // run 経由で 0B 04 24 (ORL (%rsp),%eax) を回す。sed 0x5be0c9 対応。
+    // RSP=0x2000、[0x2000]=0x0F、EAX=0xF0 -> EAX=0xFF。exit 系列で EAX が潰れるため [0x2100] に退避して検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -3658,7 +3658,7 @@ fn run_or_r_sib_no_index() {
 
 #[test]
 fn run_cmp_rm64_imm8_sibd() {
-    // run 経由で 48 83 7C C1 F8 00 (CMPQ $0,-0x8(%rcx,%rax,8)) を回す。seq 10 の停止点 0x45bbd8 対応.
+    // run 経由で 48 83 7C C1 F8 00 (CMPQ $0,-0x8(%rcx,%rax,8)) を回す。seq 10 の停止点 0x45bbd8 対応。
     // RCX=0x2000、RAX=0x10、[0x2078]=0 -> ZF=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3688,7 +3688,7 @@ fn run_cmp_rm64_imm8_sibd() {
 
 #[test]
 fn run_cmp_m32_r32_sib_no_index() {
-    // run 経由で 44 39 2C 24 (CMP [RSP],R13D with REX.R) を回す。paste 0x5ad26b 対応.
+    // run 経由で 44 39 2C 24 (CMP [RSP],R13D with REX.R) を回す。paste 0x5ad26b 対応。
     // RSP=0x2000、[0x2000]=5、R13D=5 -> ZF=1、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3722,8 +3722,8 @@ fn run_cmp_m32_r32_sib_no_index() {
 
 #[test]
 fn run_ucomisd_rip() {
-    // run 経由で 66 0F 2E 0D + disp32 (UCOMISD xmm1,[RIP]) を回す。seq の停止点 0x45b763 に対応.
-    // [0x2000]=2.0、xmm1=1.0 -> CF=1、ZF=0 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 66 0F 2E 0D + disp32 (UCOMISD xmm1,[RIP]) を回す。seq の停止点 0x45b763 に対応。
+    // [0x2000]=2.0、xmm1=1.0 -> CF=1、ZF=0 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -3804,7 +3804,7 @@ fn run_and_rm_imm8_sibd_indexed() {
 
 #[test]
 fn run_or_rm_imm8_sibd_indexed() {
-    // run 経由で 4A 83 4C 23 08 01 (ORQ $1,0x08(%rbx,%r12)) を回す。ls -l 対応.
+    // run 経由で 4A 83 4C 23 08 01 (ORQ $1,0x08(%rbx,%r12)) を回す。ls -l 対応。
     // RBX=0x2000、R12=0x10、[0x2018]=0 -> 1 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -3997,8 +3997,8 @@ fn run_cmp_r_sibd_no_index() {
 
 #[test]
 fn run_test_r_sibd_no_index() {
-    // run 経由で 85 44 24 1C (TESTL 0x1C(%rsp),%eax) を回す。wc の停止点 0x5b3696 に対応.
-    // EAX=0xFF、[0x201C]=0x0F -> ZF=0 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 85 44 24 1C (TESTL 0x1C(%rsp),%eax) を回す。wc の停止点 0x5b3696 に対応。
+    // EAX=0xFF、[0x201C]=0x0F -> ZF=0 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4070,7 +4070,7 @@ fn run_test_r_sibd32_rex() {
 
 #[test]
 fn run_cmp_m32_r32_sibd_indexed() {
-    // run 経由で 41 39 44 88 F8 (CMPL %eax,-8(%r8,%rcx,4)) を回す。head のループ停止点に対応.
+    // run 経由で 41 39 44 88 F8 (CMPL %eax,-8(%r8,%rcx,4)) を回す。head のループ停止点に対応。
     // R8=0x2000、RCX=0x10、[0x2038]=10、EAX=10 -> ZF=1 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4105,7 +4105,7 @@ fn run_cmp_m32_r32_sibd_indexed() {
 
 #[test]
 fn run_cmp_m64_r64_sibd32_no_index() {
-    // 48 39 84 24 88 00 00 00: cmpq %rax, 0x88(%rsp)。true 0x4bed0c 対応.
+    // 48 39 84 24 88 00 00 00: cmpq %rax, 0x88(%rsp)。true 0x4bed0c 対応。
     // RSP=0x2000、[0x2088]=7、RAX=7 -> ZF=1。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4135,7 +4135,7 @@ fn run_cmp_m64_r64_sibd32_no_index() {
 
 #[test]
 fn run_call_r_sibabs() {
-    // 42 FF 14 E5 00 20 00 00: callq *0x2000(,%r12,8)。true 0x403f86 と同形.
+    // 42 FF 14 E5 00 20 00 00: callq *0x2000(,%r12,8)。true 0x403f86 と同形。
     // R12=1、[0x2008]=0x1100 の exit(0) へ飛ぶ。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4165,7 +4165,7 @@ fn run_call_r_sibabs() {
 
 #[test]
 fn run_cmp_rm_imm8_sibd32_no_index() {
-    // 48 83 BC 24 D8 00 00 00 00: cmpq $0, 0xd8(%rsp)。true 0x4bed16 対応.
+    // 48 83 BC 24 D8 00 00 00 00: cmpq $0, 0xd8(%rsp)。true 0x4bed16 対応。
     // RSP=0x2000、[0x20D8]=0 -> ZF=1。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4194,7 +4194,7 @@ fn run_cmp_rm_imm8_sibd32_no_index() {
 
 #[test]
 fn run_sub_r_sibd_indexed() {
-    // run 経由で 2B 44 B0 50 (SUBL 0x50(%rax,%rsi,4),%eax) を回す。head の停止点に対応.
+    // run 経由で 2B 44 B0 50 (SUBL 0x50(%rax,%rsi,4),%eax) を回す。head の停止点に対応。
     // RAX=0x2000、RSI=0x10、[0x2090]=3、EAX=10 -> EAX=7 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4203,7 +4203,7 @@ fn run_sub_r_sibd_indexed() {
     env.backend.set(Gpr(0).state(), 0x2000);
     env.backend.set(Gpr(6).state(), 0x10);
     env.backend.set(Gpr(1).state(), 10);
-    // dst ECX を使うため base RAX=0x2000 を保つ。2B 4C B0 50 (ecx) で回す.
+    // dst ECX を使うため base RAX=0x2000 を保つ。2B 4C B0 50 (ecx) で回す。
     env.backend
         .mem
         .write(VirtAddr(0x2090), &0x03u32.to_le_bytes())
@@ -4223,7 +4223,7 @@ fn run_sub_r_sibd_indexed() {
 
 #[test]
 fn run_dec_rm_sibd_no_index() {
-    // run 経由で FF 4C 24 0C (DECL 0x0C(%rsp)) を回す。head の停止点に対応.
+    // run 経由で FF 4C 24 0C (DECL 0x0C(%rsp)) を回す。head の停止点に対応。
     // RSP=0x2000、[0x200C]=1 -> 0 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4262,7 +4262,7 @@ fn run_dec_rm_sibd_no_index() {
 
 #[test]
 fn run_or_m32_r32_sib() {
-    // run 経由で 41 09 3C B4 (ORL %edi,(%r12,%rsi,4)) を回す。head の停止点に対応.
+    // run 経由で 41 09 3C B4 (ORL %edi,(%r12,%rsi,4)) を回す。head の停止点に対応。
     // R12=0x2000、RSI=0x10、[0x2040]=0x0F、EDI=0xF0 -> [0x2040]=0xFF になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4307,8 +4307,8 @@ fn run_or_m32_r32_sib() {
 
 #[test]
 fn run_movsx_r32_r8_rex() {
-    // run 経由で 45 0F BE C6 (MOVSX R8D,R14B) を回す。seq の停止点 0x40b775 に対応.
-    // R14=0xFF -> R8D=0xFFFFFFFF になり、exit(0)。REX.RB で 8-15 に拡張.
+    // run 経由で 45 0F BE C6 (MOVSX R8D,R14B) を回す。seq の停止点 0x40b775 に対応。
+    // R14=0xFF -> R8D=0xFFFFFFFF になり、exit(0)。REX.RB で 8-15 に拡張。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4333,7 +4333,7 @@ fn run_movsx_r32_r8_rex() {
 
 #[test]
 fn run_jmp_r_sib() {
-    // run 経由で FF 24 CA (JMP [RDX+RCX*8]) を回す。seq の停止点 0x40c83b に対応.
+    // run 経由で FF 24 CA (JMP [RDX+RCX*8]) を回す。seq の停止点 0x40c83b に対応。
     // RDX=0x2000、RCX=0、[0x2000]=0x1010 -> 0x1010 へ飛び、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4359,7 +4359,7 @@ fn run_jmp_r_sib() {
 
 #[test]
 fn run_jmp_r_mem8() {
-    // run 経由で FF 60 18 (JMP [RAX+0x18]) を回す。seq の停止点 0x47e635 に対応.
+    // run 経由で FF 60 18 (JMP [RAX+0x18]) を回す。seq の停止点 0x47e635 に対応。
     // RAX=0x2000、[0x2018]=0x1010 -> 0x1010 へ飛び、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4385,8 +4385,8 @@ fn run_jmp_r_mem8() {
 
 #[test]
 fn run_or_rm8_imm_sibd() {
-    // run 経由で 80 4C 04 F8 00 (ORB $0,-8(%rsp)) を回す。seq の停止点 0x45b828 に対応.
-    // RSP=0x2000、[0x1FF8]=0xF0 -> 0xF0 のまま、ZF=0 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 80 4C 04 F8 00 (ORB $0,-8(%rsp)) を回す。seq の停止点 0x45b828 に対応。
+    // RSP=0x2000、[0x1FF8]=0xF0 -> 0xF0 のまま、ZF=0 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4424,7 +4424,7 @@ fn run_or_rm8_imm_sibd() {
 
 #[test]
 fn run_mov_rm8_imm_sibd_no_index() {
-    // run 経由で C6 44 24 0B 00 (MOVB $0,0x0B(%rsp)) を回す。head の停止点 0x5a945a に対応.
+    // run 経由で C6 44 24 0B 00 (MOVB $0,0x0B(%rsp)) を回す。head の停止点 0x5a945a に対応。
     // RSP=0x2000、[0x200B]=0xFF -> 0x00 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4496,8 +4496,8 @@ fn run_mov_rm8_imm_sib_no_index() {
 
 #[test]
 fn run_or_r8_m8_sibd() {
-    // run 経由で 0A 44 24 0A (OR AL,[RSP+0x0A]) を回す。head の停止点 0x5a96cc に対応.
-    // AL=0xF0、[0x200A]=0x0F -> AL=0xFF になり、exit(0)。mov は AL を変えない.
+    // run 経由で 0A 44 24 0A (OR AL,[RSP+0x0A]) を回す。head の停止点 0x5a96cc に対応。
+    // AL=0xF0、[0x200A]=0x0F -> AL=0xFF になり、exit(0)。mov は AL を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4524,7 +4524,7 @@ fn run_or_r8_m8_sibd() {
 
 #[test]
 fn run_or_r8_m8_rip() {
-    // run 経由で 0A 05 + disp32 (OR AL,[RIP]) を回す。find 0x5c44a7 対応.
+    // run 経由で 0A 05 + disp32 (OR AL,[RIP]) を回す。find 0x5c44a7 対応。
     // next_rip=0x1006、disp=0xFFA -> [0x2000]=0x0F、AL=0xF0 -> AL=0xFF、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4588,8 +4588,8 @@ fn run_or_r8_r8() {
 
 #[test]
 fn run_shr_rm8_imm8() {
-    // run 経由で C0 E8 05 (SHRB $5,%al) を回す。head の停止点 0x4c9097 に対応.
-    // AL=0xFF -> AL=0x07、CF=1。exit 系列で AL が潰れるため [0x2000] に退避して検証.
+    // run 経由で C0 E8 05 (SHRB $5,%al) を回す。head の停止点 0x4c9097 に対応。
+    // AL=0xFF -> AL=0x07、CF=1。exit 系列で AL が潰れるため [0x2000] に退避して検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4628,8 +4628,8 @@ fn run_shr_rm8_imm8() {
 
 #[test]
 fn run_shr_r11b_rex() {
-    // run 経由で 41 C0 EB 05 (SHRB $5,%r11b) を回す。grep 0x439314 対応.
-    // R11B=0xFF -> R11B=0x07、CF=1、exit(0)。R11B は exit 系列で潰れない.
+    // run 経由で 41 C0 EB 05 (SHRB $5,%r11b) を回す。grep 0x439314 対応。
+    // R11B=0xFF -> R11B=0x07、CF=1、exit(0)。R11B は exit 系列で潰れない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4658,8 +4658,8 @@ fn run_shr_r11b_rex() {
 
 #[test]
 fn run_shr_r13b_1_rex() {
-    // run 経由で 41 D0 ED (SHRB %r13b) を回す。sed 0x5bdd7d 対応.
-    // R13B=0x03 -> R13B=0x01、CF=1、exit(0)。R13B は exit 系列で潰れない.
+    // run 経由で 41 D0 ED (SHRB %r13b) を回す。sed 0x5bdd7d 対応。
+    // R13B=0x03 -> R13B=0x01、CF=1、exit(0)。R13B は exit 系列で潰れない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4688,7 +4688,7 @@ fn run_shr_r13b_1_rex() {
 
 #[test]
 fn run_dec_rm_mem8_nosib() {
-    // run 経由で FF 4B 2C (DECL 0x2C(%rbx)) を回す。head の停止点に対応.
+    // run 経由で FF 4B 2C (DECL 0x2C(%rbx)) を回す。head の停止点に対応。
     // RBX=0x2000、[0x202C]=1 -> 0 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4839,7 +4839,7 @@ fn run_and_m8_r8_mem8() {
 
 #[test]
 fn run_inc_m8_rip() {
-    // run 経由で FE 05 FA 0F 00 00 (incb 0xFFA(%rip)) を回す。nologin 0x45972a 対応.
+    // run 経由で FE 05 FA 0F 00 00 (incb 0xFFA(%rip)) を回す。nologin 0x45972a 対応。
     // [0x2000]=0 -> 1 になり、exit(0)。RIP=0x1006 が next_rip.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4874,7 +4874,7 @@ fn run_inc_m8_rip() {
 
 #[test]
 fn run_inc_rm_rip() {
-    // run 経由で FF 05 FA 0F 00 00 (INCL 0xFFA(%rip)) を回す。sed 0x5bdcc0 対応.
+    // run 経由で FF 05 FA 0F 00 00 (INCL 0xFFA(%rip)) を回す。sed 0x5bdcc0 対応。
     // [0x2000]=0 -> 1 になり、exit(0)。RIP=0x1006 が next_rip.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4912,7 +4912,7 @@ fn run_inc_rm_rip() {
 
 #[test]
 fn run_dec_rm_rip() {
-    // run 経由で FF 0D FA 0F 00 00 (DECL 0xFFA(%rip)) を回す。du -s 0x5a7fe7 対応.
+    // run 経由で FF 0D FA 0F 00 00 (DECL 0xFFA(%rip)) を回す。du -s 0x5a7fe7 対応。
     // [0x2000]=1 -> 0 になり、exit(0)。RIP=0x1006 が next_rip.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4950,7 +4950,7 @@ fn run_dec_rm_rip() {
 
 #[test]
 fn run_call_r_memnd_rexb() {
-    // run 経由で 41 FF 17 (CALL (%r15) with REX.B) を回す。find -name 0x5c3479 対応.
+    // run 経由で 41 FF 17 (CALL (%r15) with REX.B) を回す。find -name 0x5c3479 対応。
     // R15=0x2400、[0x2400]=0x1100 (exit 系列)、RSP=0x2800。CALL で 0x1100 へ飛び exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -4983,7 +4983,7 @@ fn run_call_r_memnd_rexb() {
 
 #[test]
 fn run_mov_rm16_imm_rip() {
-    // run 経由で 66 C7 05 F7 0F 00 00 34 12 (MOVW [RIP+0xFF7],0x1234) を回す。od 0x5ac863 対応.
+    // run 経由で 66 C7 05 F7 0F 00 00 34 12 (MOVW [RIP+0xFF7],0x1234) を回す。od 0x5ac863 対応。
     // [0x2000]==0x1234 になり、exit(0)。RIP=0x1009 が next_rip.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -5022,7 +5022,7 @@ fn run_mov_rm16_imm_rip() {
 
 #[test]
 fn run_test_rm32_imm_memnd() {
-    // run 経由で F7 00 FD FF FF FF (TESTL $0xFFFFFFFD,(%rax)) を回す。tac 0x5b0ca8 対応.
+    // run 経由で F7 00 FD FF FF FF (TESTL $0xFFFFFFFD,(%rax)) を回す。tac 0x5b0ca8 対応。
     // RAX=0x2000、[0x2000]=0xFFFFFFFF -> ZF=0、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -5052,7 +5052,7 @@ fn run_test_rm32_imm_memnd() {
 #[test]
 fn run_add_r_sib_indexed() {
     // run 経由で 03 0C 9F (ADD ECX,[RDI+RBX*4]) を回す。md5sum 0x5ca46d 対応 (REX 剥がし済み形).
-    // RDI=0x2000、RBX=0x10、[0x2040]=5、ECX=3 -> ECX=8、exit(0)。ECX は exit 系列で潰れない.
+    // RDI=0x2000、RBX=0x10、[0x2040]=5、ECX=3 -> ECX=8、exit(0)。ECX は exit 系列で潰れない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -5079,8 +5079,8 @@ fn run_add_r_sib_indexed() {
 
 #[test]
 fn run_xor_r8_m8_memnd() {
-    // run 経由で 32 06 (XOR AL,[RSI]) を回す。cksum 0x5c7fc7 対応.
-    // RSI=0x2000、[0x2000]=0x0F、AL=0x0F -> AL=0、ZF=1、exit(0)。AL は exit 系列で潰れるため ZF で検証.
+    // run 経由で 32 06 (XOR AL,[RSI]) を回す。cksum 0x5c7fc7 対応。
+    // RSI=0x2000、[0x2000]=0x0F、AL=0x0F -> AL=0、ZF=1、exit(0)。AL は exit 系列で潰れるため ZF で検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -5106,8 +5106,8 @@ fn run_xor_r8_m8_memnd() {
 
 #[test]
 fn run_cmp_r_sib_no_index() {
-    // run 経由で 48 3B 04 24 (CMP RAX,[RSP] with REX.W) を回す。mv 0x5ab8fb 対応.
-    // RSP=0x2000、[0x2000]=5、RAX=5 -> ZF=1、exit(0)。RAX は exit 系列で潰れるため ZF で検証.
+    // run 経由で 48 3B 04 24 (CMP RAX,[RSP] with REX.W) を回す。mv 0x5ab8fb 対応。
+    // RSP=0x2000、[0x2000]=5、RAX=5 -> ZF=1、exit(0)。RAX は exit 系列で潰れるため ZF で検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -5136,8 +5136,8 @@ fn run_cmp_r_sib_no_index() {
 
 #[test]
 fn run_cmovne_r64_rip() {
-    // run 経由で 48 0F 45 1D F9 0F 00 00 (CMOVNE RBX,[RIP+0xFF9]) を回す。ln 0x5a9e44 対応.
-    // [0x2000]=0x1122334455667788、RBX=0、ZF=0 -> RBX=[0x2000]、exit(0)。RBX は exit 系列で潰れない.
+    // run 経由で 48 0F 45 1D F9 0F 00 00 (CMOVNE RBX,[RIP+0xFF9]) を回す。ln 0x5a9e44 対応。
+    // [0x2000]=0x1122334455667788、RBX=0、ZF=0 -> RBX=[0x2000]、exit(0)。RBX は exit 系列で潰れない。
     // RIP=0x1008 が next_rip.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8397,7 +8397,7 @@ fn run_ror_rm64_by1() {
 
 #[test]
 fn run_rol_rm32_by1() {
-    // run 経由で D1 C2 (ROLL $1,%edx) を回す。head の停止点 0x59eb6c に対応.
+    // run 経由で D1 C2 (ROLL $1,%edx) を回す。head の停止点 0x59eb6c に対応。
     // EDX=0x80000001 -> 0x00000003 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8419,8 +8419,8 @@ fn run_rol_rm32_by1() {
 
 #[test]
 fn run_add_rm16_imm() {
-    // run 経由で 66 81 C6 FF 03 (ADDW $0x03ff,%si) を回す。seq の停止点 0x4c4677 に対応.
-    // ESI=0x12340000 -> ESI=0x123403FF になり、exit(0)。mov は ESI を変えない.
+    // run 経由で 66 81 C6 FF 03 (ADDW $0x03ff,%si) を回す。seq の停止点 0x4c4677 に対応。
+    // ESI=0x12340000 -> ESI=0x123403FF になり、exit(0)。mov は ESI を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8547,8 +8547,8 @@ fn run_and_rm16_imm_memnd() {
 
 #[test]
 fn run_and_rm16_imm() {
-    // run 経由で 66 81 E2 FF 08 (ANDW $0x08ff,%dx) を回す。seq の停止点 0x40b7f1 に対応.
-    // EDX=0x1234FFFF -> EDX=0x123408FF になり、exit(0)。mov は EDX を変えない.
+    // run 経由で 66 81 E2 FF 08 (ANDW $0x08ff,%dx) を回す。seq の停止点 0x40b7f1 に対応。
+    // EDX=0x1234FFFF -> EDX=0x123408FF になり、exit(0)。mov は EDX を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8569,8 +8569,8 @@ fn run_and_rm16_imm() {
 
 #[test]
 fn run_and_ax_imm16() {
-    // run 経由で 66 25 00 0C (ANDW $0x0c00,%ax) を回す。seq の停止点 0x476e57 に対応.
-    // EAX=0x1234037F -> EAX=0x12340000。exit 系列で EAX が潰れるため [0x2000] に退避して検証.
+    // run 経由で 66 25 00 0C (ANDW $0x0c00,%ax) を回す。seq の停止点 0x476e57 に対応。
+    // EAX=0x1234037F -> EAX=0x12340000。exit 系列で EAX が潰れるため [0x2000] に退避して検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8605,8 +8605,8 @@ fn run_and_ax_imm16() {
 
 #[test]
 fn run_cmp_ax_imm16() {
-    // run 経由で 66 3D 00 08 (CMPW $0x0800,%ax) を回す。seq の停止点 0x476e5b に対応.
-    // AX=0 -> CF=1、ZF=0 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 66 3D 00 08 (CMPW $0x0800,%ax) を回す。seq の停止点 0x476e5b に対応。
+    // AX=0 -> CF=1、ZF=0 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8634,7 +8634,7 @@ fn run_cmp_ax_imm16() {
 
 #[test]
 fn run_shld_r64_cl_rexwr() {
-    // run 経由で 4C 0F A5 C8 (SHLD RAX,R9,CL) を回す。seq の RBP 破壊バグに対応.
+    // run 経由で 4C 0F A5 C8 (SHLD RAX,R9,CL) を回す。seq の RBP 破壊バグに対応。
     // RAX=1、R9=0x8000000000000000、CL=1 -> RAX=3、RBP は保存される。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8670,9 +8670,9 @@ fn run_shld_r64_cl_rexwr() {
 
 #[test]
 fn run_shrd_r64_cl_rexwr() {
-    // run 経由で 4C 0F AD C0 (SHRD RAX,R8,CL) を回す。seq 10 の停止点 0x4c4425 対応.
+    // run 経由で 4C 0F AD C0 (SHRD RAX,R8,CL) を回す。seq 10 の停止点 0x4c4425 対応。
     // RAX=2、R8=1、CL=1 -> RAX=0x8000000000000001、RBP は保存される。
-    // exit 系列で RAX が潰れるため [0x2100] に退避して検証.
+    // exit 系列で RAX が潰れるため [0x2100] に退避して検証。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8722,7 +8722,7 @@ fn run_shrd_r64_cl_rexwr() {
 
 #[test]
 fn run_and_r13b_mem32_rexr() {
-    // run 経由で 44 22 AD 44 FB FF FF (AND R13B,[RBP-0x4BC]) を回す。wc の停止点 0x40bf62 に対応.
+    // run 経由で 44 22 AD 44 FB FF FF (AND R13B,[RBP-0x4BC]) を回す。wc の停止点 0x40bf62 に対応。
     // REX.R で dst を拡張。RBP=0x2000、[0x1B44]=0xF0、R13B=0x0F -> R13B=0x00、ZF=1.
     // REX 追随者ゲートの回帰 (旧実装はゲートで弾いていた)。
     let mut env = bare_x86_env();
@@ -8755,8 +8755,8 @@ fn run_and_r13b_mem32_rexr() {
 
 #[test]
 fn run_bt_r32_rm_rexr() {
-    // run 経由で 44 0F A3 E8 (BT EAX,R13D) を回す。wc の停止点 0x5b380d に対応.
-    // EAX=0x20 (bit5)、R13D=5 -> CF=1 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 44 0F A3 E8 (BT EAX,R13D) を回す。wc の停止点 0x5b380d に対応。
+    // EAX=0x20 (bit5)、R13D=5 -> CF=1 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8785,7 +8785,7 @@ fn run_bt_r32_rm_rexr() {
 
 #[test]
 fn run_sub_rm_imm8_rip() {
-    // run 経由で 83 2D F9 0F 00 00 01 (SUBL $1,0xFF9(%rip)) を回す。head の停止点 0x417b1b に対応.
+    // run 経由で 83 2D F9 0F 00 00 01 (SUBL $1,0xFF9(%rip)) を回す。head の停止点 0x417b1b に対応。
     // [0x2000]=10 - 1 = 9 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8823,7 +8823,7 @@ fn run_sub_rm_imm8_rip() {
 
 #[test]
 fn run_fnstcw_mem8() {
-    // run 経由で D9 7D C6 (FNSTCW -0x3a(%rbp)) を回す。seq の停止点 0x476e4a に対応.
+    // run 経由で D9 7D C6 (FNSTCW -0x3a(%rbp)) を回す。seq の停止点 0x476e4a に対応。
     // RBP=0x2000、fcw=0x037F -> [0x1FC6]=0x037F になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8863,8 +8863,8 @@ fn run_fnstcw_mem8() {
 
 #[test]
 fn run_movsx_r32_m8_sibd() {
-    // run 経由で 0F BE 4C 24 1B (MOVSX ECX,[RSP+0x1B]) を回す。wc の停止点 0x5b385a に対応.
-    // [0x201B]=0xFF -> ECX=0xFFFFFFFF になり、exit(0)。mov は ECX を変えない.
+    // run 経由で 0F BE 4C 24 1B (MOVSX ECX,[RSP+0x1B]) を回す。wc の停止点 0x5b385a に対応。
+    // [0x201B]=0xFF -> ECX=0xFFFFFFFF になり、exit(0)。mov は ECX を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8886,7 +8886,7 @@ fn run_movsx_r32_m8_sibd() {
 
 #[test]
 fn run_pminub_mem8() {
-    // run 経由で 66 0F DA 40 50 (PMINUB xmm0,0x50(%rax)) を回す。head の停止点 0x4dddd5 に対応.
+    // run 経由で 66 0F DA 40 50 (PMINUB xmm0,0x50(%rax)) を回す。head の停止点 0x4dddd5 に対応。
     // xmm0 low byte 0x05、[0x2050] low byte 0x03 -> 0x03 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -8927,8 +8927,8 @@ fn run_pminub_mem8() {
 
 #[test]
 fn run_ucomisd_self() {
-    // run 経由で 66 0F 2E C0 (UCOMISD xmm0,xmm0) を回す。seq の停止点 0x45b74d に対応.
-    // xmm0=1.0 との比較は等価 -> ZF=1、PF=CF=0 になり、exit(0)。mov は旗を変えない.
+    // run 経由で 66 0F 2E C0 (UCOMISD xmm0,xmm0) を回す。seq の停止点 0x45b74d に対応。
+    // xmm0=1.0 との比較は等価 -> ZF=1、PF=CF=0 になり、exit(0)。mov は旗を変えない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -8960,7 +8960,7 @@ fn run_ucomisd_self() {
 
 #[test]
 fn run_movapd_co_use() {
-    // run 経由で 66 0F 28 C1 (MOVAPD xmm0,xmm1) を回す。seq の停止点 0x45b757 に対応.
+    // run 経由で 66 0F 28 C1 (MOVAPD xmm0,xmm1) を回す。seq の停止点 0x45b757 に対応。
     // MOVAPD は MOVAPS と等価のため Insn 共用 + 66 ガードで対応。xmm1 -> xmm0 になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -9068,7 +9068,7 @@ fn run_divsd_xmm_m64_rip() {
 
 #[test]
 fn run_mulsd() {
-    // run 経由で F2 0F 59 C2 (MULSD xmm0,xmm2) を回す。seq の停止点 0x5adf8c に対応.
+    // run 経由で F2 0F 59 C2 (MULSD xmm0,xmm2) を回す。seq の停止点 0x5adf8c に対応。
     // xmm0 下位=2.0、xmm2=3.0 -> 下位=6.0 (0x4018000000000000)、上位は xmm0 のまま、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -9110,7 +9110,7 @@ fn run_mulsd() {
 
 #[test]
 fn run_addsd_m64_sib() {
-    // run 経由で F2 0F 58 04 24 (ADDSD xmm0,[rsp]) を回す。seq の停止点 0x5adf90 に対応.
+    // run 経由で F2 0F 58 04 24 (ADDSD xmm0,[rsp]) を回す。seq の停止点 0x5adf90 に対応。
     // [0x2000]=2.0、xmm0下位=3.0 -> 下位=5.0 (0x4014000000000000) になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -9293,8 +9293,8 @@ fn run_addsd_xmm3_rdx_disp32() {
 
 #[test]
 fn run_addsd_xmm_m64_rip() {
-    // run 経由で F2 0F 58 05 + disp32 (ADDSD xmm0,[RIP]) を回す.
-    // [0x1500]=2.0、xmm0 下位=3.0 -> 5.0、exit(0)。awk の停止点 0x5b72fc に対応.
+    // run 経由で F2 0F 58 05 + disp32 (ADDSD xmm0,[RIP]) を回す。
+    // [0x1500]=2.0、xmm0 下位=3.0 -> 5.0、exit(0)。awk の停止点 0x5b72fc に対応。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -9368,7 +9368,7 @@ fn run_andpd() {
 
 #[test]
 fn run_andpd_rip() {
-    // run 経由で 66 0F 54 0D + disp32 (ANDPD xmm1,[RIP]) を回す。seq の停止点 0x45b75b に対応.
+    // run 経由で 66 0F 54 0D + disp32 (ANDPD xmm1,[RIP]) を回す。seq の停止点 0x45b75b に対応。
     // [0x2000]=0x0F0F..、xmm1=0xFF..FF -> xmm1=0x0F0F.. になり、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -9508,7 +9508,7 @@ fn run_movdqu_load_mem8() {
         0x0F, 0x05, // syscall -> exit(0)
     ];
     env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
-    // prog は 0x1000 に7+5=12B、データは 0x1020 で重ならない.
+    // prog は 0x1000 に7+5=12B、データは 0x1020 で重ならない。
     let mut sys = X64Exit;
     let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 100, true);
     assert_eq!(out, Outcome::Exit(0));
@@ -9520,8 +9520,8 @@ fn run_movdqu_load_mem8() {
 
 #[test]
 fn run_movdqu_store_memnd() {
-    // run 経由で F3 0F 7F mod=00 (MOVDQU [RDI],xmm0) を回す.
-    // xmm0=16B を [0x2000] に格納して exit(0)、メモリで検証する.
+    // run 経由で F3 0F 7F mod=00 (MOVDQU [RDI],xmm0) を回す。
+    // xmm0=16B を [0x2000] に格納して exit(0)、メモリで検証する。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -9637,7 +9637,7 @@ fn run_orb_mem32_disp32() {
 #[test]
 fn run_c7_mem32_generic_base() {
     // run 経由で C7 /0 mod=10 [RBX+disp32],imm32 (汎用base) を回す。
-    // [0x1500]=0x11223344 を書き込み、exit(0)。読み戻しで検証する.
+    // [0x1500]=0x11223344 を書き込み、exit(0)。読み戻しで検証する。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -9728,8 +9728,8 @@ fn run_cdqe_sign_extend() {
 
 #[test]
 fn run_cdq_sign_extend() {
-    // run 経由で 99 (CDQ) を回す。od 0x5acde6 対応.
-    // EAX=0xFFFFFFFF -> EDX=0xFFFFFFFF になり、exit(0)。EDX は exit 系列で潰れない.
+    // run 経由で 99 (CDQ) を回す。od 0x5acde6 対応。
+    // EAX=0xFFFFFFFF -> EDX=0xFFFFFFFF になり、exit(0)。EDX は exit 系列で潰れない。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -9856,7 +9856,7 @@ fn run_cmpb_imm_rip() {
 #[test]
 fn run_pslldq_dst_is_rm() {
     // run 経由で 66 0F 73 FA 03 (PSLLDQ xmm2,3) を回す。
-    // 0F 73 /7 の dst は rm フィールド (xmm2)。reg=111 は拡張子のため xmm7 ではない.
+    // 0F 73 /7 の dst は rm フィールド (xmm2)。reg=111 は拡張子のため xmm7 ではない。
     // movd xmm2,esi (esi=0x11223344) -> pslldq 3 -> xmm2=0x11223344000000.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -9879,7 +9879,7 @@ fn run_pslldq_dst_is_rm() {
         polyisa_guest_x86::sem::Xmm(2),
     ));
     assert_eq!(v, 0x0011_2233_4400_0000u128);
-    // 誤って xmm7 をシフトしていないこと.
+    // 誤って xmm7 をシフトしていないこと。
     let w: u128 = env.backend.get(polyisa_guest_x86::sem::xmm_ref(
         polyisa_guest_x86::sem::Xmm(7),
     ));
@@ -9888,7 +9888,7 @@ fn run_pslldq_dst_is_rm() {
 
 #[test]
 fn run_psrldq_dst_is_rm() {
-    // run 経由で 66 0F 73 D8 0D (PSRLDQ xmm0,13) を回す。head の停止点に対応.
+    // run 経由で 66 0F 73 D8 0D (PSRLDQ xmm0,13) を回す。head の停止点に対応。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -9909,7 +9909,7 @@ fn run_psrldq_dst_is_rm() {
 
 #[test]
 fn run_movd_xmm_rip() {
-    // run 経由で 66 0F 6E 05 + disp32 (MOVD xmm0,[RIP]) を回す.
+    // run 経由で 66 0F 6E 05 + disp32 (MOVD xmm0,[RIP]) を回す。
     // [0x1500]=0x11223344 として xmm0 低32が一致することを確かめ、exit(0).
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -10230,7 +10230,7 @@ fn run_bts_r64_imm() {
 #[test]
 fn run_pop_rbx_1p0_keeps_hi() {
     // POP RBX (0x5B) は64ビット既定のため上位を消さない。1.0 の復元を確かめる。
-    // RSP=0x2000 に 1.0 を置き、RBX=0 から POP 1回で RBX=1.0・RSP=0x2008 になる.
+    // RSP=0x2000 に 1.0 を置き、RBX=0 から POP 1回で RBX=1.0・RSP=0x2008 になる。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10265,8 +10265,8 @@ fn run_pop_rbx_1p0_keeps_hi() {
 
 #[test]
 fn run_mov_rm8_imm_sibd32_stores_byte() {
-    // MOVB [RBP+RDX+0x100],0x01 (C6 84 15 00 01 00 00 01) を64ビットで回す.
-    // RBP=0x200、RDX=0x10 -> [0x310]=0x01、eip は 0x1008 に進む.
+    // MOVB [RBP+RDX+0x100],0x01 (C6 84 15 00 01 00 00 01) を64ビットで回す。
+    // RBP=0x200、RDX=0x10 -> [0x310]=0x01、eip は 0x1008 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10309,8 +10309,8 @@ fn run_mov_rm8_imm_sibd32_stores_byte() {
 
 #[test]
 fn run_cmove_r64_sibd_moves_on_z() {
-    // CMOVE RAX,[RSP+0x60] (48 0F 44 44 24 60) を64ビットで回す.
-    // RSP=0x2000、[0x2060]=0x1122...、ZF=1 -> RAX=0x1122...、eip は 0x1006 に進む.
+    // CMOVE RAX,[RSP+0x60] (48 0F 44 44 24 60) を64ビットで回す。
+    // RSP=0x2000、[0x2060]=0x1122...、ZF=1 -> RAX=0x1122...、eip は 0x1006 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10347,8 +10347,8 @@ fn run_cmove_r64_sibd_moves_on_z() {
 
 #[test]
 fn run_cmovne_r64_mem32_moves_on_nz() {
-    // CMOVNE RAX,[RBP-0xA8] (48 0F 45 85 58 FF FF FF) を64ビットで回す。grep 対応.
-    // RBP=0x2000、[0x1F58]=0x1122...、ZF=0 -> RAX=0x1122...、eip は 0x1008 に進む.
+    // CMOVNE RAX,[RBP-0xA8] (48 0F 45 85 58 FF FF FF) を64ビットで回す。grep 対応。
+    // RBP=0x2000、[0x1F58]=0x1122...、ZF=0 -> RAX=0x1122...、eip は 0x1008 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10387,8 +10387,8 @@ fn run_cmovne_r64_mem32_moves_on_nz() {
 
 #[test]
 fn run_div_rm32_mem8_quotient_remainder() {
-    // DIV EAX,[RDI+4] (F7 77 04) を32ビットで回す.
-    // EDX:EAX=17、[0x104]=5 -> EAX=3、EDX=2、eip は 0x1003 に進む.
+    // DIV EAX,[RDI+4] (F7 77 04) を32ビットで回す。
+    // EDX:EAX=17、[0x104]=5 -> EAX=3、EDX=2、eip は 0x1003 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10537,8 +10537,8 @@ fn run_cmp_m8_r8_rip_sets_zf() {
 
 #[test]
 fn run_div_rm32_sibd_quotient_remainder() {
-    // DIV EAX,[RSP+0x0C] (F7 74 24 0C) をdispatch経由で回す.
-    // EDX:EAX=17、[0x10C]=5 -> EAX=3、EDX=2、eip は 0x1004 に進む.
+    // DIV EAX,[RSP+0x0C] (F7 74 24 0C) をdispatch経由で回す。
+    // EDX:EAX=17、[0x10C]=5 -> EAX=3、EDX=2、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10563,8 +10563,8 @@ fn run_div_rm32_sibd_quotient_remainder() {
 
 #[test]
 fn run_bt_m32_imm_sets_cf() {
-    // BT [RDI],0x0C (0F BA 27 0C) を32ビットで回す.
-    // RDI=0x100、[0x100]=0x1000 (bit12) -> CF=1、eip は 0x1004 に進む.
+    // BT [RDI],0x0C (0F BA 27 0C) を32ビットで回す。
+    // RDI=0x100、[0x100]=0x1000 (bit12) -> CF=1、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10616,8 +10616,8 @@ fn run_bt_m32_imm_sib_r12_sets_cf() {
 
 #[test]
 fn run_bt_m32_imm_rbx_sets_cf() {
-    // BT [RBX],0x0B (0F BA 23 0B) を32ビットで回す.
-    // RBX=0x100、[0x100]=0x800 (bit11) -> CF=1、eip は 0x1004 に進む.
+    // BT [RBX],0x0B (0F BA 23 0B) を32ビットで回す。
+    // RBX=0x100、[0x100]=0x800 (bit11) -> CF=1、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10643,8 +10643,8 @@ fn run_bt_m32_imm_rbx_sets_cf() {
 
 #[test]
 fn run_or_rm32_imm_mem8_ors() {
-    // ORL $0x400,[R13+0x00] (41 81 4D 00 00 04 00 00) を64ビットで回す.
-    // R13=0x2000、[0x2000]=0 -> [0x2000]=0x400、eip は 0x1008 に進む.
+    // ORL $0x400,[R13+0x00] (41 81 4D 00 00 04 00 00) を64ビットで回す。
+    // R13=0x2000、[0x2000]=0 -> [0x2000]=0x400、eip は 0x1008 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10686,8 +10686,8 @@ fn run_or_rm32_imm_mem8_ors() {
 
 #[test]
 fn run_cmp_rm32_imm_memnd_sets_zf() {
-    // CMPL $0x2100,(%R14) (41 81 3E 00 21 00 00) を64ビットで回す.
-    // R14=0x2000、[0x2000]=0x2100 -> ZF=1、eip は 0x1007 に進む.
+    // CMPL $0x2100,(%R14) (41 81 3E 00 21 00 00) を64ビットで回す。
+    // R14=0x2000、[0x2000]=0x2100 -> ZF=1、eip は 0x1007 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10720,8 +10720,8 @@ fn run_cmp_rm32_imm_memnd_sets_zf() {
 
 #[test]
 fn run_cmp_rm32_imm_mem32_sets_zf() {
-    // CMPL $0x66695A54,-0x100(%RBP) (81 BD 00 FF FF FF 54 5A 69 66) を回す。ls -l 対応.
-    // RBP=0x2000、[0x1F00]=0x66695A54 -> ZF=1、eip は 0x100A に進む.
+    // CMPL $0x66695A54,-0x100(%RBP) (81 BD 00 FF FF FF 54 5A 69 66) を回す。ls -l 対応。
+    // RBP=0x2000、[0x1F00]=0x66695A54 -> ZF=1、eip は 0x100A に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10750,8 +10750,8 @@ fn run_cmp_rm32_imm_mem32_sets_zf() {
 
 #[test]
 fn run_cvtsi2sd_m32_mem8_converts() {
-    // CVTSI2SDL -0x34(%RBX),%xmm0 (F2 0F 2A 43 CC) を64ビットで回す.
-    // RBX=0x100、[0xCC]=5 -> xmm0 下位=5.0、eip は 0x1005 に進む.
+    // CVTSI2SDL -0x34(%RBX),%xmm0 (F2 0F 2A 43 CC) を64ビットで回す。
+    // RBX=0x100、[0xCC]=5 -> xmm0 下位=5.0、eip は 0x1005 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10776,8 +10776,8 @@ fn run_cvtsi2sd_m32_mem8_converts() {
 
 #[test]
 fn run_andw_sibd_zeroes() {
-    // ANDW $0x0,0x26(%RSP) (66 83 64 24 26 00) を64ビットで回す.
-    // RSP=0x2000、[0x2026]=0xFFFF -> [0x2026]=0x0000、eip は 0x1006 に進む.
+    // ANDW $0x0,0x26(%RSP) (66 83 64 24 26 00) を64ビットで回す。
+    // RSP=0x2000、[0x2026]=0xFFFF -> [0x2026]=0x0000、eip は 0x1006 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10816,8 +10816,8 @@ fn run_andw_sibd_zeroes() {
 
 #[test]
 fn run_bts_r64_rm_sets_bit() {
-    // BTS RDX,RSI (48 0F AB F2) を64ビットで回す.
-    // RDX=0、RSI=5 -> RDX=0x20、CF=0、eip は 0x1004 に進む.
+    // BTS RDX,RSI (48 0F AB F2) を64ビットで回す。
+    // RDX=0、RSI=5 -> RDX=0x20、CF=0、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10853,8 +10853,8 @@ fn run_bts_r64_rm_sets_bit() {
 
 #[test]
 fn run_bt_m32_imm_sibd_sets_cf() {
-    // BTL $0x10,0x18(%RSP) (0F BA 64 24 18 10) を64ビットで回す.
-    // RSP=0x2000、[0x2018]=0x10000 (bit16) -> CF=1、eip は 0x1006 に進む.
+    // BTL $0x10,0x18(%RSP) (0F BA 64 24 18 10) を64ビットで回す。
+    // RSP=0x2000、[0x2018]=0x10000 (bit16) -> CF=1、eip は 0x1006 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10884,8 +10884,8 @@ fn run_bt_m32_imm_sibd_sets_cf() {
 
 #[test]
 fn run_cmp_r64_sibd32_sets_zf() {
-    // CMP RBX,[R12+0x98] (49 3B 9C 24 98 00 00 00) を64ビットで回す.
-    // R12=0x2000、[0x2098]=7、RBX=7 -> ZF=1、eip は 0x1008 に進む.
+    // CMP RBX,[R12+0x98] (49 3B 9C 24 98 00 00 00) を64ビットで回す。
+    // R12=0x2000、[0x2098]=7、RBX=7 -> ZF=1、eip は 0x1008 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10923,8 +10923,8 @@ fn run_cmp_r64_sibd32_sets_zf() {
 
 #[test]
 fn run_bswap_ecx() {
-    // run 経由で 0F C9 (BSWAP ECX) を回す。ls -l 0x429c02 対応.
-    // ECX=0x12345678 -> 0x78563412、eip は 0x1002 に進む.
+    // run 経由で 0F C9 (BSWAP ECX) を回す。ls -l 0x429c02 対応。
+    // ECX=0x12345678 -> 0x78563412、eip は 0x1002 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -10941,7 +10941,7 @@ fn run_bswap_ecx() {
 
 #[test]
 fn run_imul_r_sibd() {
-    // run 経由で 41 0F AF 6C 24 14 (IMUL EBP,[R12+0x14]) を回す。hexdump 0x5c8ca2 対応.
+    // run 経由で 41 0F AF 6C 24 14 (IMUL EBP,[R12+0x14]) を回す。hexdump 0x5c8ca2 対応。
     // R12=0x2000、[0x2014]=6、EBP=7 -> EBP=42、exit(42)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -10971,8 +10971,8 @@ fn run_imul_r_sibd() {
 
 #[test]
 fn run_bt_r64_rm_rexw() {
-    // run 経由で 49 0F A3 D6 (BT R14,RDX) を回す。hexdump 0x5c8dd9 対応.
-    // R14=0x800100003E00、RDX=0x20 -> CF=1、eip は 0x1004 に進む.
+    // run 経由で 49 0F A3 D6 (BT R14,RDX) を回す。hexdump 0x5c8dd9 対応。
+    // R14=0x800100003E00、RDX=0x20 -> CF=1、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -11002,7 +11002,7 @@ fn run_bt_r64_rm_rexw() {
 
 #[test]
 fn run_mov_m16_imm_sib() {
-    // run 経由で 66 41 C7 04 24 6C 6C (MOVW [R12],0x6C6C) を回す。hexdump 0x5c82dd 対応.
+    // run 経由で 66 41 C7 04 24 6C 6C (MOVW [R12],0x6C6C) を回す。hexdump 0x5c82dd 対応。
     // R12=0x2000 -> [0x2000]=0x6C6C、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11041,7 +11041,7 @@ fn run_mov_m16_imm_sib() {
 
 #[test]
 fn run_mov_m16_imm_mem8() {
-    // run 経由で 66 C7 43 5C 01 01 (MOVW [RBX+0x5C],0x0101) を回す。hexdump 0x5c84f9 対応.
+    // run 経由で 66 C7 43 5C 01 01 (MOVW [RBX+0x5C],0x0101) を回す。hexdump 0x5c84f9 対応。
     // RBX=0x2000 -> [0x205C]=0x0101、exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11076,7 +11076,7 @@ fn run_mov_m16_imm_mem8() {
 
 #[test]
 fn run_test_m16_imm_mem8() {
-    // run 経由で 66 F7 45 08 02 04 (TESTW $0x402,[RBP+0x8]) を回す。hexdump 0x5c8822 対応.
+    // run 経由で 66 F7 45 08 02 04 (TESTW $0x402,[RBP+0x8]) を回す。hexdump 0x5c8822 対応。
     // [0x2008]=0x0402 で ZF=0 のまま exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11101,7 +11101,7 @@ fn run_test_m16_imm_mem8() {
 
 #[test]
 fn run_sete_m8_sibd() {
-    // run 経由で 0F 94 44 24 1F (SETE 0x1F(%rsp)) を回す。df 0x5a797e 対応.
+    // run 経由で 0F 94 44 24 1F (SETE 0x1F(%rsp)) を回す。df 0x5a797e 対応。
     // RSP=0x2000、ZF=1 -> [0x201F]=1、eip は 0x1005 に進み exit(0)。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11137,8 +11137,8 @@ fn run_sete_m8_sibd() {
 
 #[test]
 fn run_pmaxub_reg_direct() {
-    // run 経由で 66 0F DE D8 (PMAXUB xmm3,xmm0) を回す。df 0x4d0bcd 対応.
-    // xmm3=0x01、xmm0=0x02 -> xmm3=0x02、eip は 0x1004 に進む.
+    // run 経由で 66 0F DE D8 (PMAXUB xmm3,xmm0) を回す。df 0x4d0bcd 対応。
+    // xmm3=0x01、xmm0=0x02 -> xmm3=0x02、eip は 0x1004 に進む。
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -11175,7 +11175,7 @@ fn run_pmaxub_reg_direct() {
 
 #[test]
 fn run_cmovbe_mem8() {
-    // 48 0F 46 6B 08 = cmovbq 8(%rbx), %rbp。ZF=1 で 0x42 を取り exit する.
+    // 48 0F 46 6B 08 = cmovbq 8(%rbx), %rbp。ZF=1 で 0x42 を取り exit する。
     // Ref: SPEC-X86-INTEL-SDM (v093). test 0x4d2874.
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11249,7 +11249,7 @@ fn run_cmovbe_r64_sibd_rsp() {
 #[test]
 fn run_test_rax_imm32_sign_extends() {
     // 48 A9 00 F0 FF FF = test rax, 0xfffff000。imm32 は符号拡張され、
-    // bit63 だけ立った rax と AND すると ZF=0。basename 0x4bff3f 対応.
+    // bit63 だけ立った rax と AND すると ZF=0。basename 0x4bff3f 対応。
     // Ref: SPEC-X86-INTEL-SDM (v093).
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -11275,7 +11275,7 @@ fn run_test_rax_imm32_sign_extends() {
 
 #[test]
 fn run_sub_r32_sib() {
-    // 2B 04 32 = sub eax, [rdx+rsi]。8-5=3。basename 0x4898fc 対応.
+    // 2B 04 32 = sub eax, [rdx+rsi]。8-5=3。basename 0x4898fc 対応。
     // Ref: SPEC-X86-INTEL-SDM (v093).
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);

@@ -5,7 +5,7 @@
 //! x8 が番号、x0–x5 が引数、x0 が戻り値。エラーは負の errno を x0 に置く
 //! （asm-generic の慣例で、a3 のようなフラグはない）。errno は汎用値。
 //!
-//! 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! ここではホストのファイルに直接触る。信頼できないゲストバイナリには
 //! 使わないこと。fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3).
@@ -254,7 +254,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1550,7 +1550,7 @@ impl TrapHandler for Linux {
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
                     let name = aarch64::name(nr).unwrap_or("?");
-                    eprintln!("aarch64: unimplemented syscall {nr} ({name})");
+                    eprintln!("aarch64: 未実装の syscall {nr}（{name}）");
                 }
                 env.backend
                     .set(Gpr(0).state(), (-(errno::ENOSYS as i64)) as u64);

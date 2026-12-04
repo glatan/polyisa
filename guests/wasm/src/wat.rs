@@ -1308,7 +1308,7 @@ fn plain_imm(cx: &mut FnCx, cur: &mut Cur, head: &str, imm: &mut Vec<u8>) -> R<(
         "f32.const" => {
             let s = next_atom(cur)?;
             // nan:canonical/nan:arithmetic はモジュール中の字句として不正
-            // (assert の期待値だけに許される）。
+            // （assert の期待値だけに許される）。
             if s == "nan:canonical" || s == "nan:arithmetic" {
                 return Err(err("unexpected token"));
             }

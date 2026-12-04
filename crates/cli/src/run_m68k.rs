@@ -330,11 +330,12 @@ pub fn run_elf_m68k_sys(
     use polyisa_mem::PAGE_SIZE;
     use polyisa_sem::Backend as _;
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if !matches!(bytes.get(4), Some(1)) {
         return Err("m68k は ELFCLASS32 のみ対応".to_string());
     }
-    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_68K=4。Ref: SRC-LINUX (include/uapi/linux/elf-em.h).
     const EM_68K: u16 = 4;
     if ehdr.machine != EM_68K {
@@ -343,8 +344,8 @@ pub fn run_elf_m68k_sys(
     if ehdr.little {
         return Err("m68k はビッグエンディアンのみ対応".to_string());
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある m68k ELF は未対応（静的のみ）".to_string());
     }
@@ -370,7 +371,7 @@ pub fn run_elf_m68k_sys(
         .unwrap_or(0)
         + main_bias;
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     let phdr_addr = match phdrs
         .iter()
         .find(|p| p.seg_type == 1 && p.offset <= ehdr.phoff && ehdr.phoff < p.offset + p.filesz)
@@ -425,11 +426,11 @@ pub fn run_elf_m68k_sys(
             stack_pages,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // A7 = 初期スタック。SR=0（ユーザモード）なので USP が A7 になる。
     env.backend.set(sem::Usp.state(), sp as u32);
     // /proc/self/exe の readlink は絶対パスを返す規約。静的 glibc の
@@ -447,13 +448,7 @@ pub fn run_elf_m68k_sys(
         limit: top - STACK_LIMIT,
     });
     let out = run(&mut env, entry, M68kModel::named("i68020"), sys, growth);
-    match out {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(out)
 }
 
 #[cfg(test)]

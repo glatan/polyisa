@@ -86,7 +86,7 @@ where
     for row in rows {
         if !valid_gap_id(&row.id) {
             violations.push(format!(
-                "{} 行: ID が GAP- と 4 桁の数字ではない ({})",
+                "{} 行: ID が GAP- と 4 桁の数字ではない（{}）",
                 row.line, row.id
             ));
         }
@@ -98,7 +98,7 @@ where
         }
         if !matches!(row.kind.as_str(), "未着手" | "暫定") {
             violations.push(format!(
-                "{}: 区分が未着手・暫定のどちらでもない ({})",
+                "{}: 区分が未着手・暫定のどちらでもない（{}）",
                 row.id, row.kind
             ));
         }
@@ -117,7 +117,7 @@ where
         }
         for path in link_paths(&row.related) {
             if !doc_exists(&path) {
-                violations.push(format!("{}: 関連文書のリンク先がない ({path})", row.id));
+                violations.push(format!("{}: 関連文書のリンク先がない（{path}）", row.id));
             }
         }
     }

@@ -1,14 +1,11 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! LoongArch のゲスト ISA。段階19 の骨格。
+//! LoongArch のゲスト ISA。
 //!
-//! `CpuState` と機能・モデル宣言、ISADL から生成した命令集合・
-//! デコード・逆アセンブルの殻を提供する。命令の意味論は `sem`
-//! 層として後続の段階で足す。
+//! `CpuState`、機能・モデル宣言、ISADL 生成デコーダ／逆アセンブラ、および命令意味論（`sem`）を提供する。
 //!
-//! 対象は LA32 と LA64 の基本命令集合（ユーザモードの全語彙と
-//! 特権命令の入口まで）。LSX/LASX/LBT は機能旗の宣言のみで、
-//! 命令の割当ては LA13 で棚卸す。LoongArch はリトルエンディアン。
+//! 対象は LA32 と LA64 の基本命令集合（ユーザーモードの全語彙と特権命令の入口まで）。
+//! LSX・LASX・LBT は機能フラグの宣言のみで命令は未実装である。LoongArch はリトルエンディアン。
 //! 出典は SPEC-LOONGARCH-RM である。
 //! Ref: SPEC-LOONGARCH-RM §1（アーキテクチャ構成）.
 
@@ -67,7 +64,7 @@ pub mod csr {
 /// アドレスを 32 ビットに折り返す（`InterpBackend::addr_mask`）。
 /// `.w` 命令の結果は LA32/LA64 とも符号拡張の不変式を守る。
 /// Ref: SPEC-LOONGARCH-RM §2.1（レジスタ構成）, §3.1（FR/FCC/FCSR）,
-/// §4（CSR 一覧）.
+/// §4（CSR 一覧）。
 #[repr(C)]
 #[derive(Clone, Debug)]
 pub struct CpuState {

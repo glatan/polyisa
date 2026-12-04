@@ -86,8 +86,11 @@ def main(src, outroot):
                     pass
 
     walk(2, '')
-    print(len(files), 'inodes')
+    print(f"{len(files)} inodes を {outroot} へ展開した")
 
 
 if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        print("使い方: bsd-dump-extract.py <rootdump.gz> <出力先>", file=sys.stderr)
+        sys.exit(2)
     main(sys.argv[1], sys.argv[2])

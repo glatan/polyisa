@@ -12,7 +12,7 @@
 //! `TRAP_SYS | code15`。Linux の syscall 発行点は OS
 //! パーソナリティが拾う。
 //! Ref: SPEC-LOONGARCH-RM §2.2.12, SRC-LINUX — arch/loongarch/
-//! kernel/entry.S（syscall 発行点と引数規約 a7/a0-a5）.
+//! kernel/entry.S（syscall 発行点と引数規約 a7/a0-a5）。
 
 use polyisa_engine::bare::BareEnv;
 use polyisa_engine::interp::{Ctrl, InterpExit};
@@ -298,10 +298,10 @@ fn run_elf_loongarch_impl(
     // `/bin/echo` のようなリンクは root 内で解決される。
     let host_elf = match root {
         Some(root) => polyisa_os_linux::guest_path::resolve_guest_path_links(root, "/", path)
-            .ok_or_else(|| format!("{path}: ゲストルートの外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host_elf).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(&host_elf).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let class = *bytes.get(4).unwrap_or(&0);
     let little = *bytes.get(5).unwrap_or(&0) == 1;
     if !little {
@@ -311,16 +311,17 @@ fn run_elf_loongarch_impl(
     const EM_LOONGARCH: u16 = 258;
     let (la64, ehdr, phdrs) = match class {
         2 => {
-            let e = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+            let e = polyisa_loader::elf::parse_ehdr(&bytes)
+                .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
             let p = polyisa_loader::elf::parse_phdrs(&bytes, &e)
-                .map_err(|e| format!("phdrs: {e:?}"))?;
+                .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
             (true, e, p)
         }
         1 => {
-            let e =
-                polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+            let e = polyisa_loader::elf::parse_ehdr32(&bytes)
+                .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
             let p = polyisa_loader::elf::parse_phdrs32(&bytes, &e)
-                .map_err(|e| format!("phdrs: {e:?}"))?;
+                .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
             (false, e, p)
         }
         _ => return Err(format!("未対応の ELF クラス: {class}")),
@@ -338,7 +339,7 @@ fn run_elf_loongarch_impl(
     let flags = ehdr.flags;
     if flags & 0xc0 != 0x40 {
         return Err(format!(
-            "未対応の e_flags={flags:#x}（新ワールド OBJ-v1 のみ受理。旧ワールドは未対応）"
+            "未対応の e_flags={flags:#x}（OBJ-v1 ABI（new-world）のみ対応（旧 ABI は未対応））"
         ));
     }
     // モデルは `--cpu` があれば従い、なければ ELF クラスで引く。
@@ -389,7 +390,7 @@ fn run_elf_loongarch_impl(
     };
     let image_end = image_end.wrapping_add(main_bias);
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // PT_INTERP の動的ローダを像として読み、その入口から始める。
     // aarch64/ppc64le の先例と同じ経路。
     // Ref: SPEC-ELF-GABI (Edition 4.1＋2001-04-24 DRAFT).
@@ -403,36 +404,41 @@ fn run_elf_loongarch_impl(
     let (run_entry, interp_bias) = if let Some(gpath) = interp_path {
         let host =
             polyisa_os_linux::guest_path::resolve_guest_path(root.unwrap_or(""), "/", &gpath)
-                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?;
-        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+                .ok_or_else(|| {
+                    format!("動的リンカ {gpath}: ゲストルート（--root）外を指している")
+                })?;
+        let ibytes =
+            std::fs::read(&host).map_err(|e| format!("動的リンカ {host} を読み込めない: {e}"))?;
         let (ila64, iehdr) = match ibytes.get(4) {
             Some(2) => {
                 let e = polyisa_loader::elf::parse_ehdr(&ibytes)
-                    .map_err(|e| format!("interp ehdr: {e:?}"))?;
+                    .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
                 (true, e)
             }
             Some(1) => {
                 let e = polyisa_loader::elf::parse_ehdr32(&ibytes)
-                    .map_err(|e| format!("interp ehdr: {e:?}"))?;
+                    .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
                 (false, e)
             }
-            _ => return Err(format!("interp {host} は ELF ではない")),
+            _ => return Err(format!("動的リンカ {host} は ELF ではない")),
         };
         if ila64 != la64 || iehdr.machine != EM_LOONGARCH || !iehdr.little {
             return Err(format!(
-                "interp {host} は主像と同じ LoongArch の ELF ではない"
+                "動的リンカ {host} は本体バイナリと同じ LoongArch の ELF ではない"
             ));
         }
         // 動的ローダも新ワールドのみ受理する。
         if iehdr.flags & 0xc0 != 0x40 {
-            return Err(format!("interp {host} は新ワールドの ELF ではない"));
+            return Err(format!(
+                "動的リンカ {host} は OBJ-v1 ABI（new-world）の ELF ではない"
+            ));
         }
         let iphdrs = if ila64 {
             polyisa_loader::elf::parse_phdrs(&ibytes, &iehdr)
         } else {
             polyisa_loader::elf::parse_phdrs32(&ibytes, &iehdr)
         }
-        .map_err(|e| format!("interp phdrs: {e:?}"))?;
+        .map_err(|e| format!("動的リンカの ELF プログラムヘッダ解析に失敗: {e}"))?;
         let imin = iphdrs
             .iter()
             .filter(|p| p.seg_type == 1)
@@ -445,7 +451,7 @@ fn run_elf_loongarch_impl(
             0
         };
         polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
-            .map_err(|e| format!("interp load: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF セグメント配置に失敗: {e}"))?;
         (ibias + iehdr.entry, ibias)
     } else {
         (main_bias + ehdr_entry, 0)
@@ -544,11 +550,11 @@ fn run_elf_loongarch_impl(
     env.backend
         .mem
         .map(VirtAddr(stack_base), stack_pages, Perms::RW)
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // LoongArch の初期 SP は $sp = $r3。
     env.backend.set(sem::r_ref(3), sp);
     sys.init_brk(image_end);
@@ -565,13 +571,7 @@ fn run_elf_loongarch_impl(
             limit: top - 0x200_0000,
         }),
     );
-    match outcome {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("実行予算を使い切った: pc={pc:#x}")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント: pc={pc:#x}")),
-    }
+    crate::outcome_to_result(outcome)
 }
 
 /// CPUCFG の構成情報を既定値で埋める。

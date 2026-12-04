@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! WAT テキスト形式の malformed/頑健性テスト。
 //! フラット `br_table` の終端、はぐれ `end`/`else`、フラット定数式、
-//! パラメータ/ローカルの名前規則、`\u{..}` 桁溢れ、深い入れ子を検査する.
+//! パラメータ/ローカルの名前規則、`\u{..}` 桁溢れ、深い入れ子を検査する。
 //! Ref: SPEC-WASM-CORE (2.0) 6.5（テキスト形式の構文）.
 
 use polyisa_guest_wasm::wat::module_from_str;

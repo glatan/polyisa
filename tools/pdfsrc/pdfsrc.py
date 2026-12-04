@@ -1,12 +1,12 @@
-"""スキャン PDF 資料の取得・ページ画像化・テキスト層トリアージ。
+"""スキャン PDF 資料の取得・ページ画像化・テキスト層確認。
 
-用途: bitsavers 等のスキャン PDF を .cache/sources/<id>/ に置き、
-ページ画像（PNG）とテキスト層の有無の判定を行う。事実確認は
-エージェントがページ画像を視覚的に読む方式で、OCR は使わない。
+用途：bitsavers 等のスキャン PDF を .cache/sources/<id>/ に配置し、
+ページ画像（PNG）の生成とテキスト層の有無を判定する。事実確認は
+OCR に頼らず、生成したページ画像を目視等で確認する。
 
-使い方:
-  pdfsrc.py fetch <id> <url>     # 取得（sha256 を表示）
-  pdfsrc.py info <id>            # ページ数とテキスト層の品質を表示
+使い方：
+  pdfsrc.py fetch <id> <url>     # 取得（SHA-256 を表示）
+  pdfsrc.py info <id>            # ページ数とテキスト層の有無を表示
   pdfsrc.py render <id> [p1,p2]  # ページを PNG 化（省略時は全ページ）
   pdfsrc.py text <id> <page>     # テキスト層があれば表示
 """
@@ -51,7 +51,7 @@ def cmd_info(id_: str) -> None:
     have = sum(1 for n in layers if n > 50)
     print(f"{id_}: {len(doc)} ページ、テキスト層あり {have} ページ")
     if len(doc) and have == 0:
-        print("  画像のみのスキャン。render で画像化して視覚的に読む")
+        print("  画像のみのスキャン（render で画像化して確認する）")
 
 
 def cmd_render(id_: str, pages: str = "") -> None:
@@ -72,13 +72,30 @@ def cmd_text(id_: str, page: str) -> None:
     print(doc[int(page) - 1].get_text())
 
 
+def usage_and_exit() -> None:
+    print(
+        "使い方: pdfsrc.py <fetch|info|render|text> <id> [args...]",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        usage_and_exit()
     cmd = sys.argv[1]
     if cmd == "fetch":
+        if len(sys.argv) < 4:
+            usage_and_exit()
         cmd_fetch(sys.argv[2], sys.argv[3])
     elif cmd == "info":
         cmd_info(sys.argv[2])
     elif cmd == "render":
         cmd_render(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
     elif cmd == "text":
+        if len(sys.argv) < 4:
+            usage_and_exit()
         cmd_text(sys.argv[2], sys.argv[3])
+    else:
+        print(f"不明なサブコマンド: {cmd}", file=sys.stderr)
+        usage_and_exit()

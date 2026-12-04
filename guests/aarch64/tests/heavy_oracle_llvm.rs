@@ -8,7 +8,7 @@
 //! ツールがなければ `devtool test:plan` がこのバイナリを実行対象から外す。
 //!
 //! 使う外部ツールは台帳 TOOL-LLVM（用途X・確認済み）。
-//! テストデータは使わない.
+//! テストデータは使わない。
 
 use std::process::{Command, Stdio};
 
@@ -21,7 +21,7 @@ fn bin(candidates: &[&str]) -> Option<String> {
     None
 }
 
-/// llvm-mc の `--show-encoding` 出力から `encoding: [...]` のバイト列を取り出す.
+/// llvm-mc の `--show-encoding` 出力から `encoding: [...]` のバイト列を取り出す。
 fn mc_encode(mc: &str, asm: &str) -> Option<Vec<u8>> {
     let mut child = Command::new(mc)
         .args(["--arch=aarch64", "--show-encoding"])

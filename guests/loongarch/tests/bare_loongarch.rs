@@ -1385,7 +1385,7 @@ fn exec_la9_fp_memory() {
 
 // ---- LA13 LSX の意味論（段階19 レビュー修正の回帰）。
 // Ref: SPEC-LOONGARCH-VEXT Vol.2 §1.2.1.24（VLDI）,
-// §1.2.8.2（VLDREPL）, §2.2.40（Bit_Reverse / VBITREVI）.
+// §1.2.8.2（VLDREPL）, §2.2.40（Bit_Reverse / VBITREVI）。
 
 /// vr n を読む。
 fn vr(env: &mut BareEnv, n: u32) -> u128 {

@@ -1,15 +1,15 @@
 # ISA 記述とコード生成（ISADL / isagen）
 
-polyisa は、19 の ISA が持つ命令エンコーディング、オペランド、アセンブリ構文、機能集合、CPU モデル、挙動パラメータ、識別情報を `polyisa-isadl` の Rust モデル（`Model`）として一箇所に記述し、`polyisa-isagen` がビルド時に Rust コードを生成する。
+polyisa は、19 の ISA が持つ命令エンコーディング、オペランド、アセンブリ構文、機能集合、CPU モデル、挙動パラメータ、識別情報を `polyisa-isadl` の Rust モデル（`Model`）として 1 箇所に記述する。ビルド時には `polyisa-isagen` がこのモデルから Rust コードを生成する。
 
-## Rust DSL を記述面とする理由
+## Rust DSL を採用する理由
 
 各ゲスト ISA クレートの記述は `guests/<isa>/spec/*.rs` に置き、`build.rs` が `include!` で取り込んで `build_model() -> polyisa_isadl::Model` を実行する。
 
-専用の `.isadl` テキスト言語とパーサを持たず Rust DSL を正規の記述面とした理由は、次の三点にある。
+専用の `.isadl` テキスト言語とパーサを持たず Rust DSL を正規の記述形式とした理由は、次の三点にある。
 
 - 字句解析・構文解析・エラー表示といった言語処理系の実装と保守を省ける。記述ミスは `rustc` の型検査で即座に検出される。
-- 命令の静的事実を 1 箇所に集約し、デコーダ・エンコーダ・逆アセンブラ・モデル表を単一ソースから生成してデコード一意性を静的検査するという目的を十分に満たす。
+- 命令の静的定義を 1 箇所に集約し、デコーダ・エンコーダ・逆アセンブラ・モデル表を単一ソースから生成してデコード一意性を静的検査するという目的を十分に満たす。
 - 外部の機械可読仕様から変換器を書く場合も、テキスト構文を経由せず `Model` を組み立てる Rust コードを直接出力すれば済む。
 
 命令意味論、複雑なヘルパー、CPU 状態の構造体、および可変長オペランドの複雑な手続き（m68k の実効アドレス、VAX・PDP-11 のオペランド指定子、x86 の ModRM/SIB 等）は Rust の通常コードとして実装する。
@@ -26,8 +26,8 @@ polyisa は、19 の ISA が持つ命令エンコーディング、オペラン�
 | `fields: Vec<Field>` | フィールド抽出定義。単一ビット範囲（`Bits`）、連結＋下位 0 詰め（`Parts`）、Rust フック（`Hook`） |
 | `formats: Vec<Format>` | 複数命令で共有するフィールド群と `Operand`（名前、フィールド名、レジスタクラス、読み書き種別） |
 | `insns: Vec<Insn>` | ビットパターン照合型の命令（形式、`Pattern`、`when` 述語、`wheres` 制約、構文テンプレート、タイミング分類） |
-| `maps: Vec<MapDecl>` | バイト値キーのオペコード表（x86 用）。接頭辞条件（`PfxSel`）、ModRM グループ（`/0`〜`/7`・`group_rm`）、VEX/EVEX/APX 昇格形（`promoted`・`ndd_req`・`zu`・`nf_ok`）、3DNow! の `postop`、REX2 の `rex2_map1` を表現する |
-| `features: Vec<Feature>` | 機能名、`implies`（含意）、`conflicts`（排他） |
+| `maps: Vec<MapDecl>` | バイト値キーのオペコード表（x86 用）。接頭辞条件、ModRM グループ、VEX/EVEX/APX 昇格形、3DNow! 後置オペコード、REX2 等を表現する |
+| `features: Vec<Feature>` | 機能名、`implies`（前提機能）、`conflicts`（排他） |
 | `params: Vec<Param>` | 挙動パラメータ（`Bool`・`Enum`・`Int`）と既定値・説明 |
 | `models: Vec<ModelDef>` | CPU モデル定義（親、機能追加・削除、パラメータ上書き、識別情報 `ident`、タイミング宣言 `timing`） |
 | `ident_bits: Vec<IdentBit>` | 機能フラグから識別情報ビット（CPUID リーフ/サブリーフ/レジスタ/ビット位置）への対応 |
@@ -60,15 +60,10 @@ polyisa は、19 の ISA が持つ命令エンコーディング、オペラン�
 | `disassembler` | 構文テンプレートによる逆アセンブル関数（`disasm_word` 等） |
 | `encoder` | フィールド逆変換による `encode_*` 関数と、エンコード→デコード往復検証表（`ENCODE_ROUNDTRIP`） |
 | `operands` | フィールド抽出関数（`extract_ops`・型付き `ops_*`） |
-| `metadata` | `MODELS`・`MODEL_DEFS`・`FEATURE_DEFS`・`FEAT_BITS`・`IDENT_BITS`・`MODEL_TIMING`、および `Params` 構造体・`DEFAULT_PARAMS`・`model_params`・`Backend::param` マーカー型・`install_params` |
+| `metadata` | モデル・機能・識別・タイミング定数（`MODELS`・`FEATURE_DEFS`・`IDENT_BITS`・`MODEL_TIMING` 等）および挙動パラメータ型と初期化関数（`Params`・`install_params` 等） |
 
 生成物は `task isagen:dump ISA=<isa>` で手元に書き出して確認できる。
 
 ### 現行の生成範囲の制限
 
-次の生成物はまだ実装されておらず、各ゲスト側で手書きまたは線形比較のままになっている（[GAP-0023](../known-issues.md)）。
-
-- デコーダは全命令との線形比較であり、決定木やバイト表への最適化はない。
-- 意味論関数への自動ディスパッチ表は生成せず、各ゲストの `sem` や `cli` が手書き `match` で振り分ける。
-- 命令属性表（分岐・メモリアクセス・実行ユニット等）、オペランドの読み書き表、レジスタ記述表（`offset_of!` や GDB 番号を含む）、実行モード表は生成していない。
-- `disasm_word` は `map` 経路の命令をまだ返さない。
+デコーダは現在も全命令の線形比較であり、決定木／バイト表への最適化、意味論ディスパッチ表、`map` 経路の逆アセンブル、命令属性・レジスタ記述・実行モード表の生成は未実装である（詳細は [GAP-0023](../known-issues.md) を参照）。

@@ -150,6 +150,7 @@ impl FinalMem {
                 // SAFETY: ptr は ch の rx 写像の内側。rw は同じ backing の
                 // 別写像なので同じオフセットが書き込み側の番地になる。
                 let off = unsafe { self.ptr.offset_from(ch.rx) };
+                // SAFETY: ch.rw は ch.rx と同じ大きさの写像であり、off は ch.rw の範囲内に収まる。
                 f(unsafe { ch.rw.offset(off) });
             }
             Hold::Owned { ptr, cap } => {
@@ -333,6 +334,7 @@ mod imp {
             if rx.is_null() || rx as isize == -1 {
                 return None;
             }
+            // SAFETY: fd は ftruncate 済みの有効な memfd で、addr=NULL のため既存写像と衝突しない。返り値は直後に検査する。
             let rw = unsafe {
                 mmap(
                     core::ptr::null_mut(),
@@ -349,7 +351,7 @@ mod imp {
             }
             Some((rx.cast(), rw.cast(), cap))
         })();
-        // 写像は backing を掴んでいるので fd は閉じてよい。
+        // SAFETY: fd は memfd_create が返した有効な fd で他に所有者がなく、写像は backing を保持しているため閉じてよい。
         unsafe { close(fd) };
         out
     }

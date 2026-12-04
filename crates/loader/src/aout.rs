@@ -42,6 +42,17 @@ pub enum Error {
     BadMagic,
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("a.out ファイルが途中で切れている"),
+            Self::BadMagic => f.write_str("a.out のマジック番号が一致しない"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
 /// ヘッダのバイト長（PDP-11 は 16、VAX は 32）。
 const PDP11_HDR_LEN: u64 = 16;
 const VAX_HDR_LEN: u64 = 32;

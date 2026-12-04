@@ -7,7 +7,7 @@
 //! clang で展開し、番号表と突き合わせる。
 //! clang がなければ `devtool test:plan` がこのバイナリを実行対象から外す。
 //!
-//! 対象は台帳 SRC-LINUX（用途F・確認済み）と TOOL-RUST（用途X・確認済み）.
+//! 対象は台帳 SRC-LINUX（用途F・確認済み）と TOOL-RUST（用途X・確認済み）。
 
 use std::process::{Command, Stdio};
 
@@ -26,7 +26,7 @@ fn uapi_numbers(clang: &str, macros: &[&str]) -> Option<Vec<u64>> {
     let mut src = String::from("#include <asm-generic/unistd.h>\n");
     src.push_str(&macros.join(" "));
     src.push('\n');
-    // asm-generic の 64 ビット分岐を通す。汎用ヘッダを素直に読むための苦肉の策.
+    // asm-generic の 64 ビット分岐を通す。汎用ヘッダを素直に読むための苦肉の策。
     let mut child = Command::new(clang)
         .args([
             "--target=aarch64-unknown-linux-gnu",

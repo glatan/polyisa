@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 静的検査。コード生成の前に違反があれば失敗させる。
 //!
-//! 設計文書の検査項目（`docs/architecture/isadl.md` の「静的検査」）のうち、
-//! この骨格で判定できる範囲を実装する。決定木の構築と厳密な充足可能性は後の段階で足す。
+//! 設計文書の検査項目（`docs/architecture/isadl.md` の「静的検査」）を実装する。
 
 use super::model::{FieldKind, Model};
 use std::collections::BTreeSet;
@@ -24,6 +23,33 @@ pub enum ValidationError {
     /// 未定義の名前の参照。
     Unresolved { kind: String, name: String },
 }
+
+impl core::fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Ambiguous { first, second } => {
+                write!(f, "デコードが曖昧: {first} と {second} が重複しうる")
+            }
+            Self::Unreachable { name } => {
+                write!(f, "どの CPU モデルでも一致しない命令: {name}")
+            }
+            Self::UnknownFormat { insn, format } => {
+                write!(f, "命令 {insn} が未定義の形式 {format} を参照している")
+            }
+            Self::BadField { format, field } => {
+                write!(f, "形式 {format} のフィールド定義が不正: {field}")
+            }
+            Self::MissingEncoder { field } => {
+                write!(f, "フックフィールド {field} に逆変換（エンコーダ）がない")
+            }
+            Self::Unresolved { kind, name } => {
+                write!(f, "未定義の {kind} を参照している: {name}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ValidationError {}
 
 /// 検査の結果。警告は現段階では到達可能性のみである。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]

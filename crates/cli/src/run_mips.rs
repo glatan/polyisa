@@ -1277,16 +1277,18 @@ pub fn run_elf_mips_sel(
     argv: &[String],
     sel: Option<&polyisa_isadl::select::CpuSel>,
 ) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let class64 = match bytes.get(4) {
         Some(1) => false,
         Some(2) => true,
-        _ => return Err("ehdr: 不明な EI_CLASS".to_string()),
+        _ => return Err("ELF ヘッダのクラス（EI_CLASS）が不明".to_string()),
     };
     let ehdr = if class64 {
-        polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr(&bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     } else {
-        polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr32(&bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     };
     let model = match sel {
         Some(s) => {
@@ -1366,12 +1368,14 @@ pub fn run_elf_model(
     model: MipsModel,
     sys: &mut polyisa_os_linux::mips::sys::Linux,
 ) -> Result<u64, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     let class64 = matches!(bytes.get(4), Some(2));
     let ehdr = if class64 {
-        polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr(&bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     } else {
-        polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?
+        polyisa_loader::elf::parse_ehdr32(&bytes)
+            .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?
     };
     run_loaded_sys(&bytes, &ehdr, class64, model, sys, path, &[])
 }
@@ -1387,7 +1391,7 @@ fn run_loaded(
     let abi = abi_from_elf(class64, ehdr.flags)?;
     let is64abi = !matches!(abi, polyisa_os_linux::mips::sys::Abi::O32);
     if is64abi && !model.is64 {
-        return Err("n32/n64 の ELF には 64 ビットモデルが要る".to_string());
+        return Err("n32/n64 の ELF には 64 ビットモデルが必要".to_string());
     }
     let mut sys = polyisa_os_linux::mips::sys::Linux::new(abi, model.endian);
     sys.exe_path = String::new();
@@ -1415,9 +1419,11 @@ fn run_loaded_sys(
         return Err("ELF のエンディアンとモデルが違う".to_string());
     }
     let phdrs = if class64 {
-        polyisa_loader::elf::parse_phdrs(bytes, ehdr).map_err(|e| format!("phdrs: {e:?}"))?
+        polyisa_loader::elf::parse_phdrs(bytes, ehdr)
+            .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?
     } else {
-        polyisa_loader::elf::parse_phdrs32(bytes, ehdr).map_err(|e| format!("phdrs: {e:?}"))?
+        polyisa_loader::elf::parse_phdrs32(bytes, ehdr)
+            .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?
     };
     if polyisa_loader::elf::parse_interp(bytes, &phdrs).is_some() {
         return Err("動的リンクは未対応".to_string());
@@ -1430,7 +1436,7 @@ fn run_loaded_sys(
         .max()
         .unwrap_or(0);
     polyisa_loader::elf::load_segments(bytes, &phdrs, &mut env.backend.mem)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     sys.init_brk(image_end);
     // 初期スタックを組む。エントリ幅は o32/n32 が 4 バイト、n64 が 8 バイト。
     // スタックは 8MB 確保する（x86 経路と同じ。RLIMIT_STACK 既定相当）。
@@ -1463,19 +1469,22 @@ fn run_loaded_sys(
     env.backend
         .mem
         .map(VirtAddr(base), count, Perms(Perms::R.0 | Perms::W.0))
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     set_reg(&mut env, 29, sp);
     match run(&mut env, ehdr.entry, model, sys) {
         MipsOutcome::Exit(code) => Ok(code),
         MipsOutcome::Unimplemented { pc, word } => {
-            Err(format!("unimplemented at {pc:#x}: {word:#x}"))
+            crate::outcome_to_result(Outcome::Unimplemented {
+                pc,
+                word: u128::from(word),
+            })
         }
-        MipsOutcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        MipsOutcome::Exception(exception) => Err(format!("exception {exception:?}")),
+        MipsOutcome::StepLimit { pc } => crate::outcome_to_result(Outcome::StepLimit { pc }),
+        MipsOutcome::Exception(exception) => Err(format!("例外が発生: {exception:?}")),
     }
 }
 

@@ -114,7 +114,7 @@ pub struct SysCtx {
 }
 
 impl SysCtx {
-    /// dirfd が AT_FDCWD か。x86-64 は下位 32 ビット、x86-32 は値そのものを比べる.
+    /// dirfd が AT_FDCWD か。x86-64 は下位 32 ビット、x86-32 は値そのものを比べる。
     pub fn is_at_fdcwd(&self, dirfd: u64) -> bool {
         if self.is64 {
             (dirfd as u32) == AT_FDCWD_U32
@@ -182,7 +182,7 @@ fn sched_priority_bounds(policy: u64) -> Option<(i32, i32)> {
 }
 
 pub fn sys_chmod(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // chmod/fchmod/fchmodat。試作では権限変更を無視して 0 を返す.
+    // chmod/fchmod/fchmodat。試作では権限変更を無視して 0 を返す。
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
@@ -214,8 +214,8 @@ pub fn sys_chroot(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 }
 
 pub fn sys_clock_nanosleep(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // clock_nanosleep(clock_id, flags, req, rem)。試作では待たずに 0 を返す.
-    // clock_id は CLOCK_REALTIME(0)/MONOTONIC(1) のみ受け付ける.
+    // clock_nanosleep(clock_id, flags, req, rem)。試作では待たずに 0 を返す。
+    // clock_id は CLOCK_REALTIME(0)/MONOTONIC(1) のみ受け付ける。
     let clock_id = get64(env, cx.r_a);
     if clock_id > 1 {
         set64(env, Gpr(0), cx.neg(EINVAL));
@@ -250,7 +250,7 @@ pub fn sys_getpriority(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 }
 
 pub fn sys_getuid(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // root として uid 0 を返す.
+    // root として uid 0 を返す。
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
@@ -434,7 +434,7 @@ pub fn sys_sysfs(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 }
 
 pub fn sys_tgkill(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // tgkill(tgid, tid, sig)。単一スレッド試作として sig==0 は 0 を返す.
+    // tgkill(tgid, tid, sig)。単一スレッド試作として sig==0 は 0 を返す。
     // シグナル番号が範囲外なら EINVAL.
     let sig = if cx.is64 {
         get64(env, Gpr(2))
@@ -445,7 +445,7 @@ pub fn sys_tgkill(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    // sig==0 は存在確認であり 0 を返す。他のシグナルは無視して 0 とする.
+    // sig==0 は存在確認であり 0 を返す。他のシグナルは無視して 0 とする。
     set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
@@ -471,7 +471,7 @@ pub fn sys_unshare(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 // 既存の呼び出し経路（crate::x86::*）のため再エクスポートする。
 pub use crate::guest_path::{join_guest_path, resolve_guest_path};
 pub fn sys_access(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // access(path, mode)。存在確認のみ行い、存在すれば 0 を返す.
+    // access(path, mode)。存在確認のみ行い、存在すれば 0 を返す。
     // X_OK 等の実行権限の厳密判定はしない（試作の割り切り）。
     let path_addr = get64(env, cx.r_a);
     let path = match guest_c_string(env, path_addr) {
@@ -499,7 +499,7 @@ pub fn sys_access(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Opti
     })
 }
 pub fn sys_faccessat(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // faccessat(dirfd, path, mode)。AT_FDCWD のみ、存在確認のみ行う.
+    // faccessat(dirfd, path, mode)。AT_FDCWD のみ、存在確認のみ行う。
     let (_dirfd, path_addr) = if cx.is64 {
         (get64(env, Gpr(7)), get64(env, Gpr(6)))
     } else {
@@ -570,7 +570,7 @@ pub fn sys_link(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option
     })
 }
 pub fn sys_rename(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // rename(oldpath, newpath)。ホストの rename に直結する.
+    // rename(oldpath, newpath)。ホストの rename に直結する。
     let old_addr = get64(env, cx.r_a);
     let new_addr = get64(env, cx.r_b);
     let old_path = match guest_c_string(env, old_addr) {
@@ -606,7 +606,7 @@ pub fn sys_rename(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Opti
     })
 }
 pub fn sys_rmdir(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // rmdir(path)。ホストの remove_dir に直結する.
+    // rmdir(path)。ホストの remove_dir に直結する。
     let path_addr = get64(env, cx.r_a);
     let path = match guest_c_string(env, path_addr) {
         Some(p) => p,
@@ -1064,8 +1064,8 @@ pub fn sys_fsetxattr(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_getgroups(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // getgroups(size, list)。所属グループは root (0) のみとみなす.
-    // size==0 では必要数を返し、そうでなければ GID 0 を書く.
+    // getgroups(size, list)。所属グループは root (0) のみとみなす。
+    // size==0 では必要数を返し、そうでなければ GID 0 を書く。
     // Ref: SRC-LINUX (7.3).
     let size = get64(env, cx.r_a);
     let list = get64(env, cx.r_b);
@@ -1101,8 +1101,8 @@ pub fn sys_getitimer(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_getrandom(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // getrandom(buf, len, flags)。/dev/urandom から供給する.
-    // flags は GRND_NONBLOCK(1)/GRND_RANDOM(2)/GRND_INSECURE(4) のみ受け付ける.
+    // getrandom(buf, len, flags)。/dev/urandom から供給する。
+    // flags は GRND_NONBLOCK(1)/GRND_RANDOM(2)/GRND_INSECURE(4) のみ受け付ける。
     let buf = get64(env, cx.r_a);
     let len = get64(env, cx.r_b);
     let flags = get64(env, cx.r_c);
@@ -1206,8 +1206,8 @@ pub fn sys_nanosleep(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 }
 pub fn sys_prlimit64(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // prlimit64(pid, resource, new_limit, old_limit)。
-    // 試作では new_limit の設定は無視し、old_limit には無制限を書く.
-    // resource は 0..16 (RLIM_NLIMITS) のみ受け付ける.
+    // 試作では new_limit の設定は無視し、old_limit には無制限を書く。
+    // resource は 0..16 (RLIM_NLIMITS) のみ受け付ける。
     const RLIM_NLIMITS: u64 = 16;
     const RLIM_INFINITY: u64 = 0xffff_ffff_ffff_ffff;
     let resource = get64(env, cx.r_b);
@@ -1300,7 +1300,7 @@ pub fn sys_syslog(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_time(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // time(tloc)。CLOCK_REALTIME と同じ固定値（2000-01-01 01:00:00 UTC）を返す.
+    // time(tloc)。CLOCK_REALTIME と同じ固定値（2000-01-01 01:00:00 UTC）を返す。
     // 設計（ユーザーモード「時計と乱数」）のとおり既定は仮想時刻であり、
     // ホストの実時間は使わない。tloc!=NULL なら書き込む。
     let tloc = get64(env, cx.r_a);
@@ -1318,7 +1318,7 @@ pub fn sys_time(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_uname(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // uname(buf)。struct utsname (65B x 6、domainname 含む) を固定値で埋めて 0 を返す.
+    // uname(buf)。struct utsname (65B x 6、domainname 含む) を固定値で埋めて 0 を返す。
     // Ref: SRC-LINUX (7.3).
     let buf = get64(env, cx.r_a);
     let fields: [&[u8]; 6] = [
@@ -1360,7 +1360,7 @@ pub fn synth_stat(fd: u32, mode: u32, is64: bool) -> Vec<u8> {
 pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     let mut st = [0u8; 144];
     // S_IFDIR/S_IFREG/S_IFLNK。fifo 等の判別は可搬 API にないため、
-    // ディレクトリでもシンボリックリンクでもなければ通常ファイルとみなす.
+    // ディレクトリでもシンボリックリンクでもなければ通常ファイルとみなす。
     // 許可ビットは所有者の読み書き実行を仮定する（試作）。
     const S_IFDIR: u32 = 0o040000;
     const S_IFREG: u32 = 0o100000;
@@ -1377,7 +1377,7 @@ pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     st[24..28].copy_from_slice(&(kind | 0o700).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
     // atime/mtime/ctime。x86-64 struct stat は {sec i64, nsec i64} の対を
-    // 72/88/104 に持つ。statx と一致させ cargo の fingerprint が効くようにする.
+    // 72/88/104 に持つ。statx と一致させ cargo の fingerprint が効くようにする。
     let hs = polyisa_host::stat_of_metadata(m);
     for (off, sec, nsec) in [
         (72usize, hs.atime, hs.atime_nsec),
@@ -1390,7 +1390,7 @@ pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     st
 }
 
-/// i386 の `struct stat64`（96B）。stat144 と同じ最小限の実値を入れる.
+/// i386 の `struct stat64`（96B）。stat144 と同じ最小限の実値を入れる。
 /// レイアウト: dev@0 ino@8 mode@16 nlink@20 uid@24 gid@28 rdev@32 pad@40
 /// size@48 blksize@56 pad@60 blocks@64 atime@72/+4 mtime@80/+4 ctime@88/+4.
 /// Ref: SRC-LINUX (7.3). arch/x86/include/uapi/asm/stat.h.
@@ -1411,7 +1411,7 @@ pub fn stat64(m: &std::fs::Metadata, ino: u64) -> [u8; 96] {
     st[16..20].copy_from_slice(&(kind | 0o700).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
     // atime/mtime/ctime。i386 stat64 は {sec u32, nsec u32} の対を
-    // 72/80/88 に持つ。statx/stat144 と同じ実時刻を入れる.
+    // 72/80/88 に持つ。statx/stat144 と同じ実時刻を入れる。
     let hs = polyisa_host::stat_of_metadata(m);
     for (off, sec, nsec) in [
         (72usize, hs.atime, hs.atime_nsec),
@@ -1424,7 +1424,7 @@ pub fn stat64(m: &std::fs::Metadata, ino: u64) -> [u8; 96] {
     st
 }
 
-/// ABI に合う struct stat バイト列を選ぶ。stat64/struct stat のみ対応.
+/// ABI に合う struct stat バイト列を選ぶ。stat64/struct stat のみ対応。
 pub fn stat_buf(m: &std::fs::Metadata, ino: u64, is64: bool) -> Vec<u8> {
     if is64 {
         stat144(m, ino).to_vec()
@@ -1433,8 +1433,8 @@ pub fn stat_buf(m: &std::fs::Metadata, ino: u64, is64: bool) -> Vec<u8> {
     }
 }
 
-/// gettimeofday(tv, tz)。CLOCK_REALTIME と同じ時刻を返す.
-/// i386 は {i32 sec, i32 usec} の8B、x86-64 は {i64,i64} の16B を書く.
+/// gettimeofday(tv, tz)。CLOCK_REALTIME と同じ時刻を返す。
+/// i386 は {i32 sec, i32 usec} の8B、x86-64 は {i64,i64} の16B を書く。
 /// Ref: SRC-LINUX (7.3).
 pub fn sys_gettimeofday(
     mono: &mut Option<std::time::Instant>,
@@ -1559,7 +1559,7 @@ pub fn sys_stat(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // stat(path, statbuf)。作業ディレクトリから辿り、struct stat (144B) を書く.
+    // stat(path, statbuf)。作業ディレクトリから辿り、struct stat (144B) を書く。
     // シンボリックリンクは辿る。Ref: SRC-LINUX (7.3).
     let path_addr = get64(env, cx.r_a);
     let stat_addr = get64(env, cx.r_b);
@@ -1598,7 +1598,7 @@ pub fn sys_lstat(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // lstat(path, statbuf)。リンク自体の struct stat (144B) を書く.
+    // lstat(path, statbuf)。リンク自体の struct stat (144B) を書く。
     // Ref: SRC-LINUX (7.3).
     let path_addr = get64(env, cx.r_a);
     let stat_addr = get64(env, cx.r_b);
@@ -1631,9 +1631,9 @@ pub fn sys_lstat(
     Some(TrapOutcome::Handled)
 }
 
-/// newfstatat(dirfd, path, statbuf, flags)。AT_FDCWD+絶対パスのみ.
-/// ホスト metadata から ABI 幅の struct stat を書いて 0 を返す.
-/// flags (AT_SYMLINK_NOFOLLOW 等) は無視してたどる.
+/// newfstatat(dirfd, path, statbuf, flags)。AT_FDCWD+絶対パスのみ。
+/// ホスト metadata から ABI 幅の struct stat を書いて 0 を返す。
+/// flags (AT_SYMLINK_NOFOLLOW 等) は無視してたどる。
 /// Ref: SRC-LINUX (7.3).
 pub fn sys_newfstatat(
     root: &str,
@@ -1867,7 +1867,7 @@ pub fn sys_chdir(
     Some(TrapOutcome::Handled)
 }
 pub fn sys_getcwd(cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // getcwd(buf, size)。プロセスの作業ディレクトリを返し、NUL 込み長さを返す.
+    // getcwd(buf, size)。プロセスの作業ディレクトリを返し、NUL 込み長さを返す。
     let buf = get64(env, cx.r_a);
     let size = get64(env, cx.r_b);
     if buf == 0 || size == 0 {
@@ -1900,8 +1900,8 @@ pub fn sys_getcwd(cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     Some(TrapOutcome::Handled)
 }
 pub fn sys_umask(umask: &mut u32, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // umask(mask)。旧マスクを返して更新する。mkdir -p の保存・復元で使う.
-    // ホストの umask は触らない.
+    // umask(mask)。旧マスクを返して更新する。mkdir -p の保存・復元で使う。
+    // ホストの umask は触らない。
     let mask = get64(env, cx.r_a) as u32 & 0o777;
     let old = *umask;
     *umask = mask;
@@ -2119,9 +2119,9 @@ pub fn sys_arch_prctl(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 pub fn sys_rseq(rseq_addr: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // rseq 領域を記録して 0 を返す。署名検証はしない.
+    // rseq 領域を記録して 0 を返す。署名検証はしない。
     // rseq_len は 32 (struct rseq) のはずであり、異なる場合は EINVAL.
-    // flags は 0 のみ受け付ける.
+    // flags は 0 のみ受け付ける。
     const RSEQ_LEN: u64 = 32;
     if get64(env, cx.r_b) != RSEQ_LEN || get64(env, cx.r_c) != 0 {
         set64(env, Gpr(0), cx.neg(EINVAL));
@@ -2273,7 +2273,7 @@ pub fn sys_readlink(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // readlink(pathname, buf, bufsiz)。readlinkat から dirfd 検証を除いた形.
+    // readlink(pathname, buf, bufsiz)。readlinkat から dirfd 検証を除いた形。
     let (path_addr, buf, bufsiz) = if cx.is64 {
         (get64(env, Gpr(7)), get64(env, Gpr(6)), get64(env, Gpr(2)))
     } else {
@@ -2325,7 +2325,7 @@ pub fn sys_readlinkat(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // readlinkat(dirfd, pathname, buf, bufsiz)。AT_FDCWD+絶対パスのみ.
+    // readlinkat(dirfd, pathname, buf, bufsiz)。AT_FDCWD+絶対パスのみ。
     // ホストの read_link に直結し、切詰めて返す（NUL 終端なし）。
     let (_dirfd, path_addr, buf, bufsiz) = if cx.is64 {
         (
@@ -2350,14 +2350,14 @@ pub fn sys_readlinkat(
         Some(p) => p,
         None => return Some(TrapOutcome::Unimplemented),
     };
-    // 拡張しすぎは失敗扱い.
+    // 拡張しすぎは失敗扱い。
     const MAX_READLINK: u64 = 4096;
     if bufsiz > MAX_READLINK {
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
     // /proc/self/exe はゲスト実行ファイル自身を返す (ホスト exe ではない).
-    // 空の exe_path (単体テスト) ではホストに直結する.
+    // 空の exe_path (単体テスト) ではホストに直結する。
     let target = match guest_readlink_target(root, cwd, exe_path, fds, std_paths, &path) {
         Ok(p) => p,
         Err(no) => {
@@ -2665,7 +2665,7 @@ pub fn sys_sched_getaffinity(me: u64, env: &mut BareEnv, cx: &SysCtx) -> Option<
     Some(TrapOutcome::Handled)
 }
 
-/// clock_gettime 相当の時刻取得。MONOTONIC の起点は呼び出し側が保持する.
+/// clock_gettime 相当の時刻取得。MONOTONIC の起点は呼び出し側が保持する。
 pub fn sys_clock_gettime(
     mono: &mut Option<std::time::Instant>,
     env: &mut BareEnv,
@@ -2673,7 +2673,7 @@ pub fn sys_clock_gettime(
 ) -> Option<TrapOutcome> {
     // clock_gettime(clk_id, tp)。
     // REALTIME は uptime の表示を安定させるため 2000-01-01 01:00:00 UTC 固定。
-    // MONOTONIC は起動からの経過で進め、時刻待ちループが止まらないようにする.
+    // MONOTONIC は起動からの経過で進め、時刻待ちループが止まらないようにする。
     let clk = get64(env, cx.r_a);
     let tp = get64(env, cx.r_b);
     if tp != 0 {
@@ -2718,10 +2718,10 @@ pub fn sys_clock_gettime(
     Some(TrapOutcome::Handled)
 }
 
-/// fstat(fd, struct stat *)。x86-64 struct stat (144B) を書く.
-/// レイアウトは musl/glibc 共通のカーネル ABI 由来である.
+/// fstat(fd, struct stat *)。x86-64 struct stat (144B) を書く。
+/// レイアウトは musl/glibc 共通のカーネル ABI 由来である。
 /// ホスト依存の詳細は std の可搬 API だけでは取れないため、
-/// 種別 (st_mode) と大きさ (st_size) のみ実値を入れ、残りは 0 とする.
+/// 種別 (st_mode) と大きさ (st_size) のみ実値を入れ、残りは 0 とする。
 /// Ref: SRC-LINUX (7.3).
 pub fn sys_fstat(
     fds: &FdTable,
@@ -2828,8 +2828,8 @@ pub fn set_dir_cursor(dir_pos: &mut Vec<(u32, usize)>, fd: u32, next: usize) {
     }
 }
 pub fn sys_lsetxattr(root: &str, cwd: &str, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // lsetxattr(path, ...) は setxattr と同じ扱いにする.
-    // シンボリックリンク自体への付与は区別しない（試作の割り切り...）。方針は呼び出し側と同じ.
+    // lsetxattr(path, ...) は setxattr と同じ扱いにする。
+    // シンボリックリンク自体への付与は区別しない（試作の割り切り...）。方針は呼び出し側と同じ。
     sys_setxattr(root, cwd, env, cx)
 }
 pub fn sys_fallocate(
@@ -2889,7 +2889,7 @@ pub fn sys_ftruncate(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // ftruncate(fd, length)。truncate -s で使う。ホストの set_len に直結する.
+    // ftruncate(fd, length)。truncate -s で使う。ホストの set_len に直結する。
     let fd = get64(env, cx.r_a) as u32;
     let len = get64(env, cx.r_b);
     let file = if fd < 3 { std } else { fds.file_mut(fd) };
@@ -2923,7 +2923,7 @@ pub fn sys_lseek(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // lseek(fd, offset, whence)。opened fd の位置を動かし、新位置を返す.
+    // lseek(fd, offset, whence)。opened fd の位置を動かし、新位置を返す。
     // Ref: SRC-LINUX (7.3).
     use std::io::Seek;
     let fd = get64(env, cx.r_a) as u32;
@@ -3071,7 +3071,7 @@ pub fn sys_getdents64(
     // getdents64(fd, dirp, count)。ホストのディレクトリ列挙を
     // linux_dirent64 形式で書く。入り切った分だけ返し、残りは次の呼び出しに残す。
     // 1 件も入らなければ EINVAL で、読み位置は進めない。最後まで読んだあとは 0 を返す。
-    // d_ino は 0、d_off は累積オフセット、種別は dir/file/link のみ判別する.
+    // d_ino は 0、d_off は累積オフセット、種別は dir/file/link のみ判別する。
     // Ref: SRC-LINUX (7.3).
     let fd = get64(env, cx.r_a) as u32;
     let dirp = get64(env, cx.r_b);
@@ -3235,8 +3235,8 @@ pub fn sys_fsync(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 pub fn sys_fcntl(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // fcntl(fd, cmd, ...)。接続中・付け替え中の標準 fd と opened fd に対して 0 を返す.
-    // printf の stdout 設定などで呼ばれる。複製やロックは行わない.
+    // fcntl(fd, cmd, ...)。接続中・付け替え中の標準 fd と opened fd に対して 0 を返す。
+    // printf の stdout 設定などで呼ばれる。複製やロックは行わない。
     if !valid {
         set64(env, Gpr(0), cx.neg(EBADF));
         return Some(TrapOutcome::Handled);
@@ -3246,7 +3246,7 @@ pub fn sys_fcntl(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 pub fn sys_fdatasync(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // fdatasync(fd)。shred が毎回呼ぶ。実体は fsync と同じ.
+    // fdatasync(fd)。shred が毎回呼ぶ。実体は fsync と同じ。
     sys_fsync(valid, env, cx)
 }
 /// start 以降で count ページ連続の空きを探す。見つからなければ None.
@@ -3254,7 +3254,7 @@ pub fn sys_fdatasync(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 /// MAP_FIXED でない mmap は空きを選ぶ (Ref: SRC-LINUX (7.3)).
 pub fn find_free_run(env: &BareEnv, start: u64, count: u64) -> Option<u64> {
     use polyisa_mem::{PAGE_SIZE, PageNo};
-    // 走査上限（4GB 分）。通常は先頭で見つかる.
+    // 走査上限（4GB 分）。通常は先頭で見つかる。
     const SCAN_CAP_PAGES: u64 = 1 << 20;
     let mut base = start.next_multiple_of(PAGE_SIZE);
     let mut scanned = 0u64;
@@ -3301,7 +3301,7 @@ pub fn sys_brk(heap_end: &mut u64, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
             return Some(TrapOutcome::Handled);
         }
         // 縮小で残った写像は消さず、欠けたページだけ足す。
-        // 実 brk は縮小で内容を捨てないため、再拡張で上書きしない.
+        // 実 brk は縮小で内容を捨てないため、再拡張で上書きしない。
         use polyisa_mem::PageNo;
         let mut cur = *heap_end;
         while cur < aligned {

@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! MIPS I 試作の命令意味論。バックエンドに対して総称的に書く.
+//! MIPS（MIPS I〜IV・MIPS32/MIPS64・R6）の命令意味論。`Backend` トレイトに対してジェネリックに記述する。
 //!
 //! 遅延スロットは pc/npc の組で表す。分岐・ジャンプは npc だけを書き換え、
 //! 遅延スロットの1命令を実行してから `commit` で pc を進める。

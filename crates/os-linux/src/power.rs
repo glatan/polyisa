@@ -311,7 +311,6 @@ pub mod ioc {
 }
 
 /// ppc64 のシステムコール番号と名前の表（番号順）。
-/// `task status` の `syscalls.md` はこの表から生成する。
 // Ref: SRC-LINUX (7.3) `arch/powerpc/include/uapi/asm/unistd.h`。
 pub const SYSCALLS: &[(u64, &str)] = &[
     (0, "restart_syscall"),

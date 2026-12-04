@@ -420,7 +420,7 @@ fn axd_set<B: Backend>(b: &mut B, i: u64, v: B::V<W32>) -> Result<(), B::Exit> {
 /// `field & 14` が先・`+1` が後（対転送の並びはエンディアンに
 /// 依らない。各 32 ビット半分だけがエンディアン変換される）。
 /// Ref: SPEC-SUPERH-SH4 §6（FMOV の SZ=1 対転送と XDn）、
-/// SPEC-SUPERH-SH4 §8.6（pair access は半分ごとに変換される）.
+/// SPEC-SUPERH-SH4 §8.6（pair access は半分ごとに変換される）。
 fn pair_get<B: Backend>(b: &mut B, field: u64) -> (B::V<W32>, B::V<W32>) {
     let i = field & 14;
     if field & 1 != 0 {
@@ -2094,7 +2094,7 @@ pub fn exec<B: Backend>(
             // n の奇数なら XDn）。@Rm+ の更新幅は SZ=1 で +8、
             // SZ=0 で +4。
             // Ref: SPEC-SUPERH-SH4 §6（FMOV @Rm+,DRn は "post-
-            // incremented by 8"）.
+            // incremented by 8"）。
             let base = rget(b, ops[1]);
             let ea = if insn == Insn::FmovSIdxLd {
                 let r0 = R(0).get(b);
@@ -2128,7 +2128,7 @@ pub fn exec<B: Backend>(
             // ops = [n(ベースR), m(FR)]。SZ=1 は対転送（m の奇数なら
             // XDm）。@-Rn の先行減算は SZ=1 で -8、SZ=0 で -4。
             // Ref: SPEC-SUPERH-SH4 §6（FMOV DRm,@-Rn は "pre-
-            // decremented by 8"）.
+            // decremented by 8"）。
             let base = rget(b, ops[0]);
             let sz_v = get_fpscr_bit(b, FPSCR_SZ);
             let sz = nz(b, sz_v);
@@ -2208,7 +2208,7 @@ pub fn exec<B: Backend>(
             // 起きる）。fmov 系の転送幅は SZ だけで決まり PR は
             // 参照しない。
             // Ref: SPEC-SUPERH-SH4 §6 fmov 項（nnn0/mmm0=DR、
-            // nnn1/mmm1=XD）.
+            // nnn1/mmm1=XD）。
             let sz_v = get_fpscr_bit(b, FPSCR_SZ);
             let pair = nz(b, sz_v);
             b.if_then_else(
@@ -2356,7 +2356,7 @@ pub fn exec<B: Backend>(
             // 0x3f800000）。PR=1 での実行は規格上未定義だが、
             // 擬似コードは無条件の FRn 書き込みなのでそれに倣う。
             // Ref: SPEC-SUPERH-SH4A §10.3.8/§10.3.9（"FR[n] =
-            // 0x00000000/0x3F800000"・PR=0 のみ有効）.
+            // 0x00000000/0x3F800000"・PR=0 のみ有効）。
             let v = if insn == Insn::Fldi0 {
                 k(b, 0)
             } else {

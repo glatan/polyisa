@@ -11,7 +11,7 @@ use crate::specs;
 
 pub(crate) fn cmd_isagen_dump(root: &Path, isa: &str) -> Result<Vec<PathBuf>, String> {
     let spec = specs::find_spec(isa)
-        .ok_or_else(|| format!("unknown ISA: {isa}\nknown: {}", specs::known_isas()))?;
+        .ok_or_else(|| format!("未知の ISA: {isa}\n対応 ISA: {}", specs::known_isas()))?;
     let model = (spec.build)();
     let generated = polyisa_isagen::generate(&model).map_err(|e| e.to_string())?;
     let files = generated_files(&generated);

@@ -8,7 +8,7 @@
 //! 確認後に同じ機構へ載せる（sysroot不要の範囲で機構を固める）。
 //!
 //! 使う資料は台帳 SPEC-ELF-GABI（配置・PT_INTERP）、SRC-LINUX（番号表・
-//! 用途Fはos-linux側で注記）。ELFとVFSの中身はテスト独自のものである.
+//! 用途Fはos-linux側で注記）。ELFとVFSの中身はテスト独自のものである。
 
 use polyisa_engine::bare::BareEnv;
 use polyisa_guest_riscv::sem::Gpr;

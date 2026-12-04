@@ -6,7 +6,7 @@
 //! 失敗は r0 = -errno（負の値）で返す。errno・`O_*`/`MAP_*` の値は
 //! asm-generic と同じなのでホストの errno をそのまま使う。
 //!
-//! 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! ここではホストのファイルに直接触る。信頼できないゲストバイナリには
 //! 使わないこと。fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3).
@@ -207,7 +207,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(arm::errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1058,7 +1058,7 @@ impl TrapHandler for Linux {
                 let name = arm::name(nr).unwrap_or("?");
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
-                    eprintln!("arm: unimplemented syscall {nr} ({name})");
+                    eprintln!("arm: 未実装の syscall {nr}（{name}）");
                 }
                 set_reg(env, 0, fail(arm::errno::ENOSYS));
                 TrapOutcome::Handled

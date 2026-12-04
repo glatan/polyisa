@@ -1,24 +1,32 @@
 #!/bin/bash
-# polyisa エミュレーション内でコマンド(主に cargo test)を実行する共通ランナー。
-# x86-64 ホスト専用。他 arch ホストでは outer JIT がなく実用にならないため明示エラー。
+# polyisa エミュレーション内でコマンド（主に cargo test）を実行する共通ランナー。
+# x86-64 ホスト専用。他アーキテクチャのホストは JIT がなく実用にならないため明示エラーとする。
 #
 # 使い方:
 #   run-emulated.sh <log-prefix> -- <command...>
 # 環境変数:
-#   POLYISA_CLI      polyisa-cli バイナリ(既定: target/release/polyisa-cli)
-#   EMU_TARGET_DIR   エミュレーション用 CARGO_TARGET_DIR(既定: .testdata/emu-target)
-#   EMU_HOME         ゲスト HOME(既定: .testdata/emu-home)
-#   EMU_STEPS        ステップ予算(既定: 400000000000)
-#   EMU_EXTRA_ENV    追加で渡す env(スペース区切り KEY=VAL)
-#   POLYISA_JIT      1 なら JIT 有効(既定で有効。0 で interpreter)
+#   POLYISA_CLI      polyisa-cli バイナリ（既定: target/release/polyisa-cli）
+#   EMU_TARGET_DIR   エミュレーション用 CARGO_TARGET_DIR（既定: .testdata/emu-target）
+#   EMU_HOME         ゲスト HOME（既定: .testdata/emu-home）
+#   EMU_STEPS        ステップ予算（既定: 400000000000）
+#   EMU_EXTRA_ENV    追加で渡す環境変数（スペース区切り KEY=VAL）
+#   POLYISA_JIT      1 なら JIT 有効（既定で有効。0 でインタプリタ）
 set -u
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 
 if [ "$(uname -m)" != "x86_64" ]; then
-  echo "error: emulated selftest は x86-64 ホスト専用(他 arch では outer JIT がない)" >&2
+  echo "エラー: エミュレーション内セルフテストは x86-64 ホスト専用（他アーキテクチャは JIT 未対応）" >&2
   exit 2
 fi
+
+if [ $# -lt 2 ]; then
+  echo "使い方: run-emulated.sh <log-prefix> -- <command...>" >&2
+  exit 2
+fi
+LOGPREFIX=$1; shift
+[ "${1:-}" = "--" ] && shift
+[ $# -ge 1 ] || { echo "使い方: run-emulated.sh <log-prefix> -- <command...>" >&2; exit 2; }
 
 TC=${RUSTUP_TOOLCHAIN_DIR:-$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu}
 POLYISA_CLI=${POLYISA_CLI:-$ROOT/target/release/polyisa-cli}
@@ -28,14 +36,10 @@ EMU_CARGO_HOME=${EMU_CARGO_HOME:-$ROOT/.testdata/emu-cargo-home}
 EMU_STEPS=${EMU_STEPS:-400000000000}
 
 if [ ! -x "$POLYISA_CLI" ]; then
-  echo "error: $POLYISA_CLI がありません(cargo build --release -p polyisa-cli)" >&2
+  echo "エラー: $POLYISA_CLI が見つからない（cargo build --release -p polyisa-cli でビルドが必要）" >&2
   exit 2
 fi
 mkdir -p "$EMU_TARGET_DIR" "$EMU_HOME" "$EMU_CARGO_HOME"
-
-LOGPREFIX=$1; shift
-[ "${1:-}" = "--" ] && shift
-[ $# -ge 1 ] || { echo "usage: run-emulated.sh <log-prefix> -- <command...>" >&2; exit 2; }
 
 # JIT は polyisa-cli が host 側 env の POLYISA_JIT で判断する(opt-in)。
 # 既定で有効にするため、呼び出し側で未設定ならここで立てる。

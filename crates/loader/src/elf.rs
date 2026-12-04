@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! ELF の解析。配置の方針は OS パーソナリティが決める.
+//! ELF の解析。配置の方針は OS パーソナリティが決める。
 //!
 //! 出典は下記の確認済みの版である。数値・配置の事実のみを自前の表現で使う。
 //! 条文・図表の複製はしない。
@@ -39,6 +39,18 @@ pub enum Error {
     /// 未対応の形式（想定外のクラス・バイト順・大きさ）である。
     Unsupported,
 }
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("ELF ファイルが途中で切れている"),
+            Self::BadMagic => f.write_str("ELF のマジック番号が一致しない"),
+            Self::Unsupported => f.write_str("未対応の ELF 形式（クラス・バイト順・サイズ）"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
 
 /// ELF ヘッダ（64 ビット）。必要な項目だけを持つ。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

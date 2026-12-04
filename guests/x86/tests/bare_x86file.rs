@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! x86 ファイル入出力の結合テスト。手組みの命令列で openat/read/write を回す.
+//! x86 ファイル入出力の結合テスト。手組みの命令列で openat/read/write を回す。
 //!
 //! 番号表は 32ビット Linux（i386 ABI）の UAPI 由来の事実であり、自前の表現で書く。
 //! Ref: SRC-LINUX (7.3).

@@ -670,7 +670,7 @@ impl Linux {
     /// `sys_mmap_pgoff`）。file-backed は内容を事前読みする近似
     /// （共有・後続 write の反映はない）。
     /// Ref: SRC-LINUX — mm/mmap.c（sys_mmap2）,
-    /// kernel/syscalltab.c（sys_mmap2→sys_mmap_pgoff）.
+    /// kernel/syscalltab.c（sys_mmap2→sys_mmap_pgoff）。
     fn sys_mmap2(&mut self, env: &mut BareEnv, a: [u64; 6]) -> Result<u64, u64> {
         let (addr, len, prot, flags, fd, pgoff) = (a[0], a[1], a[2], a[3], a[4], a[5]);
         let len = (len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
@@ -2005,8 +2005,7 @@ impl TrapHandler for Linux {
         {
             self.reported.push(nr_);
             eprintln!(
-                "hexagon: 未実装 syscall {}（{}）",
-                nr_,
+                "hexagon: 未実装の syscall {nr_}（{}）",
                 hexagon::name(nr_).unwrap_or("?")
             );
         }
@@ -2100,7 +2099,7 @@ mod tests {
     /// `mmap2` の pgoff は 4KiB ページ単位（sys_mmap_pgoff）。
     /// pgoff=2 ならファイルの 0x2000 から読む。
     /// Ref: SRC-LINUX — mm/mmap.c sys_mmap2,
-    /// kernel/syscalltab.c（sys_mmap2→sys_mmap_pgoff）.
+    /// kernel/syscalltab.c（sys_mmap2→sys_mmap_pgoff）。
     #[test]
     fn mmap2_pgoff_is_page_units() {
         let dir = tmpdir("mmap2");

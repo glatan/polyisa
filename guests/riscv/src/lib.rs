@@ -1,15 +1,13 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! RISC-V のゲスト ISA。ISADL 記述は参照資料の確認後に `spec/` に書く。
-//!
-//! ここではクレートの殻と CPU 状態の形だけを提供する。
+//! RISC-V のゲスト ISA。`spec/rv64i.rs` の ISADL 記述、`CpuState`、
+//! 命令意味論（`sem`）、タイミングモデル（`timing`）を提供する。
 
 #![forbid(unsafe_code)]
 
 pub mod sem;
 pub mod timing;
 
-// 空のモデルから生成した殻。ISADL 記述の追加後に中身が増える。
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
 /// RISC-V の ISA ファミリ名。

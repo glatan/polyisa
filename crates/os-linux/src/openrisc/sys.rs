@@ -518,7 +518,7 @@ impl Linux {
     /// file-backed は内容を事前読みする近似（共有・後続 write の
     /// 反映はない）。
     /// Ref: SRC-LINUX — include/uapi/asm-generic/mman-common.h,
-    /// mm/mmap.c（sys_mmap2）.
+    /// mm/mmap.c（sys_mmap2）。
     ///
     /// なお旧実装は a[5] をバイトオフセットとして使っていたが
     /// BIN-DISTRO-OR1K の経路では見えなかった。本エミュレータは

@@ -141,7 +141,7 @@ fn set_queue(env: &mut BareEnv, f: u64, b: u64) {
 /// syscall_exit で行う `depi PRIV_USER,31,2,%r31`（PRIV_USER=3）
 /// と同じ規約）。
 // Ref: SRC-LINUX — arch/parisc/kernel/syscall.S, entry.S
-// `depi PRIV_USER,31,2,%r31`（asm/assembly.h の PRIV_USER=3）.
+// `depi PRIV_USER,31,2,%r31`（asm/assembly.h の PRIV_USER=3）。
 fn gate_ret(env: &mut BareEnv) {
     let r = env.backend.get(sem::Gr(31).state()) | 3;
     set_queue(env, r, r.wrapping_add(4));
@@ -475,7 +475,7 @@ pub fn run_elf_parisc_sys(
         top: STACK_TOP,
         limit: STACK_TOP - STACK_LIMIT,
     });
-    finish(run(&mut env, entry, model, sys, growth))
+    crate::outcome_to_result(run(&mut env, entry, model, sys, growth))
 }
 
 /// スタック上端。hppa32 Linux の TASK_SIZE（0xffff_0000）の直下。
@@ -483,17 +483,6 @@ pub fn run_elf_parisc_sys(
 const STACK_TOP: u64 = 0xfffe_0000;
 /// スタック成長窓の下限。Linux 既定の RLIMIT_STACK（8 MiB）。
 const STACK_LIMIT: u64 = 8 << 20;
-
-/// `Outcome` を実行結果へ写す。
-fn finish(o: Outcome) -> Result<u64, String> {
-    match o {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::StepLimit { pc } => Err(format!("ステップ数を超過（pc={pc:#x}）")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント（pc={pc:#x}）")),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-    }
-}
 
 /// ELF の検証・写像・初期スタックの構築。
 /// 返り値は `(env, entry, model, image_end)`。
@@ -504,8 +493,9 @@ fn setup_parisc_elf(
 ) -> Result<(BareEnv, u64, PariscModel, u64), String> {
     use polyisa_mem::PAGE_SIZE;
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_PARISC=15。Ref: SRC-LINUX (include/uapi/linux/elf-em.h).
     if ehdr.machine != 15 {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
@@ -513,8 +503,8 @@ fn setup_parisc_elf(
     if ehdr.little {
         return Err("PA-RISC はビッグエンディアンのみ対応".to_string());
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある PA-RISC ELF は未対応（静的のみ）".to_string());
     }
@@ -552,7 +542,7 @@ fn setup_parisc_elf(
         0
     };
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     let phdr_addr = match phdrs
         .iter()
         .find(|p| p.seg_type == 1 && p.offset <= ehdr.phoff && ehdr.phoff < p.offset + p.filesz)
@@ -629,11 +619,11 @@ fn setup_parisc_elf(
     env.backend
         .mem
         .map(VirtAddr(stack_bottom), stack_pages, Perms::RW)
-        .map_err(|_| "スタックの写像に失敗".to_string())?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|_| "スタックの書き込みに失敗".to_string())?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // PA Linux のエントリ条件（Ref: SRC-LINUX arch/parisc/kernel/entry.S と
     // ELF_PLAT_INIT 系の起動規約）:
     //   r23 = 0（rtld_fini）、r24 = argv、r25 = argc、

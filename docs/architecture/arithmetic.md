@@ -36,5 +36,5 @@
 ## 検証状況
 
 - **`decimal`**：`crates/decimal/tests/heavy_conformance_dectest.rs` で公開十進テスト集（decTest）と比較している。
-- **非 IEEE 形式・IA-64 82bit**：`crates/softfloat/tests/nonieee_examples.rs` と `ia64ext_examples.rs` で仕様書の例題を検証している。
+- **非 IEEE 形式（x87・68881・IBM・DEC・IA-64 82 ビット）**：`crates/softfloat/tests/nonieee_examples.rs` と `ia64ext_examples.rs` で仕様書の例題を検証している。
 - **二進 IEEE 形式**：現行では `crates/softfloat/tests/heavy_diff_host.rs` でホスト演算との差分を比較している。Berkeley TestFloat のベクタ比較（`heavy_conformance_testfloat`）はベクタ生成と接続が未完了である（[GAP-0009](../known-issues.md)）。

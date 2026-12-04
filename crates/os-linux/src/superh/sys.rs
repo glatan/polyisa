@@ -203,7 +203,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(u64::from(superh::errno::EBADF))
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u64> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1922,7 +1922,7 @@ impl Linux {
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
                     let name = superh::name(nr).unwrap_or("?");
-                    eprintln!("superh: 未実装の syscall {nr} ({name}) — ENOSYS");
+                    eprintln!("superh: 未実装の syscall {nr}（{name}）");
                 }
                 Err(e(E::ENOSYS))
             }

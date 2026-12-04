@@ -73,7 +73,10 @@ def main(path):
     th = fnum(last("tlb_hits")); tm = fnum(last("tlb_misses"))
     ins = fnum(last("agg_insns") or last("insns"))
     if r or w:
-        print(f"  mem reads={r:.3e} writes={w:.3e} tlb_hit_rate={th/(th+tm)*100:.2f}%" if th+tm else "")
+        if th + tm:
+            print(f"  mem reads={r:.3e} writes={w:.3e} tlb_hit_rate={th/(th+tm)*100:.2f}%")
+        else:
+            print(f"  mem reads={r:.3e} writes={w:.3e}")
         if ins:
             print(f"  reads/insn={r/max(ins,1):.1f}")
     fl = last("live"); flb = fnum(last("live_bytes"))
@@ -94,6 +97,10 @@ def main(path):
     # lazy fill
     lp = last("pages"); lb = fnum(last("bytes"))
     print(f"  lazy_fill pages={lp} mb={lb/1048576:.0f}")
+
+if len(sys.argv) < 2:
+    print("使い方: analyze-log.py <ログファイル>...", file=sys.stderr)
+    sys.exit(2)
 
 for p in sys.argv[1:]:
     main(p)

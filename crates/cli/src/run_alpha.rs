@@ -226,7 +226,7 @@ pub fn run_elf_alpha_sel(
         top: STACK_TOP,
         limit: STACK_TOP - STACK_LIMIT,
     });
-    finish(run(&mut env, entry, model, &mut NoSys, growth))
+    crate::outcome_to_result(run(&mut env, entry, model, &mut NoSys, growth))
 }
 
 /// 終了コードと標準出力の捕獲を返す。
@@ -265,7 +265,7 @@ pub fn run_elf_alpha_sys(
         top: STACK_TOP,
         limit: STACK_TOP - STACK_LIMIT,
     });
-    finish(run(&mut env, entry, model, sys, growth))
+    crate::outcome_to_result(run(&mut env, entry, model, sys, growth))
 }
 
 /// スタック上端。カーネルの STACK_TOP_MAX（0x0012_0000_0000）と
@@ -274,17 +274,6 @@ pub fn run_elf_alpha_sys(
 const STACK_TOP: u64 = 0x0001_2000_0000;
 /// スタック成長窓の下限。Linux 既定の RLIMIT_STACK（8 MiB）。
 const STACK_LIMIT: u64 = 8 << 20;
-
-/// `Outcome` を実行結果へ写す。
-fn finish(o: Outcome) -> Result<u64, String> {
-    match o {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::StepLimit { pc } => Err(format!("ステップ数を超過（pc={pc:#x}）")),
-        Outcome::Deadlock => Err("デッドロック".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("ブレークポイント（pc={pc:#x}）")),
-        Outcome::Unimplemented { pc, word } => Err(format!("未実装: pc={pc:#x} word={word:#x}")),
-    }
-}
 
 /// ELF の検証・写像・初期スタックの構築。
 /// 返り値は `(env, entry, model, image_end)`。
@@ -296,8 +285,9 @@ fn setup_alpha_elf(
     use polyisa_mem::PAGE_SIZE;
     use polyisa_sem::Backend as _;
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_ALPHA=0x9026。Ref: SRC-LINUX (include/uapi/linux/elf-em.h).
     if ehdr.machine != 0x9026 {
         return Err(format!("未対応の e_machine: {}", ehdr.machine));
@@ -305,8 +295,8 @@ fn setup_alpha_elf(
     if !ehdr.little {
         return Err("Alpha はリトルエンディアンのみ対応".to_string());
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある Alpha ELF は未対応（静的のみ）".to_string());
     }
@@ -343,7 +333,7 @@ fn setup_alpha_elf(
         0
     };
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 主像の phdr 表のゲスト内番地（AT_PHDR）。表は先頭の PT_LOAD が
     // 覆うのが普通で、覆っていなければ像の直前に1ページ置く。
     let phdr_addr = match phdrs
@@ -414,11 +404,11 @@ fn setup_alpha_elf(
     env.backend
         .mem
         .map(VirtAddr(stack_base), stack_pages, Perms::RW)
-        .map_err(|_| "スタックの写像に失敗".to_string())?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|_| "スタックの書き込みに失敗".to_string())?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // r30 = sp が ABI のエントリ条件（argc/argv 領域を指す）。
     env.backend.set(sem::Gpr(30).state(), sp);
     Ok((env, entry, model, image_end))

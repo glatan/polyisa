@@ -1,13 +1,11 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! m68k のゲスト ISA。段階14の骨格。
+//! m68k のゲスト ISA。
 //!
-//! `CpuState` と機能・モデル宣言、sem 層の土台を提供する。
-//! 命令は16ビット固定の制御系（nop/reset/rte/rts/rtr/illegal）に加えて、
-//! EA モード命令群を spec 駆動で段階的に増やしている。
-//! EA モードの解釈と拡張語の消費は `ea.rs`、意味論は `sem.rs`。
+//! `CpuState` と機能・モデル宣言、実効アドレス計算（`ea`）、命令意味論（`sem`）、
+//! 68000 専用タイミングモデル（`timing`）を提供する。
 //!
-//! 出典は SPEC-M68K-PRM (M68000PM/AD Rev 1) である。
+//! 出典は SPEC-M68K-PRM（M68000PM/AD Rev 1）である。
 //! Ref: SPEC-M68K-PRM (Rev 1).
 
 #![forbid(unsafe_code)]

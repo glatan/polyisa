@@ -1,9 +1,9 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Linux パーソナリティ。仮想カーネルの上で Linux の規約を実装する.
+//! Linux パーソナリティ。仮想カーネルの上で Linux の規約を実装する。
 //!
 //! 番号表は Linux カーネルの UAPI 由来の事実を自前表現で書く。
-//! 条文・コードの複製はしない.
+//! 条文・コードの複製はしない。
 
 // Ref: SRC-LINUX (7.3).
 
@@ -630,7 +630,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
 
 /// 初期スタックの写像を作る。`top` はスタック上端（16B整列）で、戻り値は
 /// （配置するバイト列，初期SP）である。引数・環境はNUL終端文字列として置く。
-/// 配置の規約は psABI と Linux の慣行に従う.
+/// 配置の規約は psABI と Linux の慣行に従う。
 // Ref: SPEC-RISCV-PSABI (v1.0).
 #[must_use]
 pub fn build_initial_stack(
@@ -747,20 +747,20 @@ fn build_initial_stack_ws(
         off += 2 * ws;
     }
     // AT_RANDOM (25) は上で詰めた 16 バイトの番地を指す。
-    // glibc の _dl_random がここからスタックガードを取る.
+    // glibc の _dl_random がここからスタックガードを取る。
     const AT_RANDOM: u64 = 25;
     w(&mut img, off, AT_RANDOM);
     w(&mut img, off + ws, rand_addr);
     off += 2 * ws;
-    // AT_EXECFN (31) は args[0] の番地を指す。静的 glibc の _dl_get_origin が参照する.
-    // args が空の単体テストでは付けない.
+    // AT_EXECFN (31) は args[0] の番地を指す。静的 glibc の _dl_get_origin が参照する。
+    // args が空の単体テストでは付けない。
     if !args.is_empty() {
         const AT_EXECFN: u64 = 31;
         w(&mut img, off, AT_EXECFN);
         w(&mut img, off + ws, addrs[0]);
         off += 2 * ws;
     }
-    // AT_NULL 終端は img のゼロ初期化で表す.
+    // AT_NULL 終端は img のゼロ初期化で表す。
     let _ = (off, pos);
     (img, sp)
 }

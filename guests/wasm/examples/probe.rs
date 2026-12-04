@@ -1,3 +1,7 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! `.wast` ファイルや単一ディレクティブ文字列を対話的に実行・確認するための補助例。
+
 use polyisa_guest_wasm::wast::Runner;
 
 /// .wast ファイル（または単一ディレクティブ文字列）を1つの Runner で順に走らせ、

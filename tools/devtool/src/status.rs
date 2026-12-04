@@ -11,7 +11,7 @@ use polyisa_isadl::{Model, Pred};
 
 use crate::{gaps, specs};
 
-const NOTICE: &str = "このファイルは `task status` が自動生成する。手で編集しない。";
+const NOTICE: &str = "このファイルは `task status` により自動生成されるため、直接編集しないこと。";
 
 pub(crate) fn write_status(root: &Path) -> Result<PathBuf, String> {
     let body = generate_status_md(root)?;
@@ -103,7 +103,7 @@ pub(crate) fn generate_status_md(root: &Path) -> Result<String, String> {
     s.push_str(NOTICE);
     s.push_str("\n\n");
     s.push_str(
-        "各表は ISADL の仕様定義（`guests/*/spec/`）、OS パーソナリティの実装（`crates/os-*`）、CLI ランナ（`crates/cli`）、テストバイナリ（`crates/*/tests/`・`guests/*/tests/`）、`Taskfile.yml`、`docs/known-issues.md` から機械的に集計した現在地を示す。命令単位の詳細一覧と機能旗ごとのカバレッジ（`when` 条件での使用数とモデル参照数）は `task status:dump` で、命令×テスト層の静的証拠は `cargo run -p polyisa-devtool -- coverage` で `target/status/` に書き出せる。\n\n",
+        "各表は ISADL の仕様定義（`guests/*/spec/`）、OS パーソナリティの実装（`crates/os-*`）、CLI ランナー（`crates/cli`）、テストバイナリ（`crates/*/tests/`・`guests/*/tests/`）、`Taskfile.yml`、`docs/known-issues.md` から機械的に集計した現在地を示す。命令単位の詳細一覧と機能フラグごとのカバレッジ（`when` 条件での使用数とモデル参照数）は `task status:dump` で `target/status/` に書き出せる。命令×テスト層の静的証拠は `cargo run -p polyisa-devtool -- coverage` で同ディレクトリに書き出せる。\n\n",
     );
 
     s.push_str("## ISA 対応マトリクス\n\n");
@@ -200,7 +200,7 @@ fn detect_cli_support(isa: &str, cli_main: &str) -> String {
     if in_cpus {
         format.to_string()
     } else {
-        format!("{format}（`cpus`未掲載）")
+        format!("{format}（`cpus` 未掲載）")
     }
 }
 
@@ -253,7 +253,13 @@ fn detect_timing(root: &Path, isa: &str, model: &Model) -> String {
         .iter()
         .any(|t| t.starts_with("heavy_timing_"));
     if !fidelities.is_empty() {
-        let joined: Vec<String> = fidelities.into_iter().collect();
+        let joined: Vec<String> = fidelities
+            .into_iter()
+            .map(|f| match f.as_str() {
+                "approx_uncalibrated" => "approx（未較正）".to_string(),
+                _ => f,
+            })
+            .collect();
         joined.join("・")
     } else if has_timing_tests {
         "専用モデル（検証あり）".to_string()
@@ -345,6 +351,13 @@ fn cli_test_matches_isa(test: &str, isa: &str) -> bool {
                 | "heavy_program_x32"
                 | "heavy_program_x86ext"
                 | "heavy_program_net"
+                | "heavy_program_pthread"
+                | "heavy_program_posix_lock"
+                | "heavy_program_fstatat"
+                | "heavy_program_linkat"
+                | "heavy_program_statx"
+                | "heavy_program_musl_dyn"
+                | "heavy_jit_dyn_x86"
         ),
         "riscv" => matches!(test, "heavy_program_gdbstub" | "heavy_program_semihosting"),
         "aarch64" => matches!(
@@ -372,22 +385,22 @@ fn collect_linux_abi_rows(
     os_linux_tests: &[String],
 ) -> Vec<Vec<String>> {
     const LINUX_ISAS: &[(&str, &str)] = &[
-        ("aarch64", "aarch64 (LP64 LE/BE)"),
+        ("aarch64", "aarch64（LP64 LE/BE）"),
         ("alpha", "alpha"),
-        ("arm", "arm (EABI)"),
+        ("arm", "arm（EABI）"),
         ("hexagon", "hexagon"),
         ("ia64", "ia64"),
-        ("loongarch", "loongarch (LA64)"),
+        ("loongarch", "loongarch（LA64）"),
         ("m68k", "m68k"),
-        ("mips", "mips (o32 / n32 / n64)"),
-        ("openrisc", "openrisc (or1k)"),
-        ("parisc", "parisc (hppa32)"),
-        ("power", "power (ppc64le)"),
-        ("rv64", "riscv (RV64)"),
-        ("s390", "s390 (s390x)"),
-        ("sparc", "sparc (sparc32 / sparc64)"),
-        ("superh", "superh (sh4 LE/BE)"),
-        ("x86", "x86 (x86_64 / i386 / x32)"),
+        ("mips", "mips（o32 / n32 / n64）"),
+        ("openrisc", "openrisc（or1k）"),
+        ("parisc", "parisc（hppa32）"),
+        ("power", "power（ppc64le）"),
+        ("rv64", "riscv（RV64）"),
+        ("s390", "s390（s390x）"),
+        ("sparc", "sparc（sparc32 / sparc64）"),
+        ("superh", "superh（sh4 LE/BE）"),
+        ("x86", "x86（x86-64 / i386 / x32）"),
     ];
     let mut rows = Vec::new();
     for &(dir, label) in LINUX_ISAS {
@@ -481,7 +494,7 @@ fn collect_other_os_rows(root: &Path, cli_tests: &[String]) -> Vec<Vec<String>> 
 
 fn collect_host_target_rows(root: &Path, taskfile: &str, cli_tests: &[String]) -> Vec<Vec<String>> {
     let mut rows = vec![vec![
-        "x86_64-unknown-linux-gnu（主ホスト）".to_string(),
+        "`x86_64-unknown-linux-gnu`（主ホスト）".to_string(),
         "`task check` / `task test`".to_string(),
         "対応（x86-64 バックエンド）".to_string(),
         "`heavy_jit_diff` ほか全テスト".to_string(),
@@ -538,17 +551,17 @@ fn render_isa_dump(isa: &str, rel_paths: &[&str], model: &Model) -> String {
         &["名前", "親", "追加機能", "除外機能"],
         &cpu_rows,
     ));
-    s.push_str("\n## 機能旗のカバレッジ\n\n");
+    s.push_str("\n## 機能フラグのカバレッジ\n\n");
     s.push_str(
-        "命令の `when` 条件に現れる回数とモデルからの参照数を機能旗ごとに数えたもの。\
-        「ゲート」は条件中で旗を肯定して使う命令記述の件数、「否定」は `!旗` として使う件数である。\
+        "命令の `when` 条件に現れる回数とモデルからの参照数を機能フラグごとに数えたもの。\
+        「ゲート」は条件中でフラグを肯定して使う命令記述の件数、「否定」は `!フラグ` として使う件数である。\
         「モデル参照」はモデルの追加・除外欄に直接書かれた件数で、親からの継承や `implies` による\
-        波及は数えない。ゲート・否定がともに 0 の旗は命令の利用可否に効かない\
+        波及は数えない。ゲート・否定がともに 0 のフラグは命令の利用可否に効かない\
         （識別情報の導出や意味論の実行時参照で使われる場合はある。Hexagon の `dx_*` や\
-        IA-64 の `unit_*` のようなデコード文脈旗は、モデルから参照されないのが正しい形である）。\n\n",
+        IA-64 の `unit_*` のようなデコード文脈フラグは、モデルから参照されないのが正しい形である）。\n\n",
     );
     s.push_str(&md_table(
-        &["機能旗", "ゲート", "否定", "モデル参照", "識別ビット"],
+        &["機能フラグ", "ゲート", "否定", "モデル参照", "識別ビット"],
         &feature_coverage_rows(model),
     ));
     s.push_str("\n## 命令\n\n");

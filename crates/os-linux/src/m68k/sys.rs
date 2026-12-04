@@ -7,7 +7,7 @@
 //! 共通表と同じなのでホストの errno をそのまま使う。
 //! trap #0 が発行点である（実行ループが code==0 でここへ渡す）。
 //!
-//! 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! ここではホストのファイルに直接触る。信頼できないゲストバイナリには
 //! 使わないこと。fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3).
@@ -213,7 +213,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(m68k::errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1093,7 +1093,7 @@ impl TrapHandler for Linux {
                 let name = m68k::name(nr).unwrap_or("?");
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
-                    eprintln!("m68k: unimplemented syscall {nr} ({name})");
+                    eprintln!("m68k: 未実装の syscall {nr}（{name}）");
                 }
                 set_reg(env, 0, fail(m68k::errno::ENOSYS));
                 TrapOutcome::Handled

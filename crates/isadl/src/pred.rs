@@ -1,9 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `when` 述語。機能と実行モードについての命題論理式。
-//!
-//! 全文法の構文解析は後の段階で足す。ここでは述語の値と、
-//! 一意性検査のための保守的な両立判定を提供する。
+//! `when` 述語。機能と実行モードについての命題論理式と一意性検査用の両立判定を提供する。
 
 /// 機能と実行モードについての述語。
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,13 +31,15 @@ pub enum ParseError {
 impl core::fmt::Display for ParseError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Empty => write!(f, "empty predicate"),
-            Self::UnexpectedEnd => write!(f, "unexpected end"),
-            Self::UnexpectedChar(c) => write!(f, "unexpected {c:?}"),
-            Self::TrailingInput => write!(f, "trailing input"),
+            Self::Empty => f.write_str("空の述語"),
+            Self::UnexpectedEnd => f.write_str("述語が途中で終わっている"),
+            Self::UnexpectedChar(c) => write!(f, "予期しない文字: {c:?}"),
+            Self::TrailingInput => f.write_str("述語の末尾に余分な入力がある"),
         }
     }
 }
+
+impl core::error::Error for ParseError {}
 
 /// `when` の式を解析する。`!`、`&&`、`||`、括弧、旗の名前を扱う。
 /// `&&` は `||` より強く結合する。

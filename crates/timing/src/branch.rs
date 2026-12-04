@@ -18,7 +18,7 @@ pub enum DirPred {
 
 /// 分岐先バッファ。「その PC が登録済みか」だけを持つ集合。
 /// 間接ジャンプ表（IJTP）としても使う。
-// Gap: GAP-0091 飛び先の中身は持たないので、登録済みの飛び先誤りは検えない。
+// Gap: GAP-0091 飛び先の中身は持たないので、登録済みの飛び先誤りは検出できない。
 #[derive(Clone, Debug)]
 pub struct Btb {
     entries: usize,

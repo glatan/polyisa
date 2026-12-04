@@ -1,13 +1,10 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! x86 のゲスト ISA。段階4の範囲（i386 ベースラインに SSE 最小を加えたもの）で、
-//! 可変長デコードを確かめる。
+//! x86（16 ビット実モード・32 ビット保護モード・64 ビットロングモード）のゲスト ISA。
 //!
-//! x86 の853件を持つ（i386 ベースラインを含む）。ModRM/SIB 汎用・XMM最小・near Jcc・MOVZX・CMOVB・ADD RIP等を含む。
-//! REX 接頭辞はデコード前に剥がし、Insは共有して64ビット意味論に切り替える。
-//! SYSCALL/CPUID は最小形、ModRM は register-direct（全組合せ）・mod=01+disp8・
-//! mod=10+disp32・絶対番地と SIB base+index 形（スケール付き、disp8/disp32・disp なしを含む）を持ち、
-//! EFLAGS は CF/PF/AF/ZF/SF/OF の 6 旗を追跡する。条件分岐は符号付き（JL/JGE/JLE/JG）まで持つ。
+//! `spec/` の ISADL 記述（`x86min.rs`・`x86map.rs`・`x86cpu.rs`）から生成される
+//! デコーダ・モデル表と、CPU 状態（`CpuState`）、命令意味論（`sem`・`sem_ea`）、
+//! CPUID 導出（`cpuid`）、専用タイミングモデル（`timing`）を提供する。
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +13,7 @@ pub mod decode;
 pub mod sem;
 pub mod sem_ea;
 pub mod timing;
+pub mod x87_trans;
 
 // 空のモデルから生成した殻。ISADL 記述の追加後に中身が増える。
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
@@ -251,7 +249,7 @@ mod tests {
         assert_eq!(decode(0xFC, 8), Some(Insn::EnCld));
         assert_eq!(decode(0xFD, 8), Some(Insn::EnStd));
         assert_eq!(decode(0x98, 8), Some(Insn::EnCwde));
-        // CDQ/CQO (0x99)。od 0x5acde6 対応.
+        // CDQ/CQO (0x99)。od 0x5acde6 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x99, 8), Some(Insn::EnCdq));
         assert_eq!(decode(0x99, 16), None);
@@ -284,7 +282,7 @@ mod tests {
         // 16ビット2バイトオペコード：SYSCALL (0F 05)、CPUID (0F A2)。
         assert_eq!(decode(0x0F05, 16), Some(Insn::EnSyscall));
         assert_eq!(decode(0x0FA2, 16), Some(Insn::EnCpuid));
-        // BSWAP r32/r64 (0F C8+rd)。ls -l 0x429c02 対応。REX 剥がし済み.
+        // BSWAP r32/r64 (0F C8+rd)。ls -l 0x429c02 対応。REX 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FC9, 16), Some(Insn::Bswap));
         assert_eq!(decode(0x0FC8, 16), Some(Insn::Bswap));
@@ -310,7 +308,7 @@ mod tests {
         assert_eq!(decode(0x3D_0000_0001, 40), Some(Insn::CmpEax));
         assert_eq!(decode(0x85C0, 16), Some(Insn::TestRm32));
         assert_eq!(decode(0x852C9DB0A54E00, 56), Some(Insn::TestRSibabs));
-        // TEST r/m32,r32 mod=00 [base] (85 /r)。find 0x5d17f7 対応.
+        // TEST r/m32,r32 mod=00 [base] (85 /r)。find 0x5d17f7 対応。
         // 85 07 は TEST EAX,(RDI).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x8507, 16), Some(Insn::TestRm32Memnd));
@@ -414,14 +412,14 @@ mod tests {
         assert_eq!(decode(0x0F1F840000000000, 64), Some(Insn::NoplSibd32));
         assert_eq!(decode(0x0F100578563412, 56), Some(Insn::MovupsLoadRip));
         assert_eq!(decode(0x0F110578563412, 56), Some(Insn::MovupsStoreRip));
-        // near Jcc (0F 80-8F + disp32)。6バイト.
+        // near Jcc (0F 80-8F + disp32)。6バイト。
         assert_eq!(decode(0x0F8200000000, 48), Some(Insn::JbRel32));
         assert_eq!(decode(0x0F8700000000, 48), Some(Insn::JaRel32));
         assert_eq!(decode(0x0F8400000000, 48), Some(Insn::JeRel32));
         assert_eq!(decode(0x0F8500000000, 48), Some(Insn::JneRel32));
         assert_eq!(decode(0x0F8000000000, 48), Some(Insn::JoRel32));
         assert_eq!(decode(0x0F8F00000000, 48), Some(Insn::JgRel32));
-        // SUB r/m,imm32 (81 /5)。64ビット版は REX.W を付ける.
+        // SUB r/m,imm32 (81 /5)。64ビット版は REX.W を付ける。
         assert_eq!(decode(0x81EB00000000, 48), Some(Insn::SubRm32Imm));
         // CMP r/m,imm32 (81 /7)。
         assert_eq!(decode(0x81FB00000000, 48), Some(Insn::CmpRm32Imm));
@@ -429,15 +427,15 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x817D0800000000, 56), Some(Insn::CmpRm32ImmMem8));
         assert_eq!(decode(0x817D0800000000, 48), None);
-        // CMP m32,imm32 mod=10 [base+disp32] (81 /7)。ls -l 0x429bda 対応.
-        // 81 BD 00 FF FF FF 54 5A 69 66 は [RBP-0x100]==0x66695A54 比較.
+        // CMP m32,imm32 mod=10 [base+disp32] (81 /7)。ls -l 0x429bda 対応。
+        // 81 BD 00 FF FF FF 54 5A 69 66 は [RBP-0x100]==0x66695A54 比較。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(
             decode(0x81BD00FFFFFF545A6966, 80),
             Some(Insn::CmpRm32ImmMem32)
         );
         assert_eq!(decode(0x81BD00FFFFFF545A6966, 64), None);
-        // ADD/OR/ADC/SBB/AND/XOR r/m,imm32 (81 /0-6)。64ビット版は REX.W を付ける.
+        // ADD/OR/ADC/SBB/AND/XOR r/m,imm32 (81 /0-6)。64ビット版は REX.W を付ける。
         assert_eq!(decode(0x81C300000000, 48), Some(Insn::AddRm32Imm));
         assert_eq!(decode(0x4881C300000000, 56), Some(Insn::AddRm64Imm));
         assert_eq!(decode(0x81C900000000, 48), Some(Insn::OrRm32Imm));
@@ -480,13 +478,13 @@ mod tests {
         assert_eq!(decode(0x81050000000000000000, 80), Some(Insn::AddRm32Rip));
         assert_eq!(decode(0xC7050000000004000000, 80), Some(Insn::MovRmImmRip));
         assert_eq!(decode(0x807C386800, 40), Some(Insn::CmpRm8ImmSibd));
-        // ANDB SIB+disp8 (80 /4 mod=01)。grep 0x434710 対応.
+        // ANDB SIB+disp8 (80 /4 mod=01)。grep 0x434710 対応。
         // 80 64 0F 3A F3 は [RDI+RCX+0x3A]&=0xF3.
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x80640F3AF3, 40), Some(Insn::AndRm8ImmSibd));
         assert_eq!(decode(0x80640F3AF3, 32), None);
-        // CMPB SIB+disp32 (80 /7 mod=10)。stat 0x429875 対応.
-        // 80 BC 05 F0 FE FF FF 00 は [RBP+RAX-0x110]==0x00 比較.
+        // CMPB SIB+disp32 (80 /7 mod=10)。stat 0x429875 対応。
+        // 80 BC 05 F0 FE FF FF 00 は [RBP+RAX-0x110]==0x00 比較。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x80BC05F0FEFFFF00, 64), Some(Insn::CmpRm8ImmSibd32));
         assert_eq!(decode(0x80BC05F0FEFFFF00, 56), None);
@@ -496,23 +494,23 @@ mod tests {
         assert_eq!(decode(0x80F908, 24), Some(Insn::CmpRm8Imm));
         assert_eq!(decode(0xBCFFFFFFFFFFFFFFFF, 72), Some(Insn::MovR64Imm64));
         assert_eq!(decode(0xC785000000000000, 64), Some(Insn::MovRm16ImmM32));
-        // MOVW SIB+disp8 (66 C7 /0 SIB mod=01)。stat 0x5af402 対応.
-        // 66 C7 44 24 11 53 00 は [RSP+0x11]=0x53。66 剥がし済み.
+        // MOVW SIB+disp8 (66 C7 /0 SIB mod=01)。stat 0x5af402 対応。
+        // 66 C7 44 24 11 53 00 は [RSP+0x11]=0x53。66 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC74424115300, 48), Some(Insn::MovRm16ImmSibd));
         assert_eq!(decode(0xC74424115300, 40), None);
-        // MOVW SIB (66 C7 /0 SIB mod=00)。hexdump 0x5c82dd 対応.
-        // 66 C7 04 24 6C 6C は [R12]=0x6C6C。66 剥がし済み.
+        // MOVW SIB (66 C7 /0 SIB mod=00)。hexdump 0x5c82dd 対応。
+        // 66 C7 04 24 6C 6C は [R12]=0x6C6C。66 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC704246C6C, 40), Some(Insn::MovRm16ImmSib));
         assert_eq!(decode(0xC704246C6C, 32), None);
-        // MOVW [base+disp8],imm16 (66 C7 /0 mod=01)。hexdump 0x5c84f9 対応.
-        // 66 C7 43 5C 01 01 は [RBX+0x5C]=0x0101。66 剥がし済み.
+        // MOVW [base+disp8],imm16 (66 C7 /0 mod=01)。hexdump 0x5c84f9 対応。
+        // 66 C7 43 5C 01 01 は [RBX+0x5C]=0x0101。66 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC7435C0101, 40), Some(Insn::MovRm16ImmMem8));
         assert_eq!(decode(0xC7435C0101, 32), None);
-        // MOVW [RIP+disp32],imm16 (66 C7 05 + disp32 + imm16)。od 0x5ac863 対応.
-        // 66 C7 05 54 60 0C 00 01 00 は [RIP+0xC6054]=1。66 剥がし済み.
+        // MOVW [RIP+disp32],imm16 (66 C7 05 + disp32 + imm16)。od 0x5ac863 対応。
+        // 66 C7 05 54 60 0C 00 01 00 は [RIP+0xC6054]=1。66 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC70554600C000100, 64), Some(Insn::MovRm16ImmRip));
         assert_eq!(decode(0xC70554600C000100, 56), None);
@@ -523,18 +521,18 @@ mod tests {
         assert_eq!(decode(0xF6430402, 32), Some(Insn::TestM8ImmMem8));
         assert_eq!(decode(0xF644240180, 40), Some(Insn::TestM8ImmSibd));
         assert_eq!(decode(0xF684241000000001, 64), Some(Insn::TestM8ImmSibd32));
-        // TEST m8,SIB mod=00 (F6 /0 SIB)。ls -l 0x40e342 対応。41 F6 04 24 04 は REX.B 剥がし済み.
+        // TEST m8,SIB mod=00 (F6 /0 SIB)。ls -l 0x40e342 対応。41 F6 04 24 04 は REX.B 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xF6042404, 32), Some(Insn::TestM8ImmSib));
         assert_eq!(decode(0xF6042404, 24), None);
         assert_eq!(decode(0x803D41DB190000, 56), Some(Insn::CmpRm8ImmRip));
         assert_eq!(decode(0x80A3550300007F, 56), Some(Insn::AndRm8ImmMem32));
-        // ANDB m8,imm8 mod=01 [base+disp8] (80 /4)。grep 0x442d1d 対応.
+        // ANDB m8,imm8 mod=01 [base+disp8] (80 /4)。grep 0x442d1d 対応。
         // 80 67 38 90 は ANDB $0x90,0x38(%rdi).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x80673890, 32), Some(Insn::AndRm8ImmMem8));
         assert_eq!(decode(0x80673890, 24), None);
-        // ORB m8,imm8 mod=01 [base+disp8] (80 /1)。sed 0x5bde04 対応.
+        // ORB m8,imm8 mod=01 [base+disp8] (80 /1)。sed 0x5bde04 対応。
         // 80 4B 44 02 は ORB $0x02,0x44(%rbx).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x804B4402, 32), Some(Insn::OrRm8ImmMem8));
@@ -566,59 +564,59 @@ mod tests {
         assert_eq!(decode(0x803F2D, 24), Some(Insn::CmpRm8ImmMemnd));
         assert_eq!(decode(0x6AFD, 16), Some(Insn::PushImm8));
         assert_eq!(decode(0xFF9578FFFFFF, 48), Some(Insn::CallRMem32));
-        // FF 14 E5 40 15 4E 00: CALL [disp32+index*8]。true 0x403f86 対応.
+        // FF 14 E5 40 15 4E 00: CALL [disp32+index*8]。true 0x403f86 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0xFF14E540154E00, 56), Some(Insn::CallRSibabs));
         assert_eq!(decode(0xFF14E540154E00, 24), None);
         assert_eq!(decode(0xFF14F7, 24), Some(Insn::CallRSib));
-        // 0F B7 BC 2D C0 A2 4D 00: MOVZX r32,m16 SIB+disp32。echo 0x4c05ba 対応.
+        // 0F B7 BC 2D C0 A2 4D 00: MOVZX r32,m16 SIB+disp32。echo 0x4c05ba 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(
             decode(0x0FB7BC2DC0A24D00, 64),
             Some(Insn::MovzxR32M16Sibd32)
         );
         assert_eq!(decode(0x0FB7BC2DC0A24D00, 56), None);
-        // FF 85 98 FA FF FF: INC m32 [base+disp32]。uname 0x4b3c4a 対応.
+        // FF 85 98 FA FF FF: INC m32 [base+disp32]。uname 0x4b3c4a 対応。
         assert_eq!(decode(0xFF8598FAFFFF, 48), Some(Insn::IncRmMem32));
-        // 0F BE 82 A0 A2 4D 00: MOVSX r32,m8 [base+disp32]。echo 0x4c00d6 対応.
+        // 0F BE 82 A0 A2 4D 00: MOVSX r32,m8 [base+disp32]。echo 0x4c00d6 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0x0FBE82A0A24D00, 56), Some(Insn::MovsxR32M8Mem32));
         assert_eq!(decode(0x0FBE82A0A24D00, 48), None);
-        // FF 24 F5 28 91 4E 00: JMP [disp32+index*8]。uname 0x4d05e8 対応.
+        // FF 24 F5 28 91 4E 00: JMP [disp32+index*8]。uname 0x4d05e8 対応。
         assert_eq!(decode(0xFF24F528914E00, 56), Some(Insn::JmpRSibabs));
-        // 01 14 ED 90 25 71 00: ADD m32,r32 [disp32+index*8]。echo 0x4c08d1 対応.
+        // 01 14 ED 90 25 71 00: ADD m32,r32 [disp32+index*8]。echo 0x4c08d1 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0x0114ED90257100, 56), Some(Insn::AddM32R32Sibabs));
         // ADD m,r SIB mod=00。sort 0x4d2c0d の 01 3C E3。base=5 は直接番地なので別。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x013CE3, 24), Some(Insn::AddM32R32Sib));
-        // 39 2C D5 10 24 71 00: CMP m32,r32 [disp32+index*8]。id 0x4bfd44 対応.
+        // 39 2C D5 10 24 71 00: CMP m32,r32 [disp32+index*8]。id 0x4bfd44 対応。
         assert_eq!(decode(0x392CD510247100, 56), Some(Insn::CmpM32R32Sibabs));
-        // 03 BC 24 E0 00 00 00: ADD r64, [base+disp32] SIB。id 0x4d31d6 対応.
+        // 03 BC 24 E0 00 00 00: ADD r64, [base+disp32] SIB。id 0x4d31d6 対応。
         assert_eq!(decode(0x03BC24E0000000, 56), Some(Insn::AddRSibd32));
         assert_eq!(decode(0x03BC24E0000000, 32), None);
         assert_eq!(decode(0x392CD510247100, 32), None);
         assert_eq!(decode(0x0114ED90257100, 32), None);
-        // 83 3C C5 90 25 71 00 00: CMP m64,imm8 [disp32+index*8]。id 0x4c0a78 対応.
+        // 83 3C C5 90 25 71 00 00: CMP m64,imm8 [disp32+index*8]。id 0x4c0a78 対応。
         assert_eq!(decode(0x833CC59025710000, 64), Some(Insn::CmpRmImm8Sibabs));
         assert_eq!(decode(0x833CC59025710000, 32), None);
-        // 81 65 20 FF 0F 00 00: AND m64,imm32 [base+disp8]。echo/id 0x4c08a2 対応.
+        // 81 65 20 FF 0F 00 00: AND m64,imm32 [base+disp8]。echo/id 0x4c08a2 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0x816520FF0F0000, 56), Some(Insn::AndRm32ImmMem8));
-        // F7 45 20 00 F0 FF FF: TEST m64,imm32 [base+disp8]。echo 0x4bfb84 対応.
+        // F7 45 20 00 F0 FF FF: TEST m64,imm32 [base+disp8]。echo 0x4bfb84 対応。
         assert_eq!(decode(0xF7452000F0FFFF, 56), Some(Insn::TestRm32ImmMem8));
         assert_eq!(decode(0xF7452000F0FFFF, 48), None);
         assert_eq!(decode(0x816520FF0F0000, 48), None);
         assert_eq!(decode(0xFF24F528914E00, 24), None);
         assert_eq!(decode(0xFF8598FAFFFF, 40), None);
-        // JMP [base+disp8] (FF /4 mod=01)。seq の停止点 0x47e635 に対応.
+        // JMP [base+disp8] (FF /4 mod=01)。seq の停止点 0x47e635 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xFF6018, 24), Some(Insn::JmpRMem8));
         assert_eq!(decode(0xFF6018, 16), None);
-        // MOVSX r32,r/m8 reg-direct (0F BE /r mod=11)。seq の停止点 0x40b775 に対応.
+        // MOVSX r32,r/m8 reg-direct (0F BE /r mod=11)。seq の停止点 0x40b775 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBEC6, 24), Some(Insn::MovsxR32R8));
-        // JMP [base+index*scale] (FF /4 SIB mod=00)。seq の停止点 0x40c83b に対応.
+        // JMP [base+index*scale] (FF /4 SIB mod=00)。seq の停止点 0x40c83b に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xFF24CA, 24), Some(Insn::JmpRSib));
         assert_eq!(decode(0x630482, 24), Some(Insn::MovsxdSib));
@@ -654,7 +652,7 @@ mod tests {
         assert_eq!(decode(0x80E580, 24), Some(Insn::AndRm8Imm));
         assert_eq!(decode(0x830D0000000040, 56), Some(Insn::OrRmImm8Rip));
         assert_eq!(decode(0x832577D21F00CF, 56), Some(Insn::AndRmImm8Rip));
-        // SUB [RIP+disp32],imm8 (83 2D + disp32 + imm8)。head の停止点 0x417b1b に対応.
+        // SUB [RIP+disp32],imm8 (83 2D + disp32 + imm8)。head の停止点 0x417b1b に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x832D012D250001, 56), Some(Insn::SubRmImm8Rip));
         assert_eq!(decode(0x832D012D250001, 48), None);
@@ -664,7 +662,7 @@ mod tests {
         assert_eq!(decode(0xF7D0, 16), Some(Insn::NotRm32));
         assert_eq!(decode(0xF7D8, 16), Some(Insn::NegRm32));
         assert_eq!(decode(0xF7E1, 16), Some(Insn::MulRm32));
-        // IMUL r/m32 (F7 /5)。ls -l 0x4a479e 対応。48 F7 EF は REX.W 剥がし済み.
+        // IMUL r/m32 (F7 /5)。ls -l 0x4a479e 対応。48 F7 EF は REX.W 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xF7EF, 16), Some(Insn::ImulRm32));
         assert_eq!(decode(0xF7EF, 8), None);
@@ -686,23 +684,23 @@ mod tests {
         assert_eq!(decode(0x0B1500000000, 48), Some(Insn::OrRRip));
         assert_eq!(decode(0x090500000000, 48), Some(Insn::OrMRip));
         // OR r32,[base+index*scale] (0B /r mod=00 SIB)。0B 04 24 は orl (%rsp),%eax.
-        // sed 0x5be0c9 対応.
+        // sed 0x5be0c9 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0B0424, 24), Some(Insn::OrRSib));
         assert_eq!(decode(0x0B1C9500200000, 56), Some(Insn::OrRSibabs));
         assert_eq!(decode(0x0B0424, 16), None);
-        // CMP m32,r32 SIB [base+index*scale] (39 /r mod=00)。paste 0x5ad26b 対応.
-        // 44 39 2C 24 は REX.R 剥がし済み.
+        // CMP m32,r32 SIB [base+index*scale] (39 /r mod=00)。paste 0x5ad26b 対応。
+        // 44 39 2C 24 は REX.R 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x392C24, 24), Some(Insn::CmpM32R32Sib));
         assert_eq!(decode(0x392C24, 16), None);
-        // ADD r32,[base+index*scale] (03 /r mod=00 SIB)。md5sum 0x5ca46d 対応.
-        // 44 03 0C 9F は REX.R 剥がし済み.
+        // ADD r32,[base+index*scale] (03 /r mod=00 SIB)。md5sum 0x5ca46d 対応。
+        // 44 03 0C 9F は REX.R 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x030C9F, 24), Some(Insn::AddRSib));
         assert_eq!(decode(0x030C9F, 8), None);
-        // CMOVNE r64/r32, m64/m32 [RIP+disp32] (0F 45 05 + disp32)。ln 0x5a9e44 対応.
-        // 48 0F 45 05 34 00 0C 00 は REX.W 剥がし済み.
+        // CMOVNE r64/r32, m64/m32 [RIP+disp32] (0F 45 05 + disp32)。ln 0x5a9e44 対応。
+        // 48 0F 45 05 34 00 0C 00 は REX.W 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F450534000C00, 56), Some(Insn::CmovneRip));
         // CMOVBE r, [rip+disp32] (0F 46 05 + disp32)。sv 0x4512c9 の 0F 46 05 70 25 2C 00。
@@ -722,7 +720,7 @@ mod tests {
         assert_eq!(decode(0x817D3853EF, 32), None);
         assert_eq!(decode(0x0F450534000C00, 48), None);
         // XOR r8,[base] (32 /r mod=00)。32 06 は XOR AL,[RSI].
-        // cksum 0x5c7fc7 対応.
+        // cksum 0x5c7fc7 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x3206, 16), Some(Insn::XorR8M8Memnd));
         assert_eq!(decode(0x3206, 8), None);
@@ -757,7 +755,7 @@ mod tests {
         assert_eq!(decode(0x0F434608, 32), Some(Insn::CmovaeMem8));
         assert_eq!(decode(0x0F448570FEFFFF, 56), Some(Insn::CmoveM64));
         assert_eq!(decode(0x0F44A518FFFFFF, 56), Some(Insn::CmoveM64));
-        // CMOVNE r64,m64 mod=10 [base+disp32] (0F 45)。grep 0x442f5f 対応.
+        // CMOVNE r64,m64 mod=10 [base+disp32] (0F 45)。grep 0x442f5f 対応。
         // 0F 45 85 58 FF FF FF は CMOVNE RAX,[RBP-0xA8].
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F458558FFFFFF, 56), Some(Insn::CmovneM64));
@@ -860,7 +858,7 @@ mod tests {
         assert_eq!(decode(0x80040780, 32), Some(Insn::AddRm8ImmSib));
         assert_eq!(decode(0x2BAC2CC0000000, 56), Some(Insn::SubRSibd32));
         assert_eq!(decode(0x00C1F908, 24), Some(Insn::SarRm32Imm8));
-        // BT r/m32,r32 (0F A3 /r mod=11)。wc の停止点 0x5b380d に対応.
+        // BT r/m32,r32 (0F A3 /r mod=11)。wc の停止点 0x5b380d に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FA3E8, 24), Some(Insn::BtR32Rm));
         assert_eq!(decode(0x0FA3E8, 8), None);
@@ -891,7 +889,7 @@ mod tests {
             decode(0xC704251406000002000000, 88),
             Some(Insn::MovRmImmSibabs)
         );
-        // C7 04 CD + disp32 + imm32: MOV [disp32+index*8],imm32。echo/id 0x4bfc0e 対応.
+        // C7 04 CD + disp32 + imm32: MOV [disp32+index*8],imm32。echo/id 0x4bfc0e 対応。
         assert_eq!(
             decode(0xC704CDC023710000000000, 88),
             Some(Insn::MovRmImmSibabs)
@@ -904,7 +902,7 @@ mod tests {
         assert_eq!(decode(0x3B3C2510000000, 56), Some(Insn::CmpRSibabs));
         assert_eq!(decode(0x873DB6381A00, 48), Some(Insn::XchgRRip));
         assert_eq!(decode(0xC60000, 24), Some(Insn::MovRm8ImmMemnd));
-        // MOVB [RAX],0x25 (C6 00 25): stat 0x40c912 対応。imm 下位3=101 でも decode する.
+        // MOVB [RAX],0x25 (C6 00 25): stat 0x40c912 対応。imm 下位3=101 でも decode する。
         // MR形式の where 地雷対策 (M8 で ModRM 位置を見る).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC60025, 24), Some(Insn::MovRm8ImmMemnd));
@@ -920,11 +918,11 @@ mod tests {
         assert_eq!(decode(0x0FBCC0, 24), Some(Insn::BsfRRm));
         assert_eq!(decode(0x0FD7C0, 24), Some(Insn::Pmovmskb));
         assert_eq!(decode(0x0F74C1, 24), Some(Insn::Pcmpeqb));
-        // MULSD xmm,xmm (F2 0F 59 /r mod=11)。seq の停止点 0x5adf8c に対応.
+        // MULSD xmm,xmm (F2 0F 59 /r mod=11)。seq の停止点 0x5adf8c に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F59C2, 24), Some(Insn::Mulsd));
         assert_eq!(decode(0x0F59C2, 8), None);
-        // ADDSD xmm,m64 SIB mod=00 (F2 0F 58)。seq の停止点 0x5adf90 に対応.
+        // ADDSD xmm,m64 SIB mod=00 (F2 0F 58)。seq の停止点 0x5adf90 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F580424, 32), Some(Insn::AddsdM64Sib));
         assert_eq!(decode(0x0F580424, 24), None);
@@ -932,17 +930,17 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F58442410, 40), Some(Insn::AddsdXmmM64Sibd));
         assert_eq!(decode(0x0F58442410, 32), None);
-        // ANDPD xmm,xmm / xmm,[RIP+disp32] (66 0F 54)。seq の停止点 0x45b75b に対応.
+        // ANDPD xmm,xmm / xmm,[RIP+disp32] (66 0F 54)。seq の停止点 0x45b75b に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F54C0, 24), Some(Insn::Andpd));
         assert_eq!(decode(0x0F54C0, 16), None);
         assert_eq!(decode(0x0F540D1DFE1900, 56), Some(Insn::AndpdRip));
         assert_eq!(decode(0x0F540D1DFE1900, 48), None);
-        // UCOMISD xmm,xmm (66 0F 2E /r mod=11)。seq の停止点 0x45b74d に対応.
+        // UCOMISD xmm,xmm (66 0F 2E /r mod=11)。seq の停止点 0x45b74d に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F2EC0, 24), Some(Insn::Ucomisd));
         assert_eq!(decode(0x0F2EC0, 16), None);
-        // UCOMISD xmm,m64 mod=00/01/10/RIP (66 0F 2E)。seq の停止点 0x45b763 に対応.
+        // UCOMISD xmm,m64 mod=00/01/10/RIP (66 0F 2E)。seq の停止点 0x45b763 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F2E03, 24), Some(Insn::UcomisdMemnd));
         assert_eq!(decode(0x0F2E03, 16), None);
@@ -954,30 +952,30 @@ mod tests {
         assert_eq!(decode(0x0F2E0D351A1A00, 48), None);
         assert_eq!(decode(0x0F76C0, 24), Some(Insn::Pcmpeqd));
         assert_eq!(decode(0x0FDAEC, 24), Some(Insn::Pminub));
-        // PMAXUB xmm,xmm (66 0F DE /r)。df 0x4d0bcd 対応。66 剥がし済み.
+        // PMAXUB xmm,xmm (66 0F DE /r)。df 0x4d0bcd 対応。66 剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FDED8, 24), Some(Insn::Pmaxub));
         assert_eq!(decode(0x0FDED8, 16), None);
-        // AND AX,imm16 (66 25 + imm16)。seq の停止点 0x476e57 に対応.
+        // AND AX,imm16 (66 25 + imm16)。seq の停止点 0x476e57 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x250C00, 24), Some(Insn::AndAxImm16));
         assert_eq!(decode(0x250C00, 8), None);
-        // CMP AX,imm16 (66 3D + imm16)。seq の停止点 0x476e5b に対応.
+        // CMP AX,imm16 (66 3D + imm16)。seq の停止点 0x476e5b に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x3D0800, 24), Some(Insn::CmpAxImm16));
         assert_eq!(decode(0x3D0800, 8), None);
-        // ADD r/m16,imm16 (66 81 /0 mod=11)。seq の停止点 0x4c4677 に対応.
+        // ADD r/m16,imm16 (66 81 /0 mod=11)。seq の停止点 0x4c4677 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x81C6FF03, 32), Some(Insn::AddRm16Imm));
         assert_eq!(decode(0x81C6FF03, 8), None);
-        // AND r/m16,imm16 (66 81 /4 mod=11)。seq の停止点 0x40b7f1 に対応.
+        // AND r/m16,imm16 (66 81 /4 mod=11)。seq の停止点 0x40b7f1 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x81E2FF08, 32), Some(Insn::AndRm16Imm));
         // CMP r/m16,imm16 (66 81 /7)。basename 0x4bfaa8 の 66 81 FF C0 0F。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x81FFC00F, 32), Some(Insn::CmpRm16Imm));
         assert_eq!(decode(0x81E2FF08, 8), None);
-        // PMINUB xmm,m128 mod=00/01/10 (66 0F DA /r、SIBなし)。head の停止点 0x4dddd5 に対応.
+        // PMINUB xmm,m128 mod=00/01/10 (66 0F DA /r、SIBなし)。head の停止点 0x4dddd5 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FDA03, 24), Some(Insn::PminubMemnd));
         assert_eq!(decode(0x0FDA03, 16), None);
@@ -985,7 +983,7 @@ mod tests {
         assert_eq!(decode(0x0FDA4050, 24), None);
         assert_eq!(decode(0x0FDA8300000000, 56), Some(Insn::PminubMem32));
         assert_eq!(decode(0x0FDA8300000000, 48), None);
-        // FNSTCW/FLDCW m16 mod=00/01/10 (D9 /7//5)。seq の停止点 0x476e4a に対応.
+        // FNSTCW/FLDCW m16 mod=00/01/10 (D9 /7//5)。seq の停止点 0x476e4a に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xD93B, 16), Some(Insn::FnstcwMemnd));
         assert_eq!(decode(0xD93B, 24), None);
@@ -1001,7 +999,7 @@ mod tests {
         assert_eq!(decode(0xD9AB00000000, 56), None);
         assert_eq!(decode(0x8305DF641F0001, 56), Some(Insn::AddRm32Imm8Rip));
         assert_eq!(decode(0x0FEBC4, 24), Some(Insn::Por));
-        // POR xmm,m128 SIB+disp32 (66 0F EB mod=10 rm=100)。grep 0x43d15b 対応.
+        // POR xmm,m128 SIB+disp32 (66 0F EB mod=10 rm=100)。grep 0x43d15b 対応。
         // 66 は剥がし済み。0F EB 84 9D C0 DFFF FF は por xmm0,[rbp+rbx*4-0x2040].
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FEB849DC0DFFFFF, 64), Some(Insn::PorSibd32));
@@ -1009,11 +1007,11 @@ mod tests {
         assert_eq!(decode(0x0F62C0, 24), Some(Insn::Punpckldq));
         assert_eq!(decode(0x0F6CC0, 24), Some(Insn::Punpcklqdq));
         assert_eq!(decode(0x0F6FC0, 24), Some(Insn::MovdquLoadXmm));
-        // REX 剥離後の代表値：44 0F 6F CD (MOVDQA xmm9,xmm5) は 0F 6F CD として decode する.
+        // REX 剥離後の代表値：44 0F 6F CD (MOVDQA xmm9,xmm5) は 0F 6F CD として decode する。
         assert_eq!(decode(0x0F6FCD, 24), Some(Insn::MovdquLoadXmm));
         assert_eq!(decode(0x0F6F4020, 32), Some(Insn::MovdquLoadMem8));
         assert_eq!(decode(0x0F6F07, 24), Some(Insn::MovdquLoadMemnd));
-        // MOVDQU m128,xmm (F3 0F 7F) と MOVDQA m128,xmm (66 0F 7F)。F3/66 は剥がし済み.
+        // MOVDQU m128,xmm (F3 0F 7F) と MOVDQA m128,xmm (66 0F 7F)。F3/66 は剥がし済み。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F7FC0, 24), Some(Insn::MovdquStoreXmm));
         assert_eq!(decode(0x0F7F07, 24), Some(Insn::MovdquStoreMemnd));
@@ -1236,13 +1234,13 @@ mod tests {
         // TEST m16,imm16 mod=00 [base] (66 F7 /0)。66 は実行側で剥がすため decode は F7 から。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xF7030202, 32), Some(Insn::TestM16ImmMemnd));
-        // TEST m16,imm16 mod=01 [base+disp8] (66 F7 /0)。hexdump 0x5c8822 対応.
+        // TEST m16,imm16 mod=01 [base+disp8] (66 F7 /0)。hexdump 0x5c8822 対応。
         // F7 45 08 02 04 は TESTW $0x402,[R13+0x8] (REX.B 剥がし済み)。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xF745080204, 40), Some(Insn::TestM16ImmMem8));
         assert_eq!(decode(0xF745080204, 32), None);
         // TEST m32,imm32 mod=00 [base] (F7 /0)。F7 00 FD FF FF FF は testl $FFFFFFFD,(%rax).
-        // tac 0x5b0ca8 対応.
+        // tac 0x5b0ca8 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xF700FDFFFFFF, 48), Some(Insn::TestRm32ImmMemnd));
         assert_eq!(decode(0xF700FDFFFFFF, 40), None);
@@ -1271,11 +1269,11 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FDFC7, 24), Some(Insn::Pandn));
         assert_eq!(decode(0x0FDFC7, 16), None);
-        // CVTSI2SD xmm,r64 reg-direct (F2 REX.W 0F 2A /r)。F2/REX は実行側で剥がす.
+        // CVTSI2SD xmm,r64 reg-direct (F2 REX.W 0F 2A /r)。F2/REX は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F2AC0, 24), Some(Insn::Cvtsi2sdR64));
         assert_eq!(decode(0x0F2AC0, 16), None);
-        // ADDSD xmm,xmm reg-direct (F2 0F 58 /r)。F2 は実行側で剥がす.
+        // ADDSD xmm,xmm reg-direct (F2 0F 58 /r)。F2 は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F58C8, 24), Some(Insn::Addsd));
         assert_eq!(decode(0x0F58C8, 16), None);
@@ -1283,7 +1281,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F2FC1, 24), Some(Insn::Comisd));
         assert_eq!(decode(0x0F2FC1, 16), None);
-        // SUBSD xmm,xmm reg-direct (F2 0F 5C /r)。F2 は実行側で剥がす.
+        // SUBSD xmm,xmm reg-direct (F2 0F 5C /r)。F2 は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F5CC1, 24), Some(Insn::Subsd));
         assert_eq!(decode(0x0F5C0500000000, 56), Some(Insn::SubsdXmmM64Rip));
@@ -1293,7 +1291,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F5C4008, 32), Some(Insn::SubsdXmmM64Mem8));
         assert_eq!(decode(0x0F5C4008, 24), None);
-        // ADDSD xmm, [base] / [base+disp8] (F2 0F 58)。ntpd 対応.
+        // ADDSD xmm, [base] / [base+disp8] (F2 0F 58)。ntpd 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F5808, 24), Some(Insn::AddsdXmmM64Memnd));
         assert_eq!(decode(0x0F584010, 32), Some(Insn::AddsdXmmM64Mem8));
@@ -1305,7 +1303,7 @@ mod tests {
         );
         assert_eq!(decode(0x0F5C940780000000, 56), None);
         assert_eq!(decode(0x0F5CC1, 16), None);
-        // MULSD xmm,m64 RIP (F2 0F 59 05 + disp32)。F2 は実行側で剥がす.
+        // MULSD xmm,m64 RIP (F2 0F 59 05 + disp32)。F2 は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F590500000000, 56), Some(Insn::MulsdXmmM64Rip));
         assert_eq!(decode(0x0F590500000000, 48), None);
@@ -1315,7 +1313,7 @@ mod tests {
         assert_eq!(decode(0x0F590C24, 32), Some(Insn::MulsdM64Sib));
         assert_eq!(decode(0x0F599210000000, 56), Some(Insn::MulsdXmmM64Mem32));
         assert_eq!(decode(0x0F59442408, 32), None);
-        // ADDSD xmm,m64 RIP (F2 0F 58 05 + disp32)。F2 は実行側で剥がす.
+        // ADDSD xmm,m64 RIP (F2 0F 58 05 + disp32)。F2 は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F580500000000, 56), Some(Insn::AddsdXmmM64Rip));
         assert_eq!(decode(0x0F589A10000000, 56), Some(Insn::AddsdXmmM64Mem32));
@@ -1323,7 +1321,7 @@ mod tests {
         assert_eq!(decode(0x0F5AC8, 24), Some(Insn::Cvtsd2ss));
         assert_eq!(decode(0x0F5A03, 24), Some(Insn::Cvtss2sdM32));
         assert_eq!(decode(0x0F580500000000, 48), None);
-        // CVTTSD2SI r64,xmm reg-direct (F2 REX.W 0F 2C /r)。F2/REX は実行側で剥がす.
+        // CVTTSD2SI r64,xmm reg-direct (F2 REX.W 0F 2C /r)。F2/REX は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F2CC0, 24), Some(Insn::Cvttsd2siR64));
         assert_eq!(decode(0x0F2C0424, 32), Some(Insn::Cvttsd2siM64Sib));
@@ -1332,13 +1330,13 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x8364241000, 40), Some(Insn::AndRmImm8Sibd));
         assert_eq!(decode(0x8364241000, 32), None);
-        // OR m,imm8 SIB mod=01 (83 /1 + SIB + disp8 + imm8)。4A 83 4C 23 08 01 は REX.W+X 付き.
-        // REX は剥がし済みのため decode は 83 4C 23 08 01 から.
+        // OR m,imm8 SIB mod=01 (83 /1 + SIB + disp8 + imm8)。4A 83 4C 23 08 01 は REX.W+X 付き。
+        // REX は剥がし済みのため decode は 83 4C 23 08 01 から。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x834C230801, 40), Some(Insn::OrRmImm8Sibd));
         assert_eq!(decode(0x834C230801, 32), None);
-        // ADD m,imm8 SIB mod=01 no_index (83 /0 + SIB + disp8 + imm8)。48 83 44 24 08 08 は REX.W 付き.
-        // REX は剥がし済みのため decode は 83 44 24 08 08 から。test 0x5b1d4e 対応.
+        // ADD m,imm8 SIB mod=01 no_index (83 /0 + SIB + disp8 + imm8)。48 83 44 24 08 08 は REX.W 付き。
+        // REX は剥がし済みのため decode は 83 44 24 08 08 から。test 0x5b1d4e 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x8344240808, 40), Some(Insn::AddRmImm8Sibd));
         assert_eq!(decode(0x8344240808, 32), None);
@@ -1363,7 +1361,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBA242409, 40), Some(Insn::BtM32ImmSib));
         assert_eq!(decode(0x0FBA242409, 32), None);
-        // BTS r32/r64,imm8 reg-direct (0F BA /5 ib)。REX.W で64ビット.
+        // BTS r32/r64,imm8 reg-direct (0F BA /5 ib)。REX.W で64ビット。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBAEB34, 32), Some(Insn::BtsR32Imm));
         assert_eq!(decode(0x0FBAEB34, 24), None);
@@ -1484,9 +1482,9 @@ mod tests {
         // CMOVNE 0x30(%rbx), %rax。ed 0x4b5cd8 の 0F 45 43 30。
         assert_eq!(decode(0x0F454330, 32), Some(Insn::CmovneMem8));
         assert_eq!(decode(0x0F4C1424, 24), None);
-        // IMUL r,m32 SIB+disp8 (0F AF mod=01)。hexdump 0x5c8ca2 対応.
+        // IMUL r,m32 SIB+disp8 (0F AF mod=01)。hexdump 0x5c8ca2 対応。
         // 0F AF 6C 24 14 は imul ebp,[r12+0x14] (REX.B 剥がし済み)。
-        // 下位32は ImulRMem8 に一致するため否定は24で行う.
+        // 下位32は ImulRMem8 に一致するため否定は24で行う。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FAF6C2414, 40), Some(Insn::ImulRSibd));
         assert_eq!(decode(0x0FAF049500200000, 64), Some(Insn::ImulRSibabs));
@@ -1504,7 +1502,7 @@ mod tests {
         assert_eq!(decode(0x0FC103, 16), None);
         assert_eq!(decode(0x0FC10500000000, 56), Some(Insn::XaddR32Rip));
         assert_eq!(decode(0x0FA5C8, 24), Some(Insn::ShldR32Cl));
-        // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 (4C 0F AD C0 は REX 剥がし済み) に対応.
+        // SHRD r/m32,r32,CL (0F AD /r mod=11)。seq 10 の停止点 0x4c4425 (4C 0F AD C0 は REX 剥がし済み) に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FADC0, 24), Some(Insn::ShrdR32Cl));
         assert_eq!(decode(0x0FADC0, 16), None);
@@ -1520,7 +1518,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x803C2443, 32), Some(Insn::CmpRm8ImmSib));
         assert_eq!(decode(0x803C2443, 24), None);
-        // CMPB [base+index*scale],imm8 SIB mod=00 indexed (80 /7)。grep 0x43e0e4 対応.
+        // CMPB [base+index*scale],imm8 SIB mod=00 indexed (80 /7)。grep 0x43e0e4 対応。
         // 80 3C 13 00 は CMPB $0x00,(%rbx,%rdx).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x803C1300, 32), Some(Insn::CmpRm8ImmSib));
@@ -1538,17 +1536,17 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x2B44B050, 32), Some(Insn::SubRSibd));
         assert_eq!(decode(0x2B44B050, 24), None);
-        // ORB [base+index*scale+disp8],imm8 (80 /1 SIB mod=01)。seq の停止点 0x45b828 に対応.
+        // ORB [base+index*scale+disp8],imm8 (80 /1 SIB mod=01)。seq の停止点 0x45b828 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x804C04F800, 40), Some(Insn::OrRm8ImmSibd));
         assert_eq!(decode(0x804C04F800, 32), None);
-        // OR r8,m8 SIB mod=01 (0A /r)。head の停止点 0x5a96cc に対応.
+        // OR r8,m8 SIB mod=01 (0A /r)。head の停止点 0x5a96cc に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0A44240A, 32), Some(Insn::OrR8M8Sibd));
         assert_eq!(decode(0x0A842410000000, 56), Some(Insn::OrR8M8Sibd32));
         assert_eq!(decode(0x0A71FF, 24), Some(Insn::OrR8M8Mem8));
         assert_eq!(decode(0x0A44240A, 24), None);
-        // OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応.
+        // OR r8,m8 RIP (0A 05 + disp32)。find 0x5c44a7 対応。
         // 0A 05 F5 E3 0A 00 は OR AL,[RIP+0xAE3F5].
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0A05F5E30A00, 48), Some(Insn::OrR8M8Rip));
@@ -1557,11 +1555,11 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0AC0, 16), Some(Insn::OrR8R8));
         assert_eq!(decode(0x0AC0, 8), None);
-        // SHR r/m8,imm8 (C0 /5 mod=11)。head の停止点 0x4c9097 に対応.
+        // SHR r/m8,imm8 (C0 /5 mod=11)。head の停止点 0x4c9097 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xC0E805, 24), Some(Insn::ShrRm8Imm8));
         assert_eq!(decode(0xC0E805, 8), None);
-        // SHR r/m8,1 (D0 /5 mod=11)。sed の停止点 0x5bdd7d (41 D0 ED は REX.B 剥がし済み) に対応.
+        // SHR r/m8,1 (D0 /5 mod=11)。sed の停止点 0x5bdd7d (41 D0 ED は REX.B 剥がし済み) に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xD0ED, 16), Some(Insn::ShrRm81));
         assert_eq!(decode(0xD0ED, 8), None);
@@ -1578,7 +1576,7 @@ mod tests {
         assert_eq!(decode(0x03442418, 32), Some(Insn::AddRSibd));
         assert_eq!(decode(0x03442418, 24), None);
         // ADD r,m SIB+disp8 indexed (03 mod=01)。03 44 B4 28 は ADD EAX,[RSP+RSI*4+0x28].
-        // sha1sum 0x5cab68 対応.
+        // sha1sum 0x5cab68 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0344B428, 32), Some(Insn::AddRSibd));
         assert_eq!(decode(0x0344B428, 24), None);
@@ -1590,7 +1588,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FB75610, 32), Some(Insn::MovzxR32M16Mem8));
         assert_eq!(decode(0x0FB75610, 24), None);
-        // MOVZX r32,m16 mod=00 [base] (0F B7 /r)。ls -l 0x4824c4 対応.
+        // MOVZX r32,m16 mod=00 [base] (0F B7 /r)。ls -l 0x4824c4 対応。
         // 0F B7 0E は movzwl (%rsi),%ecx.
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FB70E, 24), Some(Insn::MovzxR32M16Memnd));
@@ -1618,11 +1616,11 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x3B4C2414, 32), Some(Insn::CmpRSibd));
         assert_eq!(decode(0x3B4C2414, 24), None);
-        // TEST r,m SIB mod=01 [base+index*scale+disp8] (85 /r)。wc の停止点 0x5b3696 に対応.
+        // TEST r,m SIB mod=01 [base+index*scale+disp8] (85 /r)。wc の停止点 0x5b3696 に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x8544241C, 32), Some(Insn::TestRSibd));
         assert_eq!(decode(0x8544241C, 24), None);
-        // TEST r,m SIB+disp32 (85 /r mod=10 rm=100)。grep 0x43d250 対応.
+        // TEST r,m SIB+disp32 (85 /r mod=10 rm=100)。grep 0x43d250 対応。
         // 85 94 15 A8 00 00 00 は test [r13+r10+0xA8],edx (REX 剥がし済み).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x859415A8000000, 56), Some(Insn::TestRSibd32));
@@ -1646,7 +1644,7 @@ mod tests {
         assert_eq!(decode(0xFF03, 16), Some(Insn::IncRmMemnd));
         assert_eq!(decode(0xFF03, 24), None);
         // CALL m32 [base] (FF /2 mod=00)。FF 17 は call (%rdi)。REX.B 剥がし済み 41 FF 17 は call (%r15).
-        // find -name 0x5c3479 対応.
+        // find -name 0x5c3479 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xFF17, 16), Some(Insn::CallRMemnd));
         assert_eq!(decode(0xFF17, 8), None);
@@ -1667,12 +1665,12 @@ mod tests {
         assert_eq!(decode(0xFF4B2C, 24), Some(Insn::DecRmMem8));
         assert_eq!(decode(0xFF4B2C, 16), None);
         // INC m32 [RIP+disp32] (FF /0 mod=00 rm=101)。FF 05 DE 4B 0B 00 は incl 0xb4bde(%rip).
-        // sed 0x5bdcc0 対応.
+        // sed 0x5bdcc0 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xFF05DE4B0B00, 48), Some(Insn::IncRmRip));
         assert_eq!(decode(0xFF05DE4B0B00, 32), None);
         // DEC m32 [RIP+disp32] (FF /1 mod=00 rm=101)。FF 0D A7 A8 0C 00 は decl 0xca8a7(%rip).
-        // du -s 0x5a7fe7 対応.
+        // du -s 0x5a7fe7 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0xFF0DA7A80C00, 48), Some(Insn::DecRmRip));
         assert_eq!(decode(0xFF0DA7A80C00, 32), None);
@@ -1726,7 +1724,7 @@ mod tests {
         assert_eq!(decode(0x80BD50FBFFFF20, 48), None);
         // CMP m32,r32 SIB+disp8 no_index (39 mod=01)。
         // Ref: SPEC-X86-INTEL-SDM (v093).
-        // 39 84 24 88 00 00 00: CMP m64, r64 SIB+disp32。true 0x4bed0c 対応.
+        // 39 84 24 88 00 00 00: CMP m64, r64 SIB+disp32。true 0x4bed0c 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0x39842488000000, 56), Some(Insn::CmpM32R32Sibd32));
         assert_eq!(decode(0x39842488000000, 32), None);
@@ -1736,20 +1734,20 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBE7101, 32), Some(Insn::MovsxR32M8Mem8));
         assert_eq!(decode(0x0FBE7101, 24), None);
-        // ADD m16,imm8 SIB mod=00 (66 83 /0)。66 は実行側で剥がす.
+        // ADD m16,imm8 SIB mod=00 (66 83 /0)。66 は実行側で剥がす。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x83045101, 32), Some(Insn::AddM16ImmSib));
         assert_eq!(decode(0x83045101, 24), None);
         // CMP m32,imm8 SIB mod=01 no_index (83 /7 + SIB + disp8 + imm8)。
         // Ref: SPEC-X86-INTEL-SDM (v093).
-        // 83 BC 24 D8 00 00 00 00: CMP m64,imm8 SIB+disp32。true 0x4bed16 対応.
+        // 83 BC 24 D8 00 00 00 00: CMP m64,imm8 SIB+disp32。true 0x4bed16 対応。
         // Ref: SPEC-X86-INTEL-SDM.
         assert_eq!(decode(0x83BC24D800000000, 64), Some(Insn::CmpRmImm8Sibd32));
         assert_eq!(decode(0x83BC24D800000000, 56), None);
         assert_eq!(decode(0x837C241400, 40), Some(Insn::CmpRmImm8Sibd));
         assert_eq!(decode(0x837C241400, 32), None);
-        // CMP m64,imm8 SIB+disp8 indexed (83 /7 + SIB + disp8 + imm8)。48 83 7C C1 F8 00 は REX 剥がし済み.
-        // seq 10 の停止点 0x45bbd8 対応.
+        // CMP m64,imm8 SIB+disp8 indexed (83 /7 + SIB + disp8 + imm8)。48 83 7C C1 F8 00 は REX 剥がし済み。
+        // seq 10 の停止点 0x45bbd8 対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x837CC1F800, 40), Some(Insn::CmpRmImm8Sibd));
         assert_eq!(decode(0x837CC1F800, 32), None);
@@ -1758,27 +1756,27 @@ mod tests {
         assert_eq!(decode(0x0F94850BFBFFFF, 56), Some(Insn::SeteM8Mem32));
         assert_eq!(decode(0x0F940509100000, 56), Some(Insn::SeteM8Rip));
         assert_eq!(decode(0x0F94850BFBFFFF, 48), None);
-        // SETE m8 mod=01 [base+disp8] (0F 94 /r)。grep 0x442245 対応.
+        // SETE m8 mod=01 [base+disp8] (0F 94 /r)。grep 0x442245 対応。
         // 0F 94 45 97 は SETE -0x69(%rbp).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F944597, 32), Some(Insn::SeteM8Mem8));
         assert_eq!(decode(0x0F944597, 24), None);
-        // SETNE m8 mod=10 [base+disp32] (0F 95 /r)。grep 0x43ddc1 対応.
+        // SETNE m8 mod=10 [base+disp32] (0F 95 /r)。grep 0x43ddc1 対応。
         // 0F 95 85 C0 FD FF FF は SETNE -0x240(%rbp).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F9585C0FDFFFF, 56), Some(Insn::SetneM8Mem32));
         assert_eq!(decode(0x0F9585C0FDFFFF, 48), None);
-        // SETLE m8 mod=10 [base+disp32] (0F 9E /r)。grep 0x43e091 対応.
+        // SETLE m8 mod=10 [base+disp32] (0F 9E /r)。grep 0x43e091 対応。
         // 0F 9E 85 73 FD FF FF は SETLE -0x28D(%rbp).
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F9E8573FDFFFF, 56), Some(Insn::SetleM8Mem32));
         assert_eq!(decode(0x0F9E8573FDFFFF, 48), None);
-        // SETNE m8 SIB+disp8 (0F 95 SIB mod=01)。ls -l 0x42a294 対応.
+        // SETNE m8 SIB+disp8 (0F 95 SIB mod=01)。ls -l 0x42a294 対応。
         // 0F 95 44 F0 06 は [RAX+RSI*8+0x06].
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F9544F006, 40), Some(Insn::SetneM8Sibd));
         assert_eq!(decode(0x0F9544F006, 32), None);
-        // SETE m8 SIB+disp8 (0F 94 SIB mod=01)。df 0x5a797e 対応.
+        // SETE m8 SIB+disp8 (0F 94 SIB mod=01)。df 0x5a797e 対応。
         // 0F 94 44 24 1F は SETE [RSP+0x1F] (no_index)。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0F9444241F, 40), Some(Insn::SeteM8Sibd));
@@ -1791,7 +1789,7 @@ mod tests {
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBE13, 24), Some(Insn::MovsxR32M8Memnd));
         assert_eq!(decode(0x0FBE13, 16), None);
-        // MOVSX r32,m8 SIB mod=01 [base+index*scale+disp8] (0F BE)。wc の停止点 0x5b385a に対応.
+        // MOVSX r32,m8 SIB mod=01 [base+index*scale+disp8] (0F BE)。wc の停止点 0x5b385a に対応。
         // Ref: SPEC-X86-INTEL-SDM (v093).
         assert_eq!(decode(0x0FBE7C241B, 40), Some(Insn::MovsxR32M8Sibd));
         assert_eq!(decode(0x0FBE8424FA000000, 64), Some(Insn::MovsxR32M8Sibd32));

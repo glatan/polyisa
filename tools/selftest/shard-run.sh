@@ -1,20 +1,23 @@
 #!/bin/bash
-# 形態B: host でビルドしたテストバイナリをエミュレーション内で分割実行する。
-# memory-aware admission control 付き。
+# ホストでビルドしたテストバイナリをエミュレーション内で並列分割実行する。
+# メモリ使用量に応じた並列数上限（admission control）付き。
 #
-# 使い方: shard-run.sh <outdir> <jobs> [binary-glob ...]
-#   binary-glob: 対象バイナリの glob(既定: target/debug/deps/polyisa_*)
+# 使い方: shard-run.sh <outdir> [jobs]
 # 出力: <outdir>/<binary-name>.log / .rc
 # 集計は compare.py か tools/selftest/summarize.sh で行う。
 set -u
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 
-OUTDIR=${1:?outdir}; JOBS=${2:-4}; shift 2 2>/dev/null || shift 1
+if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
+  echo "使い方: shard-run.sh <outdir> [jobs]" >&2
+  exit 2
+fi
+OUTDIR=$1; JOBS=${2:-4}
 [ -z "$JOBS" ] && JOBS=4
 mkdir -p "$OUTDIR"
 
-# バイナリ stem → crate root の対応表を毎回生成(cargo test は crate root で走る)
+# バイナリ stem → crate root の対応表を毎回生成（cargo test は crate root で走る）
 mkdir -p "$ROOT/.local/selftest"
 cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -c "
 import json,sys
@@ -25,12 +28,12 @@ for p in d['packages']:
         if 'test' in t['kind'] or t['kind']==['lib']:
             out[t['name'].replace('-','_')]=p['manifest_path'].rsplit('/',1)[0]
 json.dump(out,open('$ROOT/.local/selftest/binary-cwd.json','w'))
-" 2>/dev/null || echo '[shard-run] warn: binary-cwd.json の生成に失敗(既存を使う)' 
+" 2>/dev/null || echo '[shard-run] 警告: binary-cwd.json の生成に失敗（既存を使用）' >&2
 CPU='x86:,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+movbe'
 CLI=$ROOT/target/release/polyisa-cli
 
-# 1 プロセスあたりの想定 RSS(GiB)。lazy memory 以降はテストバイナリで
-# 実測 1-2GiB 程度。安全側に 3GiB を見る。
+# 1 プロセスあたりの想定 RSS（GiB）。lazy memory 以降はテストバイナリで
+# 実測 1〜2 GiB 程度。安全側に 3 GiB を見込む。
 RSS_PER_JOB_GIB=${RSS_PER_JOB_GIB:-3}
 TOTAL_MEM_GIB=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
 MAX_JOBS_MEM=$(( TOTAL_MEM_GIB / RSS_PER_JOB_GIB ))
@@ -38,11 +41,11 @@ MAX_JOBS_MEM=$(( TOTAL_MEM_GIB / RSS_PER_JOB_GIB ))
 [ "$JOBS" -lt 1 ] && JOBS=1
 echo "[shard-run] jobs=$JOBS (mem cap $MAX_JOBS_MEM, total ${TOTAL_MEM_GIB}GiB)"
 
-# riscv-tests の artifact を host で事前ビルドする。テストは artifact が
-# あれば emu 内で toolchain を呼ばない(形態B の再定義: B1a)。
+# riscv-tests のアーティファクトをホストで事前ビルドする。テストはアーティファクトが
+# あればエミュレーション内でツールチェーンを呼ばない。
 if [ -x tools/selftest/prebuild-rv-tests.sh ]; then
   tools/selftest/prebuild-rv-tests.sh >/dev/null 2>&1 || \
-    echo "[shard-run] warn: rv-tests prebuild に失敗(テストは従来経路で動く)"
+    echo "[shard-run] 警告: rv-tests の事前ビルドに失敗（テストは通常経路で実行）" >&2
 fi
 
 # バイナリ stem から crate root を引く(cargo test は crate root が cwd)。

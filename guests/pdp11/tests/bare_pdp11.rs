@@ -817,8 +817,8 @@ fn alu_unary_cc_table() {
     }
 }
 
-/// レジスタ間の二重オペランド命令を (insn, src, 旧 dst, CC0) →
-/// （新 dst, CC) で一括検査する。byte 形は下位バイトで演算し
+/// レジスタ間の二重オペランド命令を（insn, src, 旧 dst, CC0）→
+/// （新 dst, CC）で一括検査する。byte 形は下位バイトで演算し
 /// 符号拡張で書き戻す。
 // Ref: SPEC-PDP11-ARCH83（第5章）.
 #[test]

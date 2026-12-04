@@ -10,7 +10,7 @@
 // 本文中の形式図と齟齬がある箇所（l.movhi の K 桁など）は機械語表の
 // 桁配置を採る。
 // Ref: SPEC-OPENRISC-1000 §5（Instruction Set）, Appendix
-// "Instruction set listing"（機械語表）.
+// "Instruction set listing"（機械語表）。
 //
 // 遅延スロットの有無は CPUCFGR[ND] が示す実装選択肢（§16.4）。
 // ND=0 は分岐成立に 1 命令の遅延スロットが伴う。本モデルは機能旗

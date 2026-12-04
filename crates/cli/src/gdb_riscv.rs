@@ -43,20 +43,21 @@ pub fn run_elf_gdb(
     let (mut env, entry) = load_elf_env(path, argv)?;
     env.pc = entry;
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("bind 127.0.0.1:{port}: {e}"))?;
+        .map_err(|e| format!("GDB サーバの待受けに失敗（127.0.0.1:{port}）: {e}"))?;
     // 0 を渡されたときは割り当てられた実ポートを報告する。
     let addr = listener
         .local_addr()
-        .map_err(|e| format!("local_addr: {e}"))?;
+        .map_err(|e| format!("待受けアドレスの取得に失敗: {e}"))?;
     eprintln!(
-        "polyisa: gdb の接続を {addr} で待つ（`target remote :{}`）",
+        "polyisa: gdb の接続を {addr} で待機中（`target remote :{}`）",
         addr.port()
     );
     let mut target = RiscvDebugEnv::new(
         env,
         sel.map_or(polyisa_guest_riscv::DEFAULT_FEATS, |s| s.feats),
     );
-    polyisa_gdbstub::server::serve(&listener, &mut target).map_err(|e| format!("gdb 接続: {e}"))?;
+    polyisa_gdbstub::server::serve(&listener, &mut target)
+        .map_err(|e| format!("gdb 接続エラー: {e}"))?;
     Ok(target.exit_code())
 }
 

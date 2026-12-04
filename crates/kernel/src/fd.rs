@@ -886,7 +886,7 @@ impl Default for FdTable {
 }
 
 impl FdTable {
-    /// ゲスト fd に対応する配列添字。3 未満は範囲外として扱う.
+    /// ゲスト fd に対応する配列添字。3 未満は範囲外として扱う。
     fn index(fd: u32) -> Option<usize> {
         fd.checked_sub(3).map(|i| i as usize)
     }
@@ -1019,7 +1019,7 @@ impl FdTable {
     /// 指定のゲスト fd に置く。足りない分は空きで伸ばし、
     /// もともと入っていたエントリ（あれば）を返す。呼び出し側は
     /// 返されたパイプ端等に応じて待ちの解除を行う（dup2 規約）。
-    /// 3 未満は何もしない.
+    /// 3 未満は何もしない。
     pub fn place(&mut self, fd: u32, target: FdTarget) -> Option<FdEnt> {
         self.place_ent(
             fd,
@@ -1099,21 +1099,21 @@ impl FdTable {
         out
     }
 
-    /// ゲスト fd にホストパスを覚える。3 未満は何もしない.
+    /// ゲスト fd にホストパスを覚える。3 未満は何もしない。
     pub fn remember_path(&mut self, fd: u32, path: String) {
         if let Some(ent) = self.ent_mut(fd) {
             ent.path = Some(path);
         }
     }
 
-    /// ゲスト fd のパスを捨てる。範囲外と 3 未満は何もしない.
+    /// ゲスト fd のパスを捨てる。範囲外と 3 未満は何もしない。
     pub fn forget_path(&mut self, fd: u32) {
         if let Some(ent) = self.ent_mut(fd) {
             ent.path = None;
         }
     }
 
-    /// ゲスト fd に覚えたホストパス.
+    /// ゲスト fd に覚えたホストパス。
     pub fn path_of(&self, fd: u32) -> Option<&str> {
         self.ent(fd).and_then(|e| e.path.as_deref())
     }
@@ -1170,8 +1170,8 @@ impl FdTable {
         true
     }
 
-    /// 開ファイルの複製を持つ表。fork した子の初期状態に使う.
-    /// 複製に失敗した対象は空きスロットとして扱う.
+    /// 開ファイルの複製を持つ表。fork した子の初期状態に使う。
+    /// 複製に失敗した対象は空きスロットとして扱う。
     #[must_use]
     pub fn try_clone(&self) -> Self {
         let pipes = Rc::clone(&self.pipes);

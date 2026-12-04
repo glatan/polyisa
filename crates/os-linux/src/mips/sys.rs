@@ -8,7 +8,7 @@
 //! レジスタで渡る。エラーは a3=1 と v0=errno で返す。
 //! errno は `mips::host_to_mips_errno` で MIPS の値に直す。
 //!
-//! 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! ここではホストのファイルに直接触る。信頼できないゲストバイナリには
 //! 使わないこと。fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3).
@@ -321,7 +321,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(mips::errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1296,7 +1296,7 @@ impl TrapHandler for Linux {
                 let name = abi.name(nr).unwrap_or("?");
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
-                    eprintln!("mips {abi:?}: unimplemented syscall {nr} ({name})");
+                    eprintln!("mips {abi:?}: 未実装の syscall {nr}（{name}）");
                 }
                 set_reg(env, 2, u64::from(mips::errno::ENOSYS));
                 set_reg(env, 7, 1);

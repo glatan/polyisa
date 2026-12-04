@@ -1,7 +1,7 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! WebAssembly 最小の命令単位のテスト。裸実行環境でスタックとトラップを検査する.
-//! 出典は SPEC-WASM-CORE 3.0 (Release 3.0) である.
+//! WebAssembly 最小の命令単位のテスト。裸実行環境でスタックとトラップを検査する。
+//! 出典は SPEC-WASM-CORE 3.0 (Release 3.0) である。
 //! Ref: SPEC-WASM-CORE (3.0).
 
 use polyisa_engine::bare::BareEnv;

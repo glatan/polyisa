@@ -74,10 +74,10 @@ impl crate::TrapHandler for Linux {
         {
             return out;
         }
-        // 未実装は既定で ENOSYS を返して続ける（設計: user-mode.md）。
+        // 未実装は既定で ENOSYS を返して続ける（設計: docs/architecture/os-layer.md）。
         if !self.reported.contains(&nr) {
             self.reported.push(nr);
-            eprintln!("run: unhandled syscall {nr} ({})", name.unwrap_or("?"));
+            eprintln!("rv64: 未実装の syscall {nr}（{}）", name.unwrap_or("?"));
         }
         env.backend
             .set(Gpr(10).state(), (-(crate::ENOSYS as i64)) as u64);

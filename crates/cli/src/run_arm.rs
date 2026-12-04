@@ -337,11 +337,12 @@ fn run_elf_arm_impl(
 ) -> Result<u64, String> {
     use polyisa_mem::{PAGE_SIZE, Perms};
 
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if !matches!(bytes.get(4), Some(1)) {
         return Err("ARM は ELFCLASS32 のみ対応".to_string());
     }
-    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr32(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_ARM=40。Ref: SPEC-AARCH64-ELF（AAELF32）/AAELF32 §4.1。
     const EM_ARM: u16 = 40;
     if ehdr.machine != EM_ARM {
@@ -350,8 +351,8 @@ fn run_elf_arm_impl(
     if !ehdr.little {
         return Err("ARM はリトルエンディアンのみ対応".to_string());
     }
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs32(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     if polyisa_loader::elf::parse_interp(&bytes, &phdrs).is_some() {
         return Err("PT_INTERP のある ARM ELF は未対応（静的のみ）".to_string());
     }
@@ -378,7 +379,7 @@ fn run_elf_arm_impl(
         .unwrap_or(0)
         + main_bias;
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 主像の phdr 表のゲスト内番地（AT_PHDR）。表は先頭の PT_LOAD が覆うのが
     // 普通だが、覆わない最小像は像の直後へ表だけ別置きする。
     // Ref: SPEC-ELF-GABI (Edition 4.1＋2001-04-24 DRAFT).
@@ -451,11 +452,11 @@ fn run_elf_arm_impl(
             stack_pages,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // sp=r13。cpsr/r0–r12/lr は 0 のまま。
     env.backend.set(Gpr(13).state(), sp as u32);
     sys.set_exe_path(path);
@@ -472,13 +473,7 @@ fn run_elf_arm_impl(
         Some(jit) => run_with_growth_jit(&mut env, entry, feats, growth, sys, jit),
         None => run_with_growth(&mut env, entry, feats, growth, sys),
     };
-    match out {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(out)
 }
 
 /// スタックの成長窓。未写像フォルトをこの範囲で埋める。

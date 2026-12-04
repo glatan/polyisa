@@ -1,10 +1,8 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! ISADL からのコード生成。検査済みモデルを受け、Rust の源を文字列で返す。
+//! ISADL からのコード生成。検査済みモデルを受け、Rust ソースコードを文字列で返す。
 //!
-//! 詳しくは [ISA 記述言語](../../../docs/architecture/isadl.md) の「生成物」を見る。
-//! この骨格は線形のデコーダと単純な逆アセンブラを生成する。
-//! 決定木への最適化と `build.rs` への組み込みは後の段階で足す。
+//! 詳しくは [ISA 記述とコード生成](../../../docs/architecture/isadl.md) を参照。
 
 #![forbid(unsafe_code)]
 
@@ -14,8 +12,8 @@ pub use polyisa_isadl::Model;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum GenError {
     Invalid(Vec<polyisa_isadl::ValidationError>),
-    /// デコーダが評価できない `when` の機能旗。128 個を超える旗で
-    /// 符号化を区別しようとしたときに使う。
+    /// デコーダが評価できない `when` の機能フラグ。128 個を超えるフラグで
+    /// 符号化を区別しようとしたとき等に使う。
     UnsupportedWhen(String),
     /// 検査を通っていないモデルに対する生成要求（vex+evex の同居など）。
     Custom(String),
@@ -24,12 +22,23 @@ pub enum GenError {
 impl core::fmt::Display for GenError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Invalid(es) => write!(f, "invalid model ({} errors)", es.len()),
-            Self::UnsupportedWhen(name) => write!(f, "unsupported when flag: {name}"),
+            Self::Invalid(es) => {
+                write!(f, "モデル検査エラー（{} 件）", es.len())?;
+                for e in es.iter().take(5) {
+                    write!(f, "\n  - {e}")?;
+                }
+                if es.len() > 5 {
+                    write!(f, "\n  ... 他 {} 件", es.len() - 5)?;
+                }
+                Ok(())
+            }
+            Self::UnsupportedWhen(name) => write!(f, "未対応の when 条件フラグ: {name}"),
             Self::Custom(msg) => write!(f, "{msg}"),
         }
     }
 }
+
+impl core::error::Error for GenError {}
 
 /// 検査して生成する。検査の違反があれば生成しない。
 pub fn generate(model: &Model) -> Result<Generated, GenError> {
@@ -348,15 +357,15 @@ fn extra_flags(model: &Model) -> Result<Vec<String>, GenError> {
         let mut seen = BTreeSet::new();
         for f in &out {
             if !seen.insert(feat_const(f)) {
-                return Err(GenError::UnsupportedWhen(format!(
-                    "conflicting feature flag names for {f}"
+                return Err(GenError::Custom(format!(
+                    "機能フラグ定数名が衝突している: {f}"
                 )));
             }
         }
     }
     if out.len() > 128 {
         return Err(GenError::UnsupportedWhen(format!(
-            "too many feature flags: {}",
+            "機能フラグ数が上限（128）を超過: {}",
             out.len()
         )));
     }

@@ -110,7 +110,7 @@ pub struct SpawnAgg {
     pub exec_elfload_ns: u64,
 }
 
-/// 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+/// `--root` 未指定時など一部経路ではホストのファイルへ直接アクセスする（GAP-0002）。
 /// ここではホストのファイルに直接触る（裸実行の延長）。パスの隔離はしないので、
 /// 信頼できないゲストバイナリには使わないこと。絶対パスはホストのパスとして開き、
 /// 相対パスはプロセスの作業ディレクトリから開く。1 回の転送は 64 KiB ずつに区切る。
@@ -127,17 +127,17 @@ pub struct Linux {
     thread_name: [u8; 16],
     /// syscall 処理の累積時間（POLYISA_STATS の境界分離）。
     pub syscall_time: std::time::Duration,
-    /// 開いたファイルの表（ゲスト fd 3 以降）。仮想カーネルの fd 管理を使う.
+    /// 開いたファイルの表（ゲスト fd 3 以降）。仮想カーネルの fd 管理を使う。
     /// CLONE_FILES のスレッドグループで Rc 共有する。fork の子は複製を持つ。
     fds: std::rc::Rc<std::cell::RefCell<polyisa_kernel::FdTable>>,
-    /// 標準 fd (0/1/2) の付け替え先。close 後に open した対象が入る.
-    /// uniq のように stdin をファイルに付け替える applet のため.
-    /// ファイル・パイプ端・ソケットなどあらゆる対象を保持する.
+    /// 標準 fd (0/1/2) の付け替え先。close 後に open した対象が入る。
+    /// uniq のように stdin をファイルに付け替える applet のため。
+    /// ファイル・パイプ端・ソケットなどあらゆる対象を保持する。
     std_targets: [Option<polyisa_kernel::FdTarget>; 3],
     /// dup2(0,n) 後。n からの read は stdin_buf、write は EBADF。
-    /// 標準入力は開ファイルを持たないため、付け替え先として覚える.
+    /// 標準入力は開ファイルを持たないため、付け替え先として覚える。
     std_is_stdin: [bool; 3],
-    /// 標準 fd の閉鎖状態。初期 (stdio 接続) は false。close で true になる.
+    /// 標準 fd の閉鎖状態。初期 (stdio 接続) は false。close で true になる。
     std_closed: [bool; 3],
     /// ファイル作成マスク。umask で更新する。初期値は 022.
     umask: u32,
@@ -164,11 +164,11 @@ pub struct Linux {
     /// robust futex リスト先頭。set_robust_list で記録する。
     /// 終了時の書き戻しは未対応のため、値の保持のみ行う。
     robust_head: u64,
-    /// rseq 領域先頭。rseq で記録する。終了時の書き戻しは未対応.
+    /// rseq 領域先頭。rseq で記録する。終了時の書き戻しは未対応。
     rseq_addr: u64,
-    /// ゲスト実行ファイルのホストパス。/proc/self/exe の readlinkat に答える.
+    /// ゲスト実行ファイルのホストパス。/proc/self/exe の readlinkat に答える。
     pub exe_path: String,
-    /// getdents64 で最後まで読んだ fd。次の呼び出しは 0 (EOF) を返す.
+    /// getdents64 で最後まで読んだ fd。次の呼び出しは 0 (EOF) を返す。
     dir_done: Vec<u32>,
     /// getdents64 の続き。fd と、次に返す名前の添字。
     dir_pos: Vec<(u32, usize)>,
@@ -245,7 +245,7 @@ pub struct Linux {
     /// root 設定時は /proc 合成の比較や exe リダイレクトも解決前後で見直す (follow-up)。
     guest_root: String,
     /// MONOTONIC 時計の起点。ゲスト実行ごとに取り直す。fork した子は親と共有する。
-    /// makemime は srand(monotonic_us()) で境界を作るため、起点の共有は出力を揺らす.
+    /// makemime は srand(monotonic_us()) で境界を作るため、起点の共有は出力を揺らす。
     mono_start: Option<std::time::Instant>,
     /// fd 待ちの単調時計起点。初使用で張る。時刻報告（`mono_start`）
     /// とは別系統で、最初の clock_gettime が来る前の待ちにも動く。
@@ -523,7 +523,7 @@ impl Linux {
         fd < 3 && !self.std_closed[fd as usize] && self.std_targets[fd as usize].is_none()
     }
 
-    /// fcntl・dup2 の妥当性。接続中・付け替え中の標準 fd と opened fd が真.
+    /// fcntl・dup2 の妥当性。接続中・付け替え中の標準 fd と opened fd が真。
     fn fd_valid(&self, fd: u32) -> bool {
         self.fd_target(fd).is_some() || (fd < 3 && !self.std_closed[fd as usize])
     }
@@ -848,7 +848,7 @@ impl Linux {
         })
     }
 
-    /// 駐車中と自分の fd 待ちを再評価し、準備の立ったものを
+    /// 駐車中と自分の fd 待ちを再評価し、準備が整ったものを
     /// 実行可能へ戻す。
     fn sweep_fd_waits(&mut self) {
         let now = self.mono_ns();
@@ -1143,7 +1143,7 @@ impl Linux {
         }
     }
 
-    /// 最下位の空き番号を割り当てる。閉じた標準 fd・空きスロットを再利用する.
+    /// 最下位の空き番号を割り当てる。閉じた標準 fd・空きスロットを再利用する。
     fn alloc_fd(&mut self, f: std::fs::File) -> u32 {
         self.alloc_target(polyisa_kernel::FdTarget::File(f))
     }
@@ -1227,7 +1227,7 @@ impl Linux {
         }
     }
 
-    /// fd を閉じる。標準 fd の初回 close も成功させる。閉じたら真.
+    /// fd を閉じる。標準 fd の初回 close も成功させる。閉じたら真。
     fn close_fd(&mut self, fd: u32) -> bool {
         if fd < 3 {
             let i = fd as usize;
@@ -3318,7 +3318,7 @@ fn fd_write_other(
 }
 
 fn sys_close(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 標準 fd の close も成功させる。uniq は stdin を閉じて開き直す.
+    // 標準 fd の close も成功させる。uniq は stdin を閉じて開き直す。
     let fd = get64(env, cx.r_a) as u32;
     Some(if sys.close_fd(fd) {
         set64(env, Gpr(0), 0);
@@ -3511,7 +3511,7 @@ fn writev_opened(
 }
 
 fn sys_writev(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // writev/readv (x86-64: 20/19, x86-32: 146/145)。iovec 配列を辿って転送する.
+    // writev/readv (x86-64: 20/19, x86-32: 146/145)。iovec 配列を辿って転送する。
     // fd 1/2 は標準出力へ、開いたファイルはホストのファイルへ書く。
     let fd = get64(env, cx.r_a) as u32;
     let iov = get64(env, cx.r_b);
@@ -3600,7 +3600,7 @@ fn sys_readv(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    // 付け替えた標準 fd はファイルから読む。真の stdin は空読みのまま.
+    // 付け替えた標準 fd はファイルから読む。真の stdin は空読みのまま。
     // dup2(0,n) で stdin を指す fd も同様。
     let empty_stdin =
         (fd == 0 || (fd < 3 && sys.std_is_stdin[fd as usize])) && sys.std_attached(fd);
@@ -3672,7 +3672,7 @@ fn sys_readv(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
                 break;
             }
         }
-        // 真の stdin は空読みとして次へ進む.
+        // 真の stdin は空読みとして次へ進む。
         if empty_stdin {
             continue;
         }
@@ -3782,7 +3782,7 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    // 拡張しすぎは失敗扱い.
+    // 拡張しすぎは失敗扱い。
     const MAX_MMAP: u64 = 1024 * 1024 * 1024;
     if len > MAX_MMAP {
         set64(env, Gpr(0), cx.neg(ENOMEM));
@@ -4051,7 +4051,7 @@ fn sys_set_tid_address(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Optio
 
 fn sys_set_thread_area(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // set_thread_area(user_desc*)。entry_number=-1 のとき最初の TLS スロット 6 を
-    // 割り当てて書き戻し、base_addr を GS ベースとして記憶する。i386 musl の TLS 初期化.
+    // 割り当てて書き戻し、base_addr を GS ベースとして記憶する。i386 musl の TLS 初期化。
     // Ref: SRC-LINUX (7.3).
     let u = get64(env, cx.r_a);
     let mut desc = [0u8; 8];
@@ -4083,7 +4083,7 @@ fn sys_set_thread_area(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Opti
 }
 
 fn sys_gettid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_gettid(me, env, cx)
 }
@@ -4096,54 +4096,54 @@ fn sys_getpid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_getppid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     let borrowed = sys.procs.borrow();
     crate::x86::sys_getppid(&borrowed, me, env, cx)
 }
 
 fn sys_sysinfo(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_sysinfo(env, cx)
 }
 
 fn sys_reboot(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_reboot(env, cx)
 }
 
 fn sys_init_module(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_init_module(env, cx)
 }
 
 fn sys_delete_module(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_delete_module(env, cx)
 }
 
 fn sys_finit_module(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_finit_module(env, cx)
 }
 
 fn sys_swapon(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_swapon(env, cx)
 }
 
 fn sys_swapoff(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_swapoff(env, cx)
 }
 
 fn sys_pivot_root(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_pivot_root(env, cx)
 }
 
 fn sys_umount2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -4187,37 +4187,37 @@ fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_shmget(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_shmget(env, cx)
 }
 
 fn sys_shmctl(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_shmctl(env, cx)
 }
 
 fn sys_semget(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_semget(env, cx)
 }
 
 fn sys_semctl(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_semctl(env, cx)
 }
 
 fn sys_msgget(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_msgget(env, cx)
 }
 
 fn sys_msgctl(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_msgctl(env, cx)
 }
 
 fn sys_getitimer(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getitimer(env, cx)
 }
 
@@ -4909,7 +4909,7 @@ fn sys_socketcall(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_setxattr(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -4926,12 +4926,12 @@ fn sys_lsetxattr(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_fsetxattr(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_fsetxattr(env, cx)
 }
 
 fn sys_mount(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -4939,7 +4939,7 @@ fn sys_mount(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_sysfs(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_sysfs(env, cx)
 }
 
@@ -5348,62 +5348,62 @@ fn sys_tkill(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_inotify_init1(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_inotify_init1(env, cx)
 }
 
 fn sys_inotify_init(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_inotify_init(env, cx)
 }
 
 fn sys_inotify_add_watch(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_inotify_add_watch(env, cx)
 }
 
 fn sys_adjtimex(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_adjtimex(env, cx)
 }
 
 fn sys_setuid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setuid(env, cx)
 }
 
 fn sys_setgid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setgid(env, cx)
 }
 
 fn sys_setreuid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setreuid(env, cx)
 }
 
 fn sys_setregid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setregid(env, cx)
 }
 
 fn sys_setresuid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setresuid(env, cx)
 }
 
 fn sys_setresgid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setresgid(env, cx)
 }
 
 fn sys_syslog(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_syslog(env, cx)
 }
 
 fn sys_setpgid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     let mut borrowed = sys.procs.borrow_mut();
     crate::x86::sys_setpgid(&mut borrowed, me, env, cx)
@@ -5424,17 +5424,17 @@ fn sys_setsid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_getpriority(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getpriority(env, cx)
 }
 
 fn sys_setpriority(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setpriority(env, cx)
 }
 
 fn sys_personality(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let mut v = sys.personality;
     let r = crate::x86::sys_personality(&mut v, env, cx);
     sys.personality = v;
@@ -5442,7 +5442,7 @@ fn sys_personality(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tr
 }
 
 fn sys_ioprio_set(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // ioprio_set(which, who, ioprio)。実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // ioprio_set(which, who, ioprio)。実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     let mut io = crate::x86::IoPriority {
         prio: sys.ioprio,
@@ -5455,7 +5455,7 @@ fn sys_ioprio_set(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_ioprio_get(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // ioprio_get(which, who)。実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // ioprio_get(which, who)。実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     let io = crate::x86::IoPriority {
         prio: sys.ioprio,
@@ -5465,28 +5465,28 @@ fn sys_ioprio_get(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_fsync(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
+    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側。
     let fd = get64(env, cx.r_a) as u32;
     let valid = sys.fd_valid(fd);
     crate::x86::sys_fsync(valid, env, cx)
 }
 
 fn sys_fdatasync(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
+    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側。
     let fd = get64(env, cx.r_a) as u32;
     let valid = sys.fd_valid(fd);
     crate::x86::sys_fdatasync(valid, env, cx)
 }
 
 fn sys_unshare(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_unshare(env, cx)
 }
 
 fn sys_sched_setaffinity(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_setaffinity(me, env, cx)
 }
@@ -5496,7 +5496,7 @@ fn sys_sched_get_priority_max(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_sched_get_priority_max(env, cx)
 }
 
@@ -5505,36 +5505,36 @@ fn sys_sched_get_priority_min(
     env: &mut BareEnv,
     cx: &SysCtx,
 ) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_sched_get_priority_min(env, cx)
 }
 
 fn sys_sched_getscheduler(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_getscheduler(me, env, cx)
 }
 
 fn sys_sched_setscheduler(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_setscheduler(me, env, cx)
 }
 
 fn sys_sched_setparam(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_setparam(me, env, cx)
 }
 
 fn sys_sched_getparam(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_getparam(me, env, cx)
 }
 
 fn sys_getpgid(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     let borrowed = sys.procs.borrow();
     crate::x86::sys_getpgid(&borrowed, me, env, cx)
@@ -5939,46 +5939,46 @@ fn sys_kill(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 }
 
 fn sys_uname(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_uname(env, cx)
 }
 
 fn sys_getuid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getuid(env, cx)
 }
 
 fn sys_geteuid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_geteuid(env, cx)
 }
 
 fn sys_getgid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getgid(env, cx)
 }
 
 fn sys_getegid(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getegid(env, cx)
 }
 
 fn sys_getcwd(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let cwd = sys.cwd.clone();
     crate::x86::sys_getcwd(&cwd, env, cx)
 }
 
 fn sys_chdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     crate::x86::sys_chdir(&root, &mut sys.cwd, env, cx)
 }
 
 fn sys_fchdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let mut cwd = sys.cwd.clone();
     let r = crate::x86::sys_fchdir(&sys.fds.borrow_mut(), &sys.std_paths, &mut cwd, env, cx);
     sys.cwd = cwd;
@@ -5986,17 +5986,17 @@ fn sys_fchdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_setgroups(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_setgroups(env, cx)
 }
 
 fn sys_chroot(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_chroot(env, cx)
 }
 
 fn sys_getdents64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getdents64(
         &sys.fds.borrow_mut(),
         &sys.std_paths,
@@ -6008,7 +6008,7 @@ fn sys_getdents64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_fstat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let fd = get64(env, cx.r_a) as u32;
     let std = if fd < 3 {
         match sys.std_targets[fd as usize].as_ref() {
@@ -6022,7 +6022,7 @@ fn sys_fstat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_stat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -6031,7 +6031,7 @@ fn sys_stat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 }
 
 fn sys_lstat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -6040,7 +6040,7 @@ fn sys_lstat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_newfstatat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     // AT_FDCWD+絶対パスは従来の正規経路。AT_EMPTY_PATH と dirfd 相対は
     // statx と同じく fd 由来の解決が要るのでここで引き当てる。
     // fts 系の実プログラムは dirfd 相対で stat する。
@@ -6183,8 +6183,8 @@ fn sys_statx(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_sendfile(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // sendfile(out_fd, in_fd, offset, count)。offset==NULL のみ受け付ける.
-    // in_fd から読んで out_fd (1/2) へ書き、転送バイト数を返す.
+    // sendfile(out_fd, in_fd, offset, count)。offset==NULL のみ受け付ける。
+    // in_fd から読んで out_fd (1/2) へ書き、転送バイト数を返す。
     // Ref: SRC-LINUX (7.3).
     let out_fd = get64(env, cx.r_a) as u32;
     let in_fd = get64(env, cx.r_b) as u32;
@@ -6306,8 +6306,8 @@ fn sys_sendfile(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 }
 
 fn sys_lseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    // 標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
+    // 標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う。
     let fd = get64(env, cx.r_a) as u32;
     // パイプ端は fd 番号に関わらず ESPIPE。fd<3 にパイプが付くと
     // File でないので実体側は EBADF に落ちていた（busybox head が
@@ -6458,7 +6458,7 @@ fn sys_pwrite64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 }
 
 fn sys_llseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // _llseek。標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う.
+    // _llseek。標準 fd かは cx.r_a（第1引数の fd）で判定する。実体側と同じ番号を使う。
     let fd = get64(env, cx.r_a) as u32;
     let std = if fd < 3 {
         match sys.std_targets[fd as usize].as_mut() {
@@ -6472,7 +6472,7 @@ fn sys_llseek(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_ftruncate(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     // 標準 fd かは実体と同じ番号（cx.r_a）で判定する。
     let fd = get64(env, cx.r_a) as u32;
     let std = if fd < 3 {
@@ -6487,7 +6487,7 @@ fn sys_ftruncate(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_fallocate(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     // 標準 fd かは実体と同じ番号（cx.r_a）で判定する。
     let fd = get64(env, cx.r_a) as u32;
     let std = if fd < 3 {
@@ -6502,7 +6502,7 @@ fn sys_fallocate(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_getgroups(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getgroups(env, cx)
 }
 
@@ -6517,7 +6517,7 @@ fn sys_fstatat64(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_mprotect(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_mprotect(env, cx)
 }
 
@@ -6713,7 +6713,7 @@ fn sys_munmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         }
         sys.shared_maps = kept;
     }
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_munmap(env, cx)
 }
 
@@ -7171,7 +7171,7 @@ fn sys_tgkill(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_set_robust_list(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let mut v = sys.robust_head;
     let r = crate::x86::sys_set_robust_list(&mut v, env, cx);
     sys.robust_head = v;
@@ -7179,7 +7179,7 @@ fn sys_set_robust_list(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Optio
 }
 
 fn sys_rseq(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let mut v = sys.rseq_addr;
     let r = crate::x86::sys_rseq(&mut v, env, cx);
     sys.rseq_addr = v;
@@ -7187,17 +7187,17 @@ fn sys_rseq(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 }
 
 fn sys_getrandom(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getrandom(env, cx)
 }
 
 fn sys_prlimit64(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_prlimit64(env, cx)
 }
 
 fn sys_time(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_time(env, cx)
 }
 
@@ -7283,7 +7283,7 @@ fn sys_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     if let Some(out) = sys_if_ioctl(sys, env, cx, req) {
         return Some(out);
     }
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_ioctl(env, cx)
 }
 
@@ -7501,7 +7501,7 @@ fn sys_if_ioctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx, req: u32) -> Op
                 return Some(efault(env));
             }
             // 仮想デバイスの改名。VM 内の root として成功する。
-            // 使用中发现はないので up/down の制約は入れない。
+            // 使用中チェックは不要なため up/down の制約は入れない。
             sys.netifs.borrow_mut().as_mut().unwrap()[pos].name = newname;
         }
         _ => return None,
@@ -7647,7 +7647,7 @@ fn nanosleep_impl(
 
 /// `/proc/self/status` の `Cpus_allowed` を、CPU 0 が最下位ビットのバイト列にする。
 fn sys_sched_getaffinity(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let me = sys.ensure_self().0;
     crate::x86::sys_sched_getaffinity(me, env, cx)
 }
@@ -7932,17 +7932,17 @@ fn sys_madvise(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 }
 
 fn sys_getcpu(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_getcpu(env, cx)
 }
 
 fn sys_clock_gettime(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_clock_gettime(&mut sys.mono_start, env, cx)
 }
 
 fn sys_readlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -7959,7 +7959,7 @@ fn sys_readlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Tra
 }
 
 fn sys_readlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -7976,7 +7976,7 @@ fn sys_readlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 }
 
 fn sys_arch_prctl(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // FS ベースは CPU 状態に置く。実体は `os-linux` にある.
+    // FS ベースは CPU 状態に置く。実体は `os-linux` にある。
     crate::x86::sys_arch_prctl(env, cx)
 }
 
@@ -8021,7 +8021,7 @@ fn sys_prctl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 
 fn sys_dup(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // dup(oldfd)。開ファイルは try_clone して最下位空きに置く (freopen 対応)。
-    // 真の 1/2 (ファイルなし) は旧来通り oldfd を返す.
+    // 真の 1/2 (ファイルなし) は旧来通り oldfd を返す。
     let oldfd = get64(env, cx.r_a) as u32;
     if !sys.fd_valid(oldfd) {
         set64(env, Gpr(0), cx.neg(EBADF));
@@ -8044,11 +8044,11 @@ fn sys_dup(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcom
 }
 
 fn sys_dup2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // dup2(oldfd, newfd)。1/2 同士の複製は newfd を返して継続する.
-    // --list の dup2(1,2) は出力先の付け替えだが、試作では写像せず継続する.
+    // dup2(oldfd, newfd)。1/2 同士の複製は newfd を返して継続する。
+    // --list の dup2(1,2) は出力先の付け替えだが、試作では写像せず継続する。
     let oldfd = get64(env, cx.r_a) as u32;
     let newfd = get64(env, cx.r_b) as u32;
-    // 閉じた標準 fd は不正。接続中・付け替え中と opened fd が真.
+    // 閉じた標準 fd は不正。接続中・付け替え中と opened fd が真。
     let valid = |fd: u32| sys.fd_valid(fd);
     if !valid(oldfd) || newfd > 1024 {
         set64(env, Gpr(0), cx.neg(EBADF));
@@ -8099,7 +8099,7 @@ fn sys_dup2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 }
 
 fn sys_dup3(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // dup3(oldfd, newfd, flags)。hexdump の libbb 準備で使う.
+    // dup3(oldfd, newfd, flags)。hexdump の libbb 準備で使う。
     // flags は O_CLOEXEC のみ。oldfd==newfd は EINVAL.
     let oldfd = get64(env, cx.r_a) as u32;
     let newfd = get64(env, cx.r_b) as u32;
@@ -8143,7 +8143,7 @@ fn sys_dup3(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 }
 
 fn sys_mkdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8151,7 +8151,7 @@ fn sys_mkdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_mknod(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8160,7 +8160,7 @@ fn sys_mknod(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_mknodat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8177,7 +8177,7 @@ fn sys_mknodat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
 }
 
 fn sys_mkdirat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8185,7 +8185,7 @@ fn sys_mkdirat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
 }
 
 fn sys_rename(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8193,12 +8193,12 @@ fn sys_rename(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_sync(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_sync(env, cx)
 }
 
 fn sys_link(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8207,10 +8207,8 @@ fn sys_link(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
 
 fn sys_symlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // symlink(oldpath, newpath)。`ln -s` で使う。
-    // 可搬 API がないため実体はクリエート host の helper に置く。
-    // host 依存は cli のみに限る設計（workspace.md「依存規則」）のため、
-    // 解決済みでも os-linux へは移さずここに残す。
-    // 作成先だけ解決し、指し先は verbatim に保つ。
+    // 標準ライブラリに可搬 API がないため、実体は `polyisa-host` の補助関数を呼ぶ。
+    // 作成先パスのみゲストルート解決し、リンク先文字列はそのまま保持する。
     let old_addr = get64(env, cx.r_a);
     let new_addr = get64(env, cx.r_b);
     let old_path = match guest_c_string(env, old_addr) {
@@ -8296,7 +8294,7 @@ fn sys_symlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_rmdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8304,7 +8302,7 @@ fn sys_rmdir(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
 }
 
 fn sys_unlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8312,7 +8310,7 @@ fn sys_unlink(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_unlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8320,7 +8318,7 @@ fn sys_unlinkat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapO
 }
 
 fn sys_access(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8328,7 +8326,7 @@ fn sys_access(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
 }
 
 fn sys_faccessat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8336,7 +8334,7 @@ fn sys_faccessat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_utimensat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     sys.ensure_cwd();
     let root = sys.guest_root.clone();
     let cwd = sys.cwd.clone();
@@ -8344,37 +8342,37 @@ fn sys_utimensat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
 }
 
 fn sys_chmod(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_chmod(env, cx)
 }
 
 fn sys_fchmod(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_fchmod(env, cx)
 }
 
 fn sys_fchmodat(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_fchmodat(env, cx)
 }
 
 fn sys_chown(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_chown(env, cx)
 }
 
 fn sys_lchown(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_lchown(env, cx)
 }
 
 fn sys_fchown(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_fchown(env, cx)
 }
 
 fn sys_umask(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     let mut v = sys.umask;
     let r = crate::x86::sys_umask(&mut v, env, cx);
     sys.umask = v;
@@ -8458,8 +8456,8 @@ fn sys_fcntl(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
     if matches!(cmd, F_GETLK | F_SETLK | F_SETLKW) {
         return sys_fcntl_lock(sys, env, cx, cmd, arg, fd);
     }
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
-    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
+    // 有効性判定は状態を束ねる cli 側、実処理は os-linux 側。
     let valid = sys.fd_valid(fd);
     crate::x86::sys_fcntl(valid, env, cx)
 }
@@ -8621,7 +8619,7 @@ fn sys_fcntl_lock(
 }
 
 fn sys_brk(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層.
+    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
     crate::x86::sys_brk(&mut sys.heap_end, env, cx)
 }
 
@@ -9629,7 +9627,7 @@ impl Linux {
             crate::GuestAbi::X86_32Linux
         };
         // dirfd の AT_FDCWD：x86-32 は 32ビット、x86-64 は 64ビットの -100。
-        // 32ビット mov で設定された場合 (RDI=0xffffff9c) も受け付けるため下位32で比較する.
+        // 32ビット mov で設定された場合 (RDI=0xffffff9c) も受け付けるため下位32で比較する。
         let at_fdcwd: u64 = if self.is64 {
             0xffff_ffff_ffff_ff9c
         } else {
@@ -9693,10 +9691,10 @@ impl Linux {
             }
             return out;
         }
-        // 未実装は既定で ENOSYS を返して続ける（設計: user-mode.md）。
+        // 未実装は既定で ENOSYS を返して続ける（設計: docs/architecture/os-layer.md）。
         if !self.reported.contains(&nr) {
             self.reported.push(nr);
-            eprintln!("run: unhandled syscall {nr} ({})", name.unwrap_or("?"));
+            eprintln!("x86: 未実装の syscall {nr}（{}）", name.unwrap_or("?"));
         }
         set64(env, Gpr(0), cx.neg(crate::ENOSYS));
         TrapOutcome::Handled
@@ -10281,8 +10279,8 @@ mod tests {
 
     #[test]
     fn openat_creat_wronly_write_roundtrip() {
-        // truncate/cp/split の前段: O_WRONLY|O_CREAT|O_TRUNC で作り、write して read で戻る.
-        // O_EXCL 付きの既存作成は EEXIST(17)。旧実装は書込み系 flags を EINVAL で拒否した.
+        // truncate/cp/split の前段: O_WRONLY|O_CREAT|O_TRUNC で作り、write して read で戻る。
+        // O_EXCL 付きの既存作成は EEXIST(17)。旧実装は書込み系 flags を EINVAL で拒否した。
         let dir = std::env::temp_dir().join(format!("polyisa-unit-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
@@ -10529,8 +10527,8 @@ mod tests {
 
     #[test]
     fn stdin_close_open_read_serves_file() {
-        // uniq の stdin 付け替え回帰: close(0) -> 0、open -> 0、read(0) で内容が読める.
-        // 旧実装は close(0) で EBADF、read(0) で空読み 0 を返した.
+        // uniq の stdin 付け替え回帰: close(0) -> 0、open -> 0、read(0) で内容が読める。
+        // 旧実装は close(0) で EBADF、read(0) で空読み 0 を返した。
         let path = std::env::temp_dir().join(format!("polyisa-unit-stdin-{}", std::process::id()));
         std::fs::write(&path, b"abcdef").unwrap();
         let path_s = path.to_string_lossy().into_owned();
@@ -10603,7 +10601,7 @@ mod tests {
     #[test]
     fn open_reuses_freed_slot() {
         // 最下位の空き番号を再利用する: open -> 3、close(3) -> 0、open -> 3.
-        // 旧実装は常に末尾へ積み、2回目は 4 を返した.
+        // 旧実装は常に末尾へ積み、2回目は 4 を返した。
         let path = std::env::temp_dir().join(format!("polyisa-unit-reuse-{}", std::process::id()));
         std::fs::write(&path, b"abcdef").unwrap();
         let path_s = path.to_string_lossy().into_owned();
@@ -13466,7 +13464,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(back[n - 1], 0);
-        // ERANGE: サイズ不足.
+        // ERANGE: サイズ不足。
         set64(&mut env, Gpr(0), abi::GETCWD);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 1);
@@ -14391,7 +14389,7 @@ mod tests {
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
-        // fcntl(1, F_GETFL) は 0 を返して継続する。printf の stdout 設定で使う.
+        // fcntl(1, F_GETFL) は 0 を返して継続する。printf の stdout 設定で使う。
         set64(&mut env, Gpr(0), abi::FCNTL);
         set64(&mut env, Gpr(7), 1);
         set64(&mut env, Gpr(6), 3);
@@ -14911,7 +14909,7 @@ mod tests {
             .mem
             .write(VirtAddr(0x100 + path.len() as u64), &[0])
             .unwrap();
-        // mkdir(path) は 0 を返す.
+        // mkdir(path) は 0 を返す。
         set64(&mut env, Gpr(0), abi::MKDIR);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0o777);
@@ -14924,7 +14922,7 @@ mod tests {
         set64(&mut env, Gpr(6), 0o777);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(17));
-        // rmdir(path) は 0 を返す.
+        // rmdir(path) は 0 を返す。
         set64(&mut env, Gpr(0), abi::RMDIR);
         set64(&mut env, Gpr(7), 0x100);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
@@ -14968,7 +14966,7 @@ mod tests {
 
     #[test]
     fn umask_roundtrip() {
-        // umask(mask) は旧マスクを返して更新する。mkdir -p の保存・復元で使う.
+        // umask(mask) は旧マスクを返して更新する。mkdir -p の保存・復元で使う。
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
@@ -14987,7 +14985,7 @@ mod tests {
 
     #[test]
     fn ftruncate_roundtrip() {
-        // ftruncate(fd, len) は長さを変えて 0 を返す。truncate -s で使う.
+        // ftruncate(fd, len) は長さを変えて 0 を返す。truncate -s で使う。
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
@@ -15051,7 +15049,7 @@ mod tests {
 
     #[test]
     fn neg_errno_sign_extends() {
-        // 負 errno は符号拡張する。x86-64 の誤り (+errno) を回帰で防ぐ.
+        // 負 errno は符号拡張する。x86-64 の誤り (+errno) を回帰で防ぐ。
         assert_eq!(neg_errno(22), 0xFFFF_FFEAu32);
         assert_eq!(neg_errno64(22), 0xFFFF_FFFF_FFFF_FFEAu64);
         assert_eq!(neg_errno64(0), 0);
@@ -15059,7 +15057,7 @@ mod tests {
 
     #[test]
     fn rename_roundtrip() {
-        // rename(old, new) は移動して 0 を返す。mv で使う.
+        // rename(old, new) は移動して 0 を返す。mv で使う。
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
@@ -15083,7 +15081,7 @@ mod tests {
             .mem
             .write(VirtAddr(0x200 + new.len() as u64), &[0])
             .unwrap();
-        // rename(old, new) -> 0、old は消えて new ができる.
+        // rename(old, new) -> 0、old は消えて new ができる。
         set64(&mut env, Gpr(0), abi::RENAME);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0x200);
@@ -15111,8 +15109,8 @@ mod tests {
 
     #[test]
     fn symlink_roundtrip() {
-        // symlink(old, new) はリンクを作って 0 を返す。`ln -s` で使う.
-        // 実体は host helper のためここでは番号経路と結果の写像を確かめる.
+        // symlink(old, new) はリンクを作って 0 を返す。`ln -s` で使う。
+        // 実体は host helper のためここでは番号経路と結果の写像を確かめる。
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();
         let mut env = bare();
@@ -15135,7 +15133,7 @@ mod tests {
             .mem
             .write(VirtAddr(0x200 + new.len() as u64), &[0])
             .unwrap();
-        // symlink(old, new) -> 0、new は old へのリンク.
+        // symlink(old, new) -> 0、new は old へのリンク。
         set64(&mut env, Gpr(0), abi::SYMLINK);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0x200);
@@ -15252,13 +15250,13 @@ mod tests {
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
         assert!(std::fs::metadata(&path).is_ok());
-        // access(path) は 0 を返す.
+        // access(path) は 0 を返す。
         set64(&mut env, Gpr(0), abi::ACCESS);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // unlink(path) は 0 を返す.
+        // unlink(path) は 0 を返す。
         set64(&mut env, Gpr(0), abi::UNLINK);
         set64(&mut env, Gpr(7), 0x100);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
@@ -15282,13 +15280,13 @@ mod tests {
         set64(&mut env, Gpr(6), 2);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 2);
-        // chmod/fchmodat は無視して 0 を返す.
+        // chmod/fchmodat は無視して 0 を返す。
         set64(&mut env, Gpr(0), abi::CHMOD);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0o755);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // fchown は無視して 0 を返す。dos2unix の所有者の戻し.
+        // fchown は無視して 0 を返す。dos2unix の所有者の戻し。
         set64(&mut env, Gpr(0), abi::FCHOWN);
         set64(&mut env, Gpr(7), 1);
         set64(&mut env, Gpr(6), u64::MAX);
@@ -15327,7 +15325,7 @@ mod tests {
 
     #[test]
     fn dup2_opened_fd_onto_stdin_serves_file() {
-        // freopen 相当の付け替え回帰: open -> fd 3、close(0)、dup2(3, 0) -> 0、read(0) で読める.
+        // freopen 相当の付け替え回帰: open -> fd 3、close(0)、dup2(3, 0) -> 0、read(0) で読める。
         // hexdump の Bad file descriptor 対応。旧実装は opened fd の dup2 で EBADF.
         use crate::x86_64 as abi;
         let path = std::env::temp_dir().join(format!("polyisa-unit-dup2-{}", std::process::id()));
@@ -15371,8 +15369,8 @@ mod tests {
 
     #[test]
     fn write_to_remapped_stdout_serves_file() {
-        // split の出力 pattern: open(WRONLY|CREAT) -> fd、dup2(fd, 1)、write(1) で書ける.
-        // 旧実装は付け替え後もホスト stdout に書いたため出力が空になった.
+        // split の出力 pattern: open(WRONLY|CREAT) -> fd、dup2(fd, 1)、write(1) で書ける。
+        // 旧実装は付け替え後もホスト stdout に書いたため出力が空になった。
         use crate::x86_64 as abi;
         let dir = std::env::temp_dir().join(format!("polyisa-unit-wstdout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -16875,7 +16873,7 @@ mod tests {
     }
     #[test]
     fn unimplemented_syscall_returns_enosys_and_continues() {
-        // 未知番号は一度だけ報告し、ENOSYS を返して実行を続ける（user-mode.md）。
+        // 未知番号は一度だけ報告し、ENOSYS を返して実行を続ける（docs/architecture/os-layer.md）。
         let mut sys = Linux::x86_64();
         let mut env = bare();
         set64(&mut env, Gpr(0), 9999);

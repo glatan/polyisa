@@ -14,7 +14,7 @@
 //! 見える %o0–%o5・%g1 の物理位置は CWP と `nwindows`・
 //! `word64` パラメータから sem と同じ式で求める。
 //!
-//! 試作の合意事項：仮想カーネル・VFS・ゲストルートの適用は後の段階である。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! ここではホストのファイルに直接触る。信頼できないゲストバイナリには
 //! 使わないこと。fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3), SPEC-SPARC-V8 (Version 8), SPEC-SPARC-V9.
@@ -266,7 +266,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(sparc::errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。0/1/2 と FdTable の両方を見る。
+    /// 読み出し用に開いている fd の実体を返す。0/1/2 と FdTable の両方を見る。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1692,7 +1692,7 @@ impl Linux {
                 let name = sparc::name(nr).unwrap_or("?");
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
-                    eprintln!("sparc: unimplemented syscall {nr} ({name})");
+                    eprintln!("sparc: 未実装の syscall {nr}（{name}）");
                 }
                 set_carry(env, true);
                 set_reg(env, 8, u64::from(sparc::errno::ENOSYS));

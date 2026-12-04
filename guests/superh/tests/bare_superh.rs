@@ -637,7 +637,7 @@ fn exec_fmov_pair_xd_bank() {
     // FR=0 のとき奇数フィールドは XF バンクを読み書きし、
     // FR=1 では FR/XF が入れ替わる。DRm→XDn のクロスバンク対転送も
     // 単一の fmov で起きる。Ref: SPEC-SUPERH-SH4A §10.3（load_quad
-    // の XD[n>>1]）.
+    // の XD[n>>1]）。
     let mut env = bare();
     env.map_rw(0x2000, 1).unwrap();
     store32(&mut env, 0x2000, 0x1111_1111, Endian::Le);

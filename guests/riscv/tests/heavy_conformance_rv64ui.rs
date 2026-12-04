@@ -9,7 +9,7 @@
 //!
 //! 使う外部ツールは台帳 TOOL-LLVM（clang）と rust-lld
 //! （Rust 配布物、用途X・確認済み）。テストデータは台帳 TEST-RISCV-TESTS
-//! （用途T・確認済み、リポジトリに含めない）.
+//! （用途T・確認済み、リポジトリに含めない）。
 //!
 //! `fence_i` の自己書き換えは、PMP のない M モードの写像（全 LOAD に R+W+X）で通る。
 //! `ma_data` の非整列アクセスは、非整列を許す実装（`DATA_READ`/`DATA_WRITE` の `Unaligned`。不可分操作は整列要求のまま）で通る。

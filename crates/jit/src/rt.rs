@@ -26,6 +26,7 @@ use crate::ctx::{RtCtx, write_exc};
 ///
 /// SAFETY: `RtCtx::backend` は実行中の `InterpBackend` を指す。
 unsafe fn b<'a>(ctx: *mut RtCtx) -> &'a mut InterpBackend {
+    // SAFETY: 呼び出し元が ctx の有効性と RtCtx::backend が実行中の InterpBackend を指すこと、および排他アクセスを保証する。
     unsafe { &mut *((*ctx).backend as *mut InterpBackend) }
 }
 
@@ -223,6 +224,7 @@ fn code_write(ctx: *mut RtCtx, addr: u64) {
     // SAFETY: ctx は実行中の RtCtx。
     let b = unsafe { b(ctx) };
     if b.mem.may_contain_code(VirtAddr(addr)) {
+        // SAFETY: ctx は実行中の有効な RtCtx を指し、b の借用先とは重ならない。
         unsafe { (*ctx).invalidate = 1 };
     }
 }
@@ -233,6 +235,7 @@ macro_rules! rt {
     ($name:ident($c:ident, $b:ident, $($arg:ident : $ty:ty),* $(,)?) -> u64, $body:expr) => {
         pub unsafe extern "sysv64" fn $name($c: *mut RtCtx $(, $arg: $ty)*) -> u64 {
             crate::rtcount::rt_count(stringify!($name));
+            // SAFETY: 呼び出し元（生成コード）が $c と backend の有効性および排他アクセスを保証する。
             let $b = unsafe { b($c) };
             $body
         }
@@ -244,6 +247,7 @@ rt!(
     {
         match exec::load_w(b, wid(w), addr, unpack_access(acc)) {
             Ok(v) => {
+                // SAFETY: out は生成コードのフレーム内にある 16 バイト整列済み書き込み可能スロットを指す。
                 unsafe { *out = v };
                 0
             }
@@ -257,6 +261,7 @@ rt!(
     {
         crate::rtcount::rt_store_w_count(w);
         code_write(ctx, addr);
+        // SAFETY: v は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
         match exec::store_w(b, wid(w), addr, unsafe { *v }, unpack_access(acc)) {
             Ok(()) => 0,
             Err(c) => fault(ctx, c),
@@ -276,9 +281,11 @@ rt!(
     rt_cmpx(ctx, b, addr: u64, w: u64, acc: u64, io: *mut u128) -> u64,
     {
         code_write(ctx, addr);
+        // SAFETY: io は生成コードのスクラッチ領域にある連続 3 個の 16 バイト整列済み u128 スロットを指す。
         let (old, new) = unsafe { (*io, *io.add(1)) };
         match exec::cmpx_w(b, wid(w), addr, old, new, unpack_access(acc)) {
             Ok(v) => {
+                // SAFETY: io.add(2) は生成コードのスクラッチ領域内の 3 番目の書き込み可能 u128 スロットを指す。
                 unsafe { *io.add(2) = v };
                 0
             }
@@ -292,6 +299,7 @@ rt!(
     {
         match exec::ldres_w(b, wid(w), addr, unpack_access(acc)) {
             Ok(v) => {
+                // SAFETY: out は生成コードのフレーム内にある 16 バイト整列済み書き込み可能スロットを指す。
                 unsafe { *out = v };
                 0
             }
@@ -305,8 +313,10 @@ rt!(
     rt_stcond(ctx, b, addr: u64, w: u64, acc: u64, v: *const u128, ok: *mut u128) -> u64,
     {
         code_write(ctx, addr);
+        // SAFETY: v は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
         match exec::stcond_w(b, wid(w), addr, unsafe { *v }, unpack_access(acc)) {
             Ok(v) => {
+                // SAFETY: ok は生成コードのフレーム内にある 16 バイト整列済み書き込み可能スロットを指す。
                 unsafe { *ok = u128::from(v) };
                 0
             }
@@ -350,6 +360,7 @@ rt!(
             ];
             crate::rtcount::rt_count(NAMES[(op as usize) % 24]);
         }
+        // SAFETY: a・b2・out は生成コードのフレーム内にある 16 バイト整列済みスロットを指し、out は書き込み可能。
         unsafe { *out = exec::alu(bb, bin_op(op), wid(w), *a, *b2) };
         0
     }
@@ -358,6 +369,7 @@ rt!(
 rt!(
     rt_una(_ctx, bb, op: u64, w: u64, a: *const u128, out: *mut u128) -> u64,
     {
+        // SAFETY: a・out は生成コードのフレーム内にある 16 バイト整列済みスロットを指し、out は書き込み可能。
         unsafe { *out = exec::una(bb, un_op(op), wid(w), *a) };
         0
     }
@@ -375,6 +387,7 @@ rt!(
     ) -> u64,
     {
         let _ = TriOp::Fmadd;
+        // SAFETY: a・b2・c・out は生成コードのフレーム内にある 16 バイト整列済みスロットを指し、out は書き込み可能。
         unsafe { *out = exec::fma(bb, wid(w), *a, *b2, *c) };
         0
     }
@@ -384,7 +397,9 @@ rt!(
 rt!(
     rt_adc(_ctx, bb, w: u64, a: *const u128, b2: *const u128, c: u64, out: *mut u128) -> u64,
     {
+        // SAFETY: a・b2 は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
         let (r, ca, ov) = exec::adc(bb, wid(w), unsafe { *a }, unsafe { *b2 }, u128::from(c));
+        // SAFETY: out は生成コードのスクラッチ領域にある連続 3 個の 16 バイト整列済み書き込み可能 u128 スロットを指す。
         unsafe {
             *out = r;
             *out.add(1) = u128::from(ca);
@@ -401,7 +416,9 @@ rt!(
             bb,
             fcmp_op(op),
             wid(w),
+            // SAFETY: a は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
             unsafe { *a },
+            // SAFETY: b2 は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
             unsafe { *b2 },
         ))
     }
@@ -417,6 +434,7 @@ rt!(
             (of >> 16) & 0xff,
             ((of >> 24) & 0xff) as u8,
         );
+        // SAFETY: a・out は生成コードのフレーム内にある 16 バイト整列済みスロットを指し、out は書き込み可能。
         unsafe { *out = exec::cvt_w(bb, cvt_op(op), wid(from), wid(to), *a, rm) };
         0
     }
@@ -426,6 +444,7 @@ rt!(
 rt!(
     rt_get_ix(_ctx, bb, base: u64, stride: u64, ix: u64, w: u64, out: *mut u128) -> u64,
     {
+        // SAFETY: out は生成コードのフレーム内にある 16 バイト整列済み書き込み可能スロットを指す。
         unsafe { *out = exec::get_ix(bb, base as u32, stride as u32, ix as u32, wid(w)) };
         0
     }
@@ -439,6 +458,7 @@ rt!(
             base as u32,
             stride as u32,
             ix as u32,
+            // SAFETY: v は生成コードのフレーム内にある 16 バイト整列済み有効スロットを指す。
             unsafe { *v },
             wid(w),
         );

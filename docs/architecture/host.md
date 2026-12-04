@@ -5,7 +5,7 @@
 ## ホスト依存の隔離規則
 
 - **標準ライブラリの優先**：メモリ確保、ファイル操作、ソケット基礎、スレッド、時刻、端末判定（`std::io::IsTerminal`）は標準ライブラリを使う。
-- **`cfg` と `std::os::*` の制限**：`crates/` 内でホスト OS やホストアーキテクチャを分岐する `cfg(target_*)` および `std::os::unix` 等の OS 固有モジュールを使えるのは、`host` と `jit`（ホストバックエンド）および `os-linux` の Unix 専用ソケット変換経路に限る。この規則は `task check`（`devtool` の `check_cfg_rules`）で機械検査する。
+- **`cfg` と `std::os::*` の制限**：`crates/` 内でホスト OS やホストアーキテクチャを分岐する `cfg(target_*)` および `std::os::*` の使用は、`host` と `jit`（ホストバックエンド）に限る。この規則は `task check`（`devtool` の `check_cfg_rules`）で機械検査する。なお、`os-linux` の Unix 向け経路で使っている `#[cfg(unix)]` は機械検査の対象外である。
 - **エンディアンとポインタ幅の非依存**：ゲストメモリの多バイト値は常に `from_le_bytes`/`from_be_bytes` で変換し、ゲストアドレスは `u64` で保持する（ホスト添字への `usize` 変換時のみ検査付きで変換する）。
 
 ## `host` クレートが提供する機能
@@ -13,8 +13,8 @@
 | モジュール・機能 | 用途 | 実装方式 |
 |---|---|---|
 | `host::exec_mem` | JIT 用の実行可能メモリ（W^X 切替・共有 arena） | Unix で `mmap` / `mprotect` / `munmap` の FFI 宣言。Linux では `memfd` の RX/RW 二重写像による bump arena |
-| `host::sock` | ホストソケット操作（`socket`・`bind`・`connect`・`listen`・`accept4`・`send`/`recv`・`getsockopt`/`setsockopt`・`fcntl` 非阻止・`poll`・`socketpair`） | Unix で C ライブラリの `extern "C"` FFI を `SockFd` で安全な型に包む |
-| `host` 本体（`lib.rs`） | `symlink`・`utimensat`・端末属性・メタデータ補助など `std` に欠ける Unix 補助 | 自前 FFI 宣言または `std::os::unix` 補助を安全な関数で公開 |
+| `host::sock` | ホストソケット操作（`socket`・`bind`・`connect`・`listen`・`accept4`・`send`/`recv`・`getsockopt`/`setsockopt`・`fcntl`（ノンブロッキング設定）・`poll`・`socketpair`） | Unix で C ライブラリの `extern "C"` FFI を `SockFd` で安全な型に包む |
+| `host` 本体（`lib.rs`） | `symlink`・`utimensat`・端末属性・メタデータ補助など標準ライブラリにない Unix 向け補助関数 | 自前 FFI 宣言または `std::os::unix` 補助を安全な関数で公開 |
 
 FFI 宣言は C ライブラリの関数を `extern "C"` で宣言し、インラインアセンブリによる生システムコール発行は使わない。各宣言には根拠資料の参照注記（`// Ref:`）を付け、`unsafe` は `host` 内部に閉じ込める。
 

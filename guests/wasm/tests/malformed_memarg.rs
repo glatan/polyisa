@@ -1,3 +1,7 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! 不正な memarg フラグを含む Wasm バイナリがデコードで拒否されることの回帰テスト。
+
 #[test]
 fn malformed_memarg_flags_rejected() {
     let bytes: &[u8] = &[

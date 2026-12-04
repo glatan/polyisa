@@ -1,14 +1,12 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! 総称意味論と直接実装の性能比較（段階1完了条件3の記録用）。
+//! ジェネリックな命令意味論と直接実装の性能比較ベンチマーク。
 //!
-//! 手順はロードマップ段階1の完了条件3に従う。代表命令について
-//! バックエンド経由と素直な整数演算の時間を比べ、差を記録する。
-//! 判定（10%超の調査・ADR）は結果を見て行う。このテスト自体は
-//! 時間の長短で合否を変えない（決定的な検証ではない）.
+//! 代表的な命令について `InterpBackend` 経由と直接の整数演算の実行時間を比較する。
+//! このテスト自体は実行時間の長短で合否を変えない（決定的な検証ではない）。
 //!
-//! 結果の記録と受入れ判断は [ADR-0012](../../docs/architecture/execution.md)
-//! にある。数値を変えたらそちらも更新する.
+//! 計測結果と判断の背景は [命令意味論・実行エンジン・JIT](../../../docs/architecture/execution.md)
+//! を参照。数値を更新したらそちらも合わせて更新する。
 
 use polyisa_engine::interp::InterpBackend;
 use polyisa_sem::{Backend, F64 as FW64, W64};

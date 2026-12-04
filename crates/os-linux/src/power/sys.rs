@@ -6,7 +6,7 @@
 //! IBM bit3 = 0x1000_0000）を立てて r3 に正の errno を返す
 //! （SPEC-POWER-ABI）。errno は汎用値。
 //!
-//! 試作の合意事項は aarch64 と同じ: ホストのファイルに直接触る。
+//! `--root` 未指定時はホストのファイルへ直接アクセスする。
 //! 信頼できないゲストバイナリには使わないこと。
 //! fork/clone/execve/パイプは未対応（ENOSYS）。
 // Ref: SRC-LINUX (7.3), SPEC-POWER-ABI (ELFv2 r1.5).
@@ -257,7 +257,7 @@ impl Linux {
         self.fds.file_mut(fd).ok_or(errno::EBADF)
     }
 
-    /// 読み用に fd を開いているものを返す。
+    /// 読み出し用に開いている fd の実体を返す。
     fn reader(&mut self, fd: u32) -> Result<ReadFd<'_>, u32> {
         match fd {
             0 => Ok(ReadFd::Stdin),
@@ -1593,7 +1593,7 @@ impl TrapHandler for Linux {
                 if !self.reported.contains(&nr) {
                     self.reported.push(nr);
                     let name = power::name(nr).unwrap_or("?");
-                    eprintln!("power: unimplemented syscall {nr} ({name})");
+                    eprintln!("power: 未実装の syscall {nr}（{name}）");
                 }
                 env.backend.set(cr_ref(), cr | CR0_SO);
                 env.backend.set(Gpr(3).state(), u64::from(errno::ENOSYS));

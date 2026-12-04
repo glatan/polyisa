@@ -269,7 +269,7 @@ impl Semi {
             && !self.reported.contains(&op)
         {
             self.reported.push(op);
-            eprintln!("semihost: 未知の SYS_{op:#x}");
+            eprintln!("semihost: 未実装の SYS_{op:#x}");
         }
         r
     }

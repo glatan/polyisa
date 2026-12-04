@@ -3161,7 +3161,7 @@ impl Linux {
                 if !self.reported.contains(&n) {
                     self.reported.push(n);
                     eprintln!(
-                        "run: unhandled parisc syscall {n} ({})",
+                        "parisc: 未実装の syscall {n}（{}）",
                         super::name(n).unwrap_or("?")
                     );
                 }

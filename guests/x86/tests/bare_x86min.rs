@@ -1,7 +1,7 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! x86 最小の命令単位のテスト。裸実行環境で CPU 状態を検査する.
-//! 出典は SPEC-X86-INTEL-SDM Combined v093 である.
+//! x86 最小の命令単位のテスト。裸実行環境で CPU 状態を検査する。
+//! 出典は SPEC-X86-INTEL-SDM Combined v093 である。
 //! Ref: SPEC-X86-INTEL-SDM (v093).
 
 use polyisa_engine::bare::BareEnv;
@@ -1020,8 +1020,8 @@ fn mul_widens_to_edx_eax() {
 
 #[test]
 fn imul_rm64_signed_widens() {
-    // IMUL RDX:RAX = RAX * RDI (REX.W F7 /5)。ls -l 0x4a479e 対応.
-    // RAX=7、RDI=6 -> RAX=42、RDX=0。符号付きでも正は同じ.
+    // IMUL RDX:RAX = RAX * RDI (REX.W F7 /5)。ls -l 0x4a479e 対応。
+    // RAX=7、RDI=6 -> RAX=42、RDX=0。符号付きでも正は同じ。
     let mut env = env();
     env.step(|b| {
         sem::write64(b, Gpr(0), 7);
@@ -1297,8 +1297,8 @@ fn rep_stosd_roundtrip() {
 
 #[test]
 fn rep_stosb_zero_count_skips() {
-    // REP STOSB count==0 では格納せず Fallthrough。od 0x5ad076 対応.
-    // RDI=0x300、[0x300]=0x00、AL=0xFF、RCX=0 -> [0x300]==0x00、RCX==0、RDI 不変.
+    // REP STOSB count==0 では格納せず Fallthrough。od 0x5ad076 対応。
+    // RDI=0x300、[0x300]=0x00、AL=0xFF、RCX=0 -> [0x300]==0x00、RCX==0、RDI 不変。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(7).state(), 0x300);
@@ -1616,7 +1616,7 @@ fn add_rip_roundtrip() {
         .mem
         .write(VirtAddr(0x1500), &[5u8, 0, 0, 0, 0, 0, 0, 0])
         .unwrap();
-    // next_rip=0x1007, disp=0x1500-0x1007=0x4F9 で 0x1500 を指す.
+    // next_rip=0x1007, disp=0x1500-0x1007=0x4F9 で 0x1500 を指す。
     env.step(|b| sem::add_r64_rip(b, Gpr(0), 0x1007, 0x4F9))
         .unwrap();
     assert_eq!(env.backend.get(Gpr(0).state()), 15);
@@ -1624,11 +1624,11 @@ fn add_rip_roundtrip() {
 
 #[test]
 fn mov_16bit_rip_roundtrip() {
-    // MOV [RIP],r16 / r16,[RIP] の往復.
+    // MOV [RIP],r16 / r16,[RIP] の往復。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend.set(Gpr(2).state(), 0x1234);
-    // next_rip=0x1007, disp で 0x1500 を指す.
+    // next_rip=0x1007, disp で 0x1500 を指す。
     env.step(|b| sem::mov_rip_r16(b, Gpr(2), 0x1007, 0x4F9))
         .unwrap();
     env.backend.set(Gpr(2).state(), 0);
@@ -1721,7 +1721,7 @@ fn movups_sibd32_roundtrip() {
 fn por_sibd32_ors() {
     use polyisa_guest_x86::sem::Xmm;
     // POR xmm0,[RBX+RSI+0x20] SIB+disp32: [0x2030]=0x0F.. -> xmm0=0xF0.. => 0xFF...
-    // grep 0x43d15b 対応.
+    // grep 0x43d15b 対応。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(3).state(), 0x2000);
@@ -1783,7 +1783,7 @@ fn c7_rip_stores() {
     env.backend.set(Gpr(5).state(), 0x1000);
     env.step(|b| sem::mov_eax_mem32(b, Gpr(0), Gpr(5), 0x500))
         .unwrap();
-    // 0x1000+0x500=0x1500 に書かれたはず.
+    // 0x1000+0x500=0x1500 に書かれたはず。
     assert_eq!(eax(&mut env), 0x1122_3344);
 }
 
@@ -1853,7 +1853,7 @@ fn or_m_rip_roundtrip() {
 
 #[test]
 fn cmovne_moves_on_nz() {
-    // CMOVNE: ZF=0 で mov、ZF=1 で保持.
+    // CMOVNE: ZF=0 で mov、ZF=1 で保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(Gpr(1).state(), 2);
@@ -2003,7 +2003,7 @@ fn and_rm8_imm_high_byte() {
 #[test]
 fn or_rm8_imm_high_byte() {
     // OR CH,0x08: ECX=0x00000100 (CH=0x01) | 0x08 = 0x09 -> ECX=0x00000900.
-    // high=true は ECX の bit 8-15 (CH) を操作する.
+    // high=true は ECX の bit 8-15 (CH) を操作する。
     let mut env = env();
     env.backend.set(Gpr(1).state(), 0x100);
     env.step(|b| sem::or_rm8_imm(b, Gpr(1), 0x08, true))
@@ -2076,7 +2076,7 @@ fn movq_xmm_m64_mem8_loads_low64() {
         .mem
         .write(VirtAddr(0x38), &0xAABB_CCDD_EEFF_0011u64.to_le_bytes())
         .unwrap();
-    // xmm0 上位に残骸を置き、消えることを確かめる.
+    // xmm0 上位に残骸を置き、消えることを確かめる。
     env.step(|b| {
         let v = b.konst::<polyisa_sem::W128>(0xFFFF_FFFF_FFFF_FFFF_0000_0000_0000_0000u128);
         b.set(sem::xmm_ref(Xmm(0)), v);
@@ -2143,7 +2143,7 @@ fn xor_m8_r8_zeroes() {
 
 #[test]
 fn and_m8_r8_ands() {
-    // AND DIL,AL: EDI=0xFF、EAX=0x0F -> DIL=0x0F。seq の停止点に対応.
+    // AND DIL,AL: EDI=0xFF、EAX=0x0F -> DIL=0x0F。seq の停止点に対応。
     let mut env = env();
     env.backend.set(Gpr(7).state(), 0xFF);
     env.backend.set(Gpr(0).state(), 0x0F);
@@ -2155,7 +2155,7 @@ fn and_m8_r8_ands() {
 #[test]
 fn cvtsi2sd_r64_converts() {
     use polyisa_guest_x86::sem::Xmm;
-    // CVTSI2SD xmm0,RAX: RAX=5 -> 下位=5.0 (0x4014000000000000)、上位は保持.
+    // CVTSI2SD xmm0,RAX: RAX=5 -> 下位=5.0 (0x4014000000000000)、上位は保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 5);
     env.backend.set(sem::hi_ref(Gpr(0)), 0);
@@ -2173,7 +2173,7 @@ fn cvtsi2sd_r64_converts() {
 #[test]
 fn addsd_xmm_adds_low64() {
     use polyisa_guest_x86::sem::Xmm;
-    // ADDSD xmm1,xmm0: 下位=1.0+2.0=3.0 (0x4008000000000000)、上位は xmm1 のまま.
+    // ADDSD xmm1,xmm0: 下位=1.0+2.0=3.0 (0x4008000000000000)、上位は xmm1 のまま。
     let mut env = env();
     env.step(|b| {
         let a = b.konst::<polyisa_sem::W128>(0xFFFF_0000_0000_0000_3FF0_0000_0000_0000u128);
@@ -2217,7 +2217,7 @@ fn comisd_xmm_sets_flags() {
 #[test]
 fn subsd_xmm_subs_low64() {
     use polyisa_guest_x86::sem::Xmm;
-    // SUBSD xmm1,xmm0: 下位=3.0-1.0=2.0 (0x4000000000000000)、上位は xmm1 のまま.
+    // SUBSD xmm1,xmm0: 下位=3.0-1.0=2.0 (0x4000000000000000)、上位は xmm1 のまま。
     let mut env = env();
     env.step(|b| {
         let a = b.konst::<polyisa_sem::W128>(0xFFFF_0000_0000_0000_4008_0000_0000_0000u128);
@@ -2235,8 +2235,8 @@ fn subsd_xmm_subs_low64() {
 #[test]
 fn mulsd_xmm_multiplies_low64() {
     use polyisa_guest_x86::sem::Xmm;
-    // MULSD xmm1,xmm0: 下位=2.0*3.0=6.0 (0x4018000000000000)、上位は xmm1 のまま.
-    // seq の停止点 0x5adf8c に対応.
+    // MULSD xmm1,xmm0: 下位=2.0*3.0=6.0 (0x4018000000000000)、上位は xmm1 のまま。
+    // seq の停止点 0x5adf8c に対応。
     let mut env = env();
     env.step(|b| {
         let a = b.konst::<polyisa_sem::W128>(0xFFFF_0000_0000_0000_4000_0000_0000_0000u128);
@@ -2253,8 +2253,8 @@ fn mulsd_xmm_multiplies_low64() {
 
 #[test]
 fn addsd_m64_sib_adds() {
-    // ADDSD xmm0,[RSP] (F2 0F 58 04 24): [0x2000]=2.0、xmm0下位=3.0 -> 5.0、上位は維持.
-    // seq の停止点 0x5adf90 に対応. no_index 経路.
+    // ADDSD xmm0,[RSP] (F2 0F 58 04 24): [0x2000]=2.0、xmm0下位=3.0 -> 5.0、上位は維持。
+    // seq の停止点 0x5adf90 に対応. no_index 経路。
     use polyisa_guest_x86::sem::Xmm;
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -2302,7 +2302,7 @@ fn addsd_m64_sib_indexed_adds() {
 #[test]
 fn addsd_xmm_m64_rip_adds() {
     use polyisa_guest_x86::sem::Xmm;
-    // ADDSD xmm0,[RIP]: [0x1500]=2.0、xmm0 下位=3.0 -> 5.0 (0x4014000000000000)。上位保持.
+    // ADDSD xmm0,[RIP]: [0x1500]=2.0、xmm0 下位=3.0 -> 5.0 (0x4014000000000000)。上位保持。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -2476,7 +2476,7 @@ fn cmp_rm8_imm_mem32_sets_flags() {
 
 #[test]
 fn cmp_rm32_imm8_mem32_sets_flags() {
-    // CMP [RBP-0x428],0: [0xD8]=0 -> ZF=1。seq の停止点 0x47768a に対応.
+    // CMP [RBP-0x428],0: [0xD8]=0 -> ZF=1。seq の停止点 0x47768a に対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend
@@ -2528,7 +2528,7 @@ fn sete_m8_mem32_writes() {
 
 #[test]
 fn setle_m8_mem32_writes() {
-    // SETLE [RBP-0x28D]: ZF=1 -> 1。grep 0x43e091 対応.
+    // SETLE [RBP-0x28D]: ZF=1 -> 1。grep 0x43e091 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(5).state(), 0x500);
@@ -2553,7 +2553,7 @@ fn setle_m8_mem32_writes() {
 
 #[test]
 fn sete_m8_mem8_writes() {
-    // SETE [RBP-0x69]: ZF=1 -> 1。grep 0x442245 対応.
+    // SETE [RBP-0x69]: ZF=1 -> 1。grep 0x442245 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(5).state(), 0x500);
@@ -2577,7 +2577,7 @@ fn sete_m8_mem8_writes() {
 
 #[test]
 fn setne_m8_mem32_writes() {
-    // SETNE [RBP-0x240]: ZF=0 -> 1。grep 0x43ddc1 対応.
+    // SETNE [RBP-0x240]: ZF=0 -> 1。grep 0x43ddc1 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.map_rw(0x1000, 1).unwrap();
@@ -2603,7 +2603,7 @@ fn setne_m8_mem32_writes() {
 
 #[test]
 fn setne_m8_sibd_writes() {
-    // SETNE [RAX+RSI*8+0x06]: ZF=0 -> 1。ls -l 0x42a294 対応.
+    // SETNE [RAX+RSI*8+0x06]: ZF=0 -> 1。ls -l 0x42a294 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.map_rw(0x2000, 1).unwrap();
@@ -2707,7 +2707,7 @@ fn or_rm32_imm_mem8_ors() {
 
 #[test]
 fn cmp_rm32_imm_memnd_sets_flags() {
-    // CMP [RBX],0x2100: [0]=0x2100 -> ZF=1。dst は書かない.
+    // CMP [RBX],0x2100: [0]=0x2100 -> ZF=1。dst は書かない。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend
@@ -2754,7 +2754,7 @@ fn cmp_rm32_imm_mem32_sets_flags() {
 #[test]
 fn cvtsi2sd_xmm_m32_mem8_converts() {
     use polyisa_guest_x86::sem::Xmm;
-    // CVTSI2SD xmm0,[RBX]: [0x100]=5 -> xmm0 下位=5.0、上位保持.
+    // CVTSI2SD xmm0,[RBX]: [0x100]=5 -> xmm0 下位=5.0、上位保持。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend
@@ -2904,7 +2904,7 @@ fn mov_m8_r8_sib_stores_byte() {
 
 #[test]
 fn mov_m8_r8_sibd32_stores_byte() {
-    // MOV [RSP+RDX+0x436],R14B: head の停止点に対応.
+    // MOV [RSP+RDX+0x436],R14B: head の停止点に対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x100);
@@ -3031,7 +3031,7 @@ fn movzx_r32_m16_mem8_zero_extends() {
 
 #[test]
 fn movzx_r32_m16_memnd_zero_extends() {
-    // MOVZX ECX,[RSI]: [0]=0xABCD -> ECX=0xABCD。ls -l 0x4824c4 対応.
+    // MOVZX ECX,[RSI]: [0]=0xABCD -> ECX=0xABCD。ls -l 0x4824c4 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend
@@ -3147,7 +3147,7 @@ fn sub_r32_sibd_subs() {
 
 #[test]
 fn sub_r32_sibd_indexed_subs() {
-    // SUB ECX,[RAX+RSI*4+0x50] (2B 4C B0 50 相当): head の停止点 2B 44 B0 50 に対応.
+    // SUB ECX,[RAX+RSI*4+0x50] (2B 4C B0 50 相当): head の停止点 2B 44 B0 50 に対応。
     // RAX=0x2000、RSI=0x10、[0x2090]=3、ECX=10 -> ECX=7.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -3165,7 +3165,7 @@ fn sub_r32_sibd_indexed_subs() {
 
 #[test]
 fn add_r32_sibd_indexed_adds() {
-    // ADD ECX,[RAX+RSI*4+0x50] (03 4C B0 50 相当): sha1sum 0x5cab68 対応.
+    // ADD ECX,[RAX+RSI*4+0x50] (03 4C B0 50 相当): sha1sum 0x5cab68 対応。
     // RAX=0x2000、RSI=0x10、[0x2090]=3、ECX=10 -> ECX=13.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -3283,7 +3283,7 @@ fn shld_r64_cl_shifts() {
 #[test]
 fn shrd_r64_cl_shifts() {
     // SHRD RAX,R8,CL: RAX=2、R8=1、CL=1 -> RAX=0x8000000000000001.
-    // seq 10 の停止点 0x4c4425 (4C 0F AD C0) に対応.
+    // seq 10 の停止点 0x4c4425 (4C 0F AD C0) に対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 2);
     env.backend.set(sem::hi_ref(Gpr(0)), 0);
@@ -3306,8 +3306,8 @@ fn shrd_r64_cl_shifts() {
 #[test]
 fn bt_r32_rm_sets_cf() {
     // BT EAX,ECX (0F A3 /r mod=11): EAX=0b101、ECX=2 -> CF=1 (bit2)。
-    // ECX=1 -> CF=0 (bit1)。他旗は不変.
-    // wc の停止点 0x5b380d に対応.
+    // ECX=1 -> CF=0 (bit1)。他旗は不変。
+    // wc の停止点 0x5b380d に対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0b101);
     env.backend.set(Gpr(1).state(), 2);
@@ -3410,7 +3410,7 @@ fn cmove_r64_sibd_moves_on_z() {
 #[test]
 fn mulsd_xmm_m64_rip_multiplies() {
     use polyisa_guest_x86::sem::Xmm;
-    // MULSD xmm0,[RIP]: [0x1500]=2.0、xmm0 下位=3.0 -> 6.0 (0x4018000000000000)。上位保持.
+    // MULSD xmm0,[RIP]: [0x1500]=2.0、xmm0 下位=3.0 -> 6.0 (0x4018000000000000)。上位保持。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -3560,7 +3560,7 @@ fn c7_16bit_sibd_stores() {
 
 #[test]
 fn cmove_moves_on_z() {
-    // CMOVE: ZF=1 で mov、ZF=0 で保持.
+    // CMOVE: ZF=1 で mov、ZF=0 で保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(Gpr(1).state(), 2);
@@ -3575,7 +3575,7 @@ fn cmove_moves_on_z() {
 
 #[test]
 fn cmovns_moves_on_ns() {
-    // CMOVNS: SF=0 で mov、SF=1 で保持.
+    // CMOVNS: SF=0 で mov、SF=1 で保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(Gpr(1).state(), 2);
@@ -3663,7 +3663,7 @@ fn cmovbe_moves_on_carry_or_zero() {
     env.backend.set(sem::eflags_ref(), 0x40);
     env.step(|b| sem::cmovbe_r32(b, Gpr(0), Gpr(1))).unwrap();
     assert_eq!(eax(&mut env), 2);
-    // CF=0,ZF=0 で保持.
+    // CF=0,ZF=0 で保持。
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(sem::eflags_ref(), 0x0);
     env.step(|b| sem::cmovbe_r32(b, Gpr(0), Gpr(1))).unwrap();
@@ -3672,7 +3672,7 @@ fn cmovbe_moves_on_carry_or_zero() {
 
 #[test]
 fn cmovbe_mem8_takes_cf_or_zf() {
-    // 48 0F 46 6B 08 相当。8(%rbx) の mem64 を ZF=1 で取り、CF=ZF=0 では残す.
+    // 48 0F 46 6B 08 相当。8(%rbx) の mem64 を ZF=1 で取り、CF=ZF=0 では残す。
     let mut env = env();
     env.backend
         .mem
@@ -3763,7 +3763,7 @@ fn cmp_rm8_imm_sets_flags() {
 
 #[test]
 fn cmp_rm8_imm_sibd32_sets_flags() {
-    // CMP [RBP+RAX-0x110],0x00 (80 BC 05 F0 FE FF FF 00): stat 0x429875 対応.
+    // CMP [RBP+RAX-0x110],0x00 (80 BC 05 F0 FE FF FF 00): stat 0x429875 対応。
     // [0x1F0]=0x00 -> ZF=1。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
@@ -3778,7 +3778,7 @@ fn cmp_rm8_imm_sibd32_sets_flags() {
 
 #[test]
 fn cmp_rm8_imm_sib_idx_sets_flags() {
-    // CMP [RBX+RDX],0x00 (80 3C 13 00): grep 0x43e0e4 対応.
+    // CMP [RBX+RDX],0x00 (80 3C 13 00): grep 0x43e0e4 対応。
     // RBX=0x2000、RDX=0x10、[0x2010]=0x00 -> ZF=1。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -3845,7 +3845,7 @@ fn cmp_rm64_mem32_sets_zf() {
 
 #[test]
 fn cmovae_rm_mem32_taken_and_not_taken() {
-    // CMOVAE [RBP+disp32] (mod=10): CF=0 で採用、CF=1 で保持.
+    // CMOVAE [RBP+disp32] (mod=10): CF=0 で採用、CF=1 で保持。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(5).state(), 0x100);
@@ -3867,7 +3867,7 @@ fn cmovae_rm_mem32_taken_and_not_taken() {
 
 #[test]
 fn cmovae_rm64_mem32_taken() {
-    // CMOVAE R13,[RBP-0x198] (REX.W): CF=0 で mem64 を R13 に移す.
+    // CMOVAE R13,[RBP-0x198] (REX.W): CF=0 で mem64 を R13 に移す。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend.set(Gpr(5).state(), 0x300);
@@ -3907,7 +3907,7 @@ fn cmp_rm8_imm_mem8_sets_flags() {
 
 #[test]
 fn cmova_moves_when_above() {
-    // CMOVA: CF=0/ZF=0 で mov、CF=1 で保持、ZF=1 で保持.
+    // CMOVA: CF=0/ZF=0 で mov、CF=1 で保持、ZF=1 で保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(Gpr(1).state(), 2);
@@ -3945,7 +3945,7 @@ fn cmova_r64_moves_when_above() {
 
 #[test]
 fn cmovae_moves_when_no_carry() {
-    // CMOVAE: CF=0 で mov、CF=1 で保持.
+    // CMOVAE: CF=0 で mov、CF=1 で保持。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 1);
     env.backend.set(Gpr(1).state(), 2);
@@ -4049,7 +4049,7 @@ fn and_imm8_rip_clears_bits() {
 
 #[test]
 fn sub_imm8_rip_subs() {
-    // SUBL $1,[RIP]: [0x1500]=10 - 1 = 9. head の停止点 0x417b1b に対応.
+    // SUBL $1,[RIP]: [0x1500]=10 - 1 = 9. head の停止点 0x417b1b に対応。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -4103,7 +4103,7 @@ fn and_imm32_rip_clears_bits() {
 
 #[test]
 fn pand_keeps_common_bits() {
-    // PAND: 0xFF00FF00 & 0xF0F0F0F0... (128bit) = 共通ビットのみ.
+    // PAND: 0xFF00FF00 & 0xF0F0F0F0... (128bit) = 共通ビットのみ。
     use polyisa_guest_x86::sem::Xmm;
     let mut env = env();
     env.step(|b| {
@@ -4214,7 +4214,7 @@ fn imul_r32_imm8_rip_basic() {
 
 #[test]
 fn movdqu_load_mem8_roundtrip() {
-    // MOVDQU xmm0,[base+disp8]: 16B 非整列ロード.
+    // MOVDQU xmm0,[base+disp8]: 16B 非整列ロード。
     use polyisa_guest_x86::sem::Xmm;
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
@@ -4296,7 +4296,7 @@ fn or_rm8_imm_mem32_sets_bits() {
 
 #[test]
 fn c7_mem32_generic_base() {
-    // C7 [RBX+disp32],imm32: base 汎用 (RBX) の往復.
+    // C7 [RBX+disp32],imm32: base 汎用 (RBX) の往復。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend.set(Gpr(3).state(), 0x1000);
@@ -4388,7 +4388,7 @@ fn cdqe_sign_extends_eax() {
 #[test]
 fn cdq_sign_extends_eax() {
     // CDQ: EAX=0xFFFFFFFF -> EDX=0xFFFFFFFF; EAX=1 -> EDX=0.
-    // od 0x5acde6 対応.
+    // od 0x5acde6 対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0xFFFF_FFFF);
     env.step(sem::cdq).unwrap();
@@ -4423,7 +4423,7 @@ fn cqo_sign_extends_rax() {
 
 #[test]
 fn mov_r64_fs_abs_roundtrip() {
-    // MOV RDX,FS:[0x10] (SIB直接番地): FS=0x1000 -> [0x1010] の64bitを読む.
+    // MOV RDX,FS:[0x10] (SIB直接番地): FS=0x1000 -> [0x1010] の64bitを読む。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -4446,7 +4446,7 @@ fn mov_r64_fs_abs_roundtrip() {
 
 #[test]
 fn mov_r32_fs_abs_roundtrip() {
-    // MOV EDX,FS:[0x10] (32bit): [0x1010] の下位32bitを読む.
+    // MOV EDX,FS:[0x10] (32bit): [0x1010] の下位32bitを読む。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -4461,7 +4461,7 @@ fn mov_r32_fs_abs_roundtrip() {
 
 #[test]
 fn mov_m64_fs_abs_roundtrip() {
-    // MOV FS:[0x10],RAX: FS=0x1000 -> [0x1010] に64bit格納.
+    // MOV FS:[0x10],RAX: FS=0x1000 -> [0x1010] に64bit格納。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.step(|b| {
@@ -4489,7 +4489,7 @@ fn mov_m64_fs_abs_roundtrip() {
 
 #[test]
 fn mov_m32_fs_abs_roundtrip() {
-    // MOV FS:[0x10],EAX: FS=0x1000 -> [0x1010] に32bit格納.
+    // MOV FS:[0x10],EAX: FS=0x1000 -> [0x1010] に32bit格納。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend.set(Gpr(0).state(), 0x1234_5678);
@@ -4856,7 +4856,7 @@ fn add_r64_sibabs_indexed() {
 
 #[test]
 fn mov_r64_rip_sign_extended() {
-    // MOV R8,[RIP+disp] (REX.W): [0x1500]=0xFFFFFFFFFFFFFF60 -> R8 同値.
+    // MOV R8,[RIP+disp] (REX.W): [0x1500]=0xFFFFFFFFFFFFFF60 -> R8 同値。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend
@@ -5410,7 +5410,7 @@ fn ror_rm32_basic() {
 #[test]
 fn rol_rm32_by1_basic() {
     // ROL EDX,1 (D1 C2): 0x80000001 -> 0x00000003、CF=1.
-    // D1 /0 は rol_rm32_imm8(_,1) と等価のため sem 直結で被せる.
+    // D1 /0 は rol_rm32_imm8(_,1) と等価のため sem 直結で被せる。
     let mut env = env();
     env.backend.set(Gpr(2).state(), 0x8000_0001);
     env.step(|b| sem::rol_rm32_imm8(b, Gpr(2), 1)).unwrap();
@@ -5420,7 +5420,7 @@ fn rol_rm32_by1_basic() {
 
 #[test]
 fn shl_rm32_basic() {
-    // SHL EBX,0x20 (32 &31=0) -> 変化なし.
+    // SHL EBX,0x20 (32 &31=0) -> 変化なし。
     let mut env = env();
     env.backend.set(Gpr(3).state(), 0x1234);
     env.step(|b| sem::shl_rm32_imm8(b, Gpr(3), 0x20)).unwrap();
@@ -5430,7 +5430,7 @@ fn shl_rm32_basic() {
 #[test]
 fn and_ax_imm16_masks_low() {
     // AND AX,0x0C00 (66 25): EAX=0x1234037F -> EAX=0x12340000、ZF=1.
-    // seq の停止点 0x476e57 に対応.
+    // seq の停止点 0x476e57 に対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0x1234_037F);
     env.step(|b| sem::and_ax_imm16(b, 0x0C00)).unwrap();
@@ -5441,7 +5441,7 @@ fn and_ax_imm16_masks_low() {
 #[test]
 fn cmp_ax_imm16_sets_flags() {
     // CMP AX,0x0800 (66 3D): AX=0 -> CF=1、ZF=0。AX=0x0800 -> ZF=1.
-    // seq の停止点 0x476e5b に対応.
+    // seq の停止点 0x476e5b に対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0);
     env.step(|b| sem::cmp_ax_imm16(b, 0x0800)).unwrap();
@@ -5455,7 +5455,7 @@ fn cmp_ax_imm16_sets_flags() {
 #[test]
 fn add_rm16_imm_adds() {
     // ADD SI,0x3FF (66 81 /0): ESI=0x12340000 -> ESI=0x123403FF、CF=0.
-    // seq の停止点 0x4c4677 に対応。上位16ビットは保持.
+    // seq の停止点 0x4c4677 に対応。上位16ビットは保持。
     let mut env = env();
     env.backend.set(Gpr(6).state(), 0x1234_0000);
     env.step(|b| sem::add_rm16_imm(b, Gpr(6), 0x03FF)).unwrap();
@@ -5472,7 +5472,7 @@ fn add_rm16_imm_adds() {
 #[test]
 fn and_rm16_imm_masks() {
     // AND DX,0x08FF (66 81 /4): EDX=0x1234FFFF -> EDX=0x123408FF、ZF=0.
-    // seq の停止点 0x40b7f1 に対応。上位16ビットは保持.
+    // seq の停止点 0x40b7f1 に対応。上位16ビットは保持。
     let mut env = env();
     env.backend.set(Gpr(2).state(), 0x1234_FFFF);
     env.step(|b| sem::and_rm16_imm(b, Gpr(2), 0x08FF)).unwrap();
@@ -5583,7 +5583,7 @@ fn movsx_r32_m8_sib_sign_extends() {
 
 #[test]
 fn movdqu_load_sib_roundtrip() {
-    // MOVDQA xmm0,[RSI+RCX] SIB mod=00: 16B ロード.
+    // MOVDQA xmm0,[RSI+RCX] SIB mod=00: 16B ロード。
     use polyisa_guest_x86::sem::Xmm;
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
@@ -5895,7 +5895,7 @@ fn cmp_rm64_imm8_sibabs_sets_zf() {
 
 #[test]
 fn movsx_r32_m8_mem32_sign_extends() {
-    // MOVSX EAX,[RDX+0x10] (0F BE mod=10)。echo 0x4c00d6 と同形.
+    // MOVSX EAX,[RDX+0x10] (0F BE mod=10)。echo 0x4c00d6 と同形。
     // [0x2010]=0xFE -> EAX=0xFFFFFFFE。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -5923,7 +5923,7 @@ fn jmp_r64_sibabs_indexed() {
 
 #[test]
 fn movzx_r32_m16_sibd32_basic() {
-    // MOVZX R15D,[R13+R13+0x88] (0F B7 SIB mod=10)。echo 0x4c05ba と同形.
+    // MOVZX R15D,[R13+R13+0x88] (0F B7 SIB mod=10)。echo 0x4c05ba と同形。
     // [0x2088]=0xABCD -> R15D=0xABCD。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -6248,7 +6248,7 @@ fn pminub_basic() {
 #[test]
 fn x87_fcw_roundtrip() {
     // FLDCW/FNSTCW 往復: [0x110]=0x0C00 -> fcw -> [0x130]=0x0C00.
-    // seq の停止点 0x476e4a (FNSTCW -0x3a(%rbp)) に対応.
+    // seq の停止点 0x476e4a (FNSTCW -0x3a(%rbp)) に対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.backend
@@ -6278,7 +6278,7 @@ fn x87_fcw_roundtrip() {
 #[test]
 fn movsx_r32_r8_sign_extends() {
     // MOVSX R8D,R14B (45 0F BE C6): R14B=0xFF -> R8D=0xFFFFFFFF.
-    // seq の停止点 0x40b775 に対応.
+    // seq の停止点 0x40b775 に対応。
     let mut env = env();
     env.step(|b| {
         sem::write64(b, Gpr(14), 0xFF);
@@ -6314,7 +6314,7 @@ fn movsx_r32_m8_sibd_indexed() {
 
 #[test]
 fn pminub_mem8_takes_min() {
-    // PMINUB xmm0,[RAX+0x50] (66 0F DA 40 50): head の停止点 0x4dddd5 に対応.
+    // PMINUB xmm0,[RAX+0x50] (66 0F DA 40 50): head の停止点 0x4dddd5 に対応。
     // xmm0 low byte 0x05、mem low byte 0x03 -> 0x03.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -6381,7 +6381,7 @@ fn call_r64_sib_indexed() {
 
 #[test]
 fn call_r64_sibabs_indexed() {
-    // CALL [disp32+R12*8] (FF /2 SIB mod=00 base=直接番地)。true 0x403f86 と同形.
+    // CALL [disp32+R12*8] (FF /2 SIB mod=00 base=直接番地)。true 0x403f86 と同形。
     // R12=1、disp=0x2000 -> [0x2008]=0x3000。戻り番地 0x1008 を積む。
     let mut env = env();
     env.map_rw(0, 3).unwrap();
@@ -6544,7 +6544,7 @@ fn cmove_r64_rip_not_taken() {
 
 #[test]
 fn rdsspq_is_nop() {
-    // RDSSPQ %rax (F3 48 0F 1E C8): CET未実装のためNOP。レジスタ不変.
+    // RDSSPQ %rax (F3 48 0F 1E C8): CET未実装のためNOP。レジスタ不変。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0x1234);
     env.step(sem::nop).unwrap();
@@ -6554,7 +6554,7 @@ fn rdsspq_is_nop() {
 #[test]
 fn call_r64_mem32_basic() {
     // CALL [RBP-0x88] (FF /2 mod=10): RBP=0x200, [0x178]=0x3000.
-    // eip_next=0x1006 を積み、eip=0x3000 へ飛ぶ.
+    // eip_next=0x1006 を積み、eip=0x3000 へ飛ぶ。
     let mut env = env();
     env.map_rw(0, 2).unwrap();
     env.backend.set(Gpr(4).state(), 0x200);
@@ -6650,7 +6650,7 @@ fn cmp_rm8_imm_memnd_sets_flags() {
 
 #[test]
 fn xchg_r64_ax_swaps() {
-    // XCHG RDX,RAX (REX.W 92): RAX=0x11, RDX=0x22 -> 交換.
+    // XCHG RDX,RAX (REX.W 92): RAX=0x11, RDX=0x22 -> 交換。
     let mut env = env();
     env.step(|b| {
         sem::write64(b, Gpr(0), 0x11);
@@ -6698,7 +6698,7 @@ fn mov_r8_m8_sib_no_index() {
 
 #[test]
 fn inc_r64_wraps_and_preserves_cf() {
-    // INC RAX (REX.W FF /0): RAX=0xFFFF_FFFF_FFFF_FFFF -> 0, CF=1 のまま.
+    // INC RAX (REX.W FF /0): RAX=0xFFFF_FFFF_FFFF_FFFF -> 0, CF=1 のまま。
     let mut env = env();
     env.backend.set(sem::eflags_ref(), 0x1);
     env.step(|b| {
@@ -6738,7 +6738,7 @@ fn cmp_m8_r8_sibd_sets_flags() {
 #[test]
 fn test_r32_m32_sibd_sets_flags() {
     // TEST EAX,[RSP+0x1C] (85 44 24 1C): EAX=0xFF、[mem]=0x0F -> ZF=0.
-    // wc の停止点 0x5b3696 に対応。no_index は mem8 経路.
+    // wc の停止点 0x5b3696 に対応。no_index は mem8 経路。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x2000);
@@ -6834,7 +6834,7 @@ fn test_r32_m32_memnd_sets_flags() {
 #[test]
 fn cmp_r32_sibd_indexed_sets_flags() {
     // CMP EAX,[EBX+ECX*2+0x10] (3B 44 8B 10): [0x2120]=10、EAX=10 -> ZF=1.
-    // RSP+disp8 の no_index 経路は dispatch で cmp_r32_mem8 に流れるため sem 直結で被せる.
+    // RSP+disp8 の no_index 経路は dispatch で cmp_r32_mem8 に流れるため sem 直結で被せる。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(3).state(), 0x2000);
@@ -6885,7 +6885,7 @@ fn cmp_r64_sibd32_indexed_sets_flags() {
 
 #[test]
 fn cmp_m32_r32_sibd_indexed_sets_flags() {
-    // CMP [R8+RCX*4-8],EAX (41 39 44 88 F8): head のループ停止点に対応.
+    // CMP [R8+RCX*4-8],EAX (41 39 44 88 F8): head のループ停止点に対応。
     // R8=0x2000、RCX=0x10、[0x2038]=10、EAX=10 -> ZF=1.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -6911,7 +6911,7 @@ fn cmp_m32_r32_sibd_indexed_sets_flags() {
 
 #[test]
 fn cmp_m64_r64_sibd32_indexed_sets_flags() {
-    // CMP [R8+RCX*4+0x88],RAX (48 39 84 88 88 00 00 00)。true の SIB+disp32 と同形.
+    // CMP [R8+RCX*4+0x88],RAX (48 39 84 88 88 00 00 00)。true の SIB+disp32 と同形。
     // R8=0x2000、RCX=0x10、[0x20C8]=7、RAX=7 -> ZF=1。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -6946,7 +6946,7 @@ fn cmp_m64_r64_sibd32_indexed_sets_flags() {
 
 #[test]
 fn cmp_rm64_imm8_sibd32_indexed_sets_flags() {
-    // CMPQ $0, [R8+RCX*4+0xD8]。true の 83 /7 SIB+disp32 と同形.
+    // CMPQ $0, [R8+RCX*4+0xD8]。true の 83 /7 SIB+disp32 と同形。
     // R8=0x2000、RCX=0x10、[0x2118]=0 -> ZF=1。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -6994,7 +6994,7 @@ fn pslldq_shifts_bytes() {
 
 #[test]
 fn psrldq_shifts_bytes() {
-    // PSRLDQ xmm2,13: head の停止点 0x4dbb25 に対応.
+    // PSRLDQ xmm2,13: head の停止点 0x4dbb25 に対応。
     let mut env = env();
     env.step(|b| {
         let v = b.konst::<polyisa_sem::W128>(0xFFEEDDCCBBAA99887766554433221100u128);
@@ -7035,7 +7035,7 @@ fn psubb_wraps() {
 
 #[test]
 fn call_r64_rm_basic() {
-    // CALL RAX (FF /2 mod=11): RAX=0x2000, eip_next=0x1002 を積み、eip=0x2000 へ.
+    // CALL RAX (FF /2 mod=11): RAX=0x2000, eip_next=0x1002 を積み、eip=0x2000 へ。
     let mut env = env();
     env.map_rw(0, 2).unwrap();
     env.backend.set(Gpr(4).state(), 0x200);
@@ -7128,7 +7128,7 @@ fn and_rm32_imm8_memnd_basic() {
 #[test]
 fn ucomisd_mem8_compares() {
     // UCOMISD xmm0,[RBX+0x10] (66 0F 2E 43 10): [mem]=2.0、xmm0=1.0 -> CF=1、ZF=0.
-    // seq の停止点 0x45b763 (RIP 形) と同じ意味論.
+    // seq の停止点 0x45b763 (RIP 形) と同じ意味論。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(3).state(), 0x2000);
@@ -7152,7 +7152,7 @@ fn ucomisd_mem8_compares() {
 
 #[test]
 fn and_rm32_imm8_sibd_indexed() {
-    // ANDL $0,[RDI+RDX*4-4] (83 64 97 FC 00): head の停止点に対応.
+    // ANDL $0,[RDI+RDX*4-4] (83 64 97 FC 00): head の停止点に対応。
     // RDI=0x2000、RDX=0x10、[0x203C]=0xFF -> 0.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -7182,7 +7182,7 @@ fn and_rm32_imm8_sibd_indexed() {
 
 #[test]
 fn or_rm64_imm8_sibd_indexed() {
-    // ORQ $1,[RBX+R12+0x08] (4A 83 4C 23 08 01): ls -l の停止点に対応.
+    // ORQ $1,[RBX+R12+0x08] (4A 83 4C 23 08 01): ls -l の停止点に対応。
     // RBX=0x2000、R12=0x10、[0x2018]=0 -> 1.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -7213,7 +7213,7 @@ fn or_rm64_imm8_sibd_indexed() {
 #[test]
 fn add_rm64_imm8_sibd_no_index() {
     // ADDQ $8,0x08(%rsp) (48 83 44 24 08 08 は REX.W 剥がし済み 83 44 24 08 08)。
-    // test 0x5b1d4e 対応。RSP=0x2000、[0x2008]=0 -> 8。no_index は mem8 経路.
+    // test 0x5b1d4e 対応。RSP=0x2000、[0x2008]=0 -> 8。no_index は mem8 経路。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x2000);
@@ -7264,7 +7264,7 @@ fn add_rm64_imm8_sibd_no_index() {
 #[test]
 fn or_r32_sib_no_index() {
     // ORL (%rsp),%eax (0B 04 24): sed 0x5be0c9 対応。RSP=0x2000、[0x2000]=0x0F、EAX=0xF0 -> EAX=0xFF.
-    // no_index は memnd 経路.
+    // no_index は memnd 経路。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x2000);
@@ -7308,7 +7308,7 @@ fn cmp_rm64_imm8_sibd_indexed() {
 #[test]
 fn mov_rm16_imm_rip_basic() {
     // MOVW [RIP+0xFF7],0x1234 (66 C7 05 F7 0F 00 00 34 12 は 66 剥がし済み)。
-    // od 0x5ac863 対応。[0x2000]==0x1234 になる.
+    // od 0x5ac863 対応。[0x2000]==0x1234 になる。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend
@@ -7354,7 +7354,7 @@ fn cmp_m32_r32_sib_indexed() {
 #[test]
 fn test_rm32_imm_memnd_sets_zf() {
     // TESTL $0xFF,(%rbx) (F7 03 ...): [0x2000]=0x0F -> ZF=0、[0x2000]=0 -> ZF=1.
-    // tac 0x5b0ca8 対応.
+    // tac 0x5b0ca8 対応。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(3).state(), 0x2000);
@@ -7377,7 +7377,7 @@ fn test_rm32_imm_memnd_sets_zf() {
 #[test]
 fn add_r32_sib_indexed() {
     // ADD ECX,[RDI+RBX*4] (03 /r SIB mod=00): [0x2040]=5、ECX=3 -> ECX=8.
-    // md5sum 0x5ca46d 対応.
+    // md5sum 0x5ca46d 対応。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(7).state(), 0x2000);
@@ -7395,7 +7395,7 @@ fn add_r32_sib_indexed() {
 #[test]
 fn xor_r8_m8_memnd_basic() {
     // XOR AL,[RSI] (32 06): [0x2000]=0x0F、AL=0xF0 -> AL=0xFF、ZF=0.
-    // cksum 0x5c7fc7 対応.
+    // cksum 0x5c7fc7 対応。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(6).state(), 0x2000);
@@ -7435,8 +7435,8 @@ fn cmp_r32_sib_no_index() {
 
 #[test]
 fn cmovne_r64_rip_takes() {
-    // CMOVNE RAX,[RIP+0xFF7] (48 0F 45 05 ... は REX 剥がし済み)。ln 0x5a9e44 対応.
-    // ZF=0 -> RAX=[0x2000]、ZF=1 -> RAX 維持.
+    // CMOVNE RAX,[RIP+0xFF7] (48 0F 45 05 ... は REX 剥がし済み)。ln 0x5a9e44 対応。
+    // ZF=0 -> RAX=[0x2000]、ZF=1 -> RAX 維持。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend
@@ -7462,7 +7462,7 @@ fn cmovne_r64_rip_takes() {
 
 #[test]
 fn and_rm32_imm8_sib_indexed_rexx() {
-    // ANDL $0,[RAX+R9*4] (42 83 24 88 00): head の停止点に対応。REX.X で R9 を指す.
+    // ANDL $0,[RAX+R9*4] (42 83 24 88 00): head の停止点に対応。REX.X で R9 を指す。
     // RAX=0x2000、R9=0x10、[0x2040]=0xFF -> 0.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -7699,7 +7699,7 @@ fn or_m32_r32_sib_ors() {
 #[test]
 fn or_rm8_imm_mem8_ors() {
     // ORB $0x0F,[RSP+0x10] (80 4C 24 10 0F): [0x2010]=0xF0 -> 0xFF、ZF=0.
-    // seq の停止点 0x45b828 (80 4C 04 F8 00) と同じ no_index 経路.
+    // seq の停止点 0x45b828 (80 4C 04 F8 00) と同じ no_index 経路。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x2000);
@@ -7752,7 +7752,7 @@ fn or_rm8_imm_sibd_indexed() {
 #[test]
 fn or_r8_m8_mem8_ors() {
     // OR AL,[RSP+0x0A] (0A 44 24 0A): AL=0xF0、[0x200A]=0x0F -> AL=0xFF、ZF=0.
-    // head の停止点 0x5a96cc に対応.
+    // head の停止点 0x5a96cc に対応。
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
     env.backend.set(Gpr(4).state(), 0x2000);
@@ -7766,7 +7766,7 @@ fn or_r8_m8_mem8_ors() {
 
 #[test]
 fn or_r8_m8_rip_ors() {
-    // OR AL,[RIP+disp] (0A 05 + disp32): find 0x5c44a7 対応.
+    // OR AL,[RIP+disp] (0A 05 + disp32): find 0x5c44a7 対応。
     // next_rip=0x1006、disp=0x1FFA -> [0x3000]=0x0F、AL=0xF0 -> AL=0xFF.
     let mut env = env();
     env.map_rw(0x3000, 1).unwrap();
@@ -7792,7 +7792,7 @@ fn or_r8_r8_ors() {
 #[test]
 fn shr_rm8_imm8_shifts() {
     // SHR AL,5 (C0 E8 05): AL=0xFF -> AL=0x07、CF=1 (bit4)。
-    // head の停止点 0x4c9097 に対応.
+    // head の停止点 0x4c9097 に対応。
     let mut env = env();
     env.backend.set(Gpr(0).state(), 0xFF);
     env.step(|b| sem::shr_rm8_imm8(b, Gpr(0), false, 5))
@@ -7804,7 +7804,7 @@ fn shr_rm8_imm8_shifts() {
 #[test]
 fn shr_rm8_1_shifts() {
     // SHR R13B,1 (41 D0 ED は REX.B 剥がし済み D0 ED): R13B=0x03 -> 0x01、CF=1。
-    // sed の停止点 0x5bdd7d に対応。意味論は shr_rm8_imm8 の count=1 共用.
+    // sed の停止点 0x5bdd7d に対応。意味論は shr_rm8_imm8 の count=1 共用。
     let mut env = env();
     env.step(|b| {
         sem::write64(b, Gpr(13), 0x03);
@@ -7831,8 +7831,8 @@ fn test_rm16_sets_zf() {
 
 #[test]
 fn pshuflw_identity_low_words() {
-    // PSHUFLW xmm1,xmm0,0x00: 下位ワード全て word0 へ、上位64は維持.
-    // src=0xDDCC_BBAA_4433_2211_8877_6655_4433_2211 -> low=0x2211 x4, high維持.
+    // PSHUFLW xmm1,xmm0,0x00: 下位ワード全て word0 へ、上位64は維持。
+    // src=0xDDCC_BBAA_4433_2211_8877_6655_4433_2211 -> low=0x2211 x4, high維持。
     let mut env = env();
     env.step(|b| {
         let v = b.konst::<polyisa_sem::W128>(0xDDCCBBAA443322118877665544332211);
@@ -8192,7 +8192,7 @@ fn test_m8_imm_sibd_basic() {
 
 #[test]
 fn test_m8_imm_sib_basic() {
-    // TESTB $0x04,[R12] (41 F6 04 24 04): REX.B 剥がし済み。ls -l 0x40e342 対応.
+    // TESTB $0x04,[R12] (41 F6 04 24 04): REX.B 剥がし済み。ls -l 0x40e342 対応。
     // [0x1500]=0x04 -> ZF=0。[0x1500]=0x00 -> ZF=1.
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
@@ -8320,7 +8320,7 @@ fn bts_r64_imm_sets_bit_and_cf() {
 
 #[test]
 fn bswap_r32_reverses_bytes() {
-    // BSWAP ECX (0F C9): ECX=0x12345678 -> 0x78563412。旗は不変.
+    // BSWAP ECX (0F C9): ECX=0x12345678 -> 0x78563412。旗は不変。
     let mut env = env();
     env.backend.set(Gpr(1).state(), 0x1234_5678);
     env.backend.set(sem::eflags_ref(), 0x40);
@@ -8349,7 +8349,7 @@ fn bswap_r64_reverses_bytes() {
 
 #[test]
 fn cmovne_r64_mem32_moves_on_nz() {
-    // CMOVNE RAX,[RBP-0xA8]: ZF=0 -> RAX=mem64。grep 0x442f5f 対応.
+    // CMOVNE RAX,[RBP-0xA8]: ZF=0 -> RAX=mem64。grep 0x442f5f 対応。
     let mut env = env();
     env.map_rw(0x1000, 1).unwrap();
     env.backend.set(Gpr(5).state(), 0x2000);
@@ -8386,7 +8386,7 @@ fn cmovne_r64_mem32_moves_on_nz() {
 
 #[test]
 fn imul_r32_sibd_multiplies() {
-    // IMUL EBP,[R12+0x14] (41 0F AF 6C 24 14 相当): hexdump 0x5c8ca2 対応.
+    // IMUL EBP,[R12+0x14] (41 0F AF 6C 24 14 相当): hexdump 0x5c8ca2 対応。
     // R12=0x2000、[0x2014]=6、EBP=7 -> EBP=42.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -8422,8 +8422,8 @@ fn imul_r32_sibd_indexed_multiplies() {
 
 #[test]
 fn bt_r64_rm_sets_cf_bit32() {
-    // BT R14,RDX (49 0F A3 D6 相当): hexdump 0x5c8dd9 対応.
-    // R14=0x800100003E00、RDX=0x20 (bit32) -> CF=1。RDX=0 -> CF=0。他旗は不変.
+    // BT R14,RDX (49 0F A3 D6 相当): hexdump 0x5c8dd9 対応。
+    // R14=0x800100003E00、RDX=0x20 (bit32) -> CF=1。RDX=0 -> CF=0。他旗は不変。
     let mut env = env();
     env.step(|b| {
         sem::write64(b, Gpr(14), 0x8001_0000_3E00);
@@ -8450,7 +8450,7 @@ fn bt_r64_rm_sets_cf_bit32() {
 
 #[test]
 fn mov_m16_imm_memnd_stores_word() {
-    // MOVW [R12],0x6C6C (66 41 C7 04 24 6C 6C 相当): hexdump 0x5c82dd 対応.
+    // MOVW [R12],0x6C6C (66 41 C7 04 24 6C 6C 相当): hexdump 0x5c82dd 対応。
     // R12=0x2000 -> [0x2000]=0x6C6C.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -8500,7 +8500,7 @@ fn mov_m16_imm_sib_indexed_stores_word() {
 
 #[test]
 fn mov_m16_imm_mem8_stores_word() {
-    // MOVW [RBX+0x5C],0x0101 (66 C7 43 5C 01 01 相当): hexdump 0x5c84f9 対応.
+    // MOVW [RBX+0x5C],0x0101 (66 C7 43 5C 01 01 相当): hexdump 0x5c84f9 対応。
     // RBX=0x2000 -> [0x205C]=0x0101.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -8525,7 +8525,7 @@ fn mov_m16_imm_mem8_stores_word() {
 
 #[test]
 fn test_m16_imm_mem8_updates_flags() {
-    // TESTW $0x402,[R13+0x8] (66 41 F7 45 08 02 04 相当): hexdump 0x5c8822 対応.
+    // TESTW $0x402,[R13+0x8] (66 41 F7 45 08 02 04 相当): hexdump 0x5c8822 対応。
     // [0x2008]=0x0402 -> ZF=0。[0x2008]=0x0101 -> ZF=1。CF=OF=0.
     let mut env = env();
     env.map_rw(0x2000, 1).unwrap();
@@ -8550,7 +8550,7 @@ fn test_m16_imm_mem8_updates_flags() {
 
 #[test]
 fn sete_m8_sibd_writes() {
-    // SETE [RAX+RSI*8+0x06]: ZF=1 -> 1。df 0x5a797e 対応.
+    // SETE [RAX+RSI*8+0x06]: ZF=1 -> 1。df 0x5a797e 対応。
     let mut env = env();
     env.map_rw(0, 1).unwrap();
     env.map_rw(0x2000, 1).unwrap();
@@ -8577,7 +8577,7 @@ fn sete_m8_sibd_writes() {
 
 #[test]
 fn pmaxub_basic() {
-    // PMAXUB xmm0,xmm1: max per byte。df 0x4d0bcd 対応.
+    // PMAXUB xmm0,xmm1: max per byte。df 0x4d0bcd 対応。
     let mut env = env();
     env.step(|b| {
         let v = b.konst::<polyisa_sem::W128>(0x05040302010000000000000000000000);

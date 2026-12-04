@@ -21,8 +21,26 @@ fn cpus_line(family: &str, name: &str, timing: &[(&str, &str, &str, &str)]) -> S
     }
 }
 
-/// `run` の使い方の 1 行。引数が足りないときに出す。
-const RUN_USAGE: &str = "usage: polyisa run [--cpu <ファミリ>:<モデル>] [--root <dir>] [--os <linux|semihost>] [--env KEY=VALUE]... [--env-host] [-g <ポート>] <elf> [args...]";
+/// `run` の使い方。引数が足りないときに出す。
+const RUN_USAGE: &str = "\
+使い方: polyisa run [オプション] <バイナリ> [引数...]
+
+オプション:
+  --cpu <ファミリ>:<モデル>[,+機能,-機能]  CPU モデルと機能の指定
+  --root <パス>                            ゲストルートディレクトリ
+  --os <linux|semihost>                    OS パーソナリティ（既定: linux）
+  --env KEY=VALUE                          ゲストへ渡す環境変数（複数指定可）
+  --env-host                               ホストの環境変数を引き継ぐ
+  -g, --gdb <ポート>                       GDB リモート接続ポート（rv64 ELF のみ）";
+
+/// トップレベルのヘルプ。
+const HELP_TEXT: &str = "\
+使い方: polyisa <サブコマンド> [引数...]
+
+サブコマンド:
+  run     ELF / a.out / Wasm バイナリを実行する
+  cpus    利用可能な CPU モデル一覧を表示する
+  disasm  16 進数の命令語を逆アセンブルする（RISC-V）";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -53,7 +71,7 @@ fn main() {
                     rest = &rest[1..];
                 } else if let Some(v) = rest.first().and_then(|a| a.strip_prefix("--env=")) {
                     if !v.contains('=') {
-                        eprintln!("--env は KEY=VALUE 形式: {v}");
+                        eprintln!("--env は KEY=VALUE 形式で指定: {v}");
                         std::process::exit(2);
                     }
                     env_extra.push(v.to_string());
@@ -64,7 +82,7 @@ fn main() {
                         std::process::exit(2);
                     };
                     if !v.contains('=') {
-                        eprintln!("--env は KEY=VALUE 形式: {v}");
+                        eprintln!("--env は KEY=VALUE 形式で指定: {v}");
                         std::process::exit(2);
                     }
                     env_extra.push(v.clone());
@@ -94,7 +112,7 @@ fn main() {
                     .and_then(|a| a.strip_prefix("--gdb=").or_else(|| a.strip_prefix("-g=")))
                 {
                     let Ok(p) = v.parse::<u16>() else {
-                        eprintln!("-g のポート番号が読めない: {v}");
+                        eprintln!("-g/--gdb のポート番号が不正（0〜65535）: {v}");
                         std::process::exit(2);
                     };
                     gdb = Some(p);
@@ -105,7 +123,7 @@ fn main() {
                         std::process::exit(2);
                     };
                     let Ok(p) = v.parse::<u16>() else {
-                        eprintln!("-g のポート番号が読めない: {v}");
+                        eprintln!("-g/--gdb のポート番号が不正（0〜65535）: {v}");
                         std::process::exit(2);
                     };
                     gdb = Some(p);
@@ -256,26 +274,32 @@ fn main() {
             #[cfg(feature = "guest-riscv")]
             {
                 let Some(word) = args.get(1).and_then(|s| polyisa_cli::parse_hex_word(s)) else {
-                    eprintln!("usage: polyisa disasm <hex-word>");
+                    eprintln!("使い方: polyisa disasm <16進命令語>");
                     std::process::exit(2);
                 };
                 match polyisa_cli::disassemble_riscv(word) {
                     Some(s) => println!("{s}"),
                     None => {
-                        eprintln!("unknown instruction: {word:#x}");
+                        eprintln!("未知の命令: {word:#x}");
                         std::process::exit(1);
                     }
                 }
             }
             #[cfg(not(feature = "guest-riscv"))]
             {
-                eprintln!("disasm は riscv ゲストを有効にしたビルドが必要");
+                eprintln!("このビルドでは riscv ゲストが無効のため disasm を実行できない");
                 std::process::exit(1);
             }
         }
-        polyisa_cli::Command::Help => {
-            println!("usage: polyisa <run|cpus|disasm> [args]");
-        }
+        polyisa_cli::Command::Help => match args.first().map(String::as_str) {
+            None | Some("-h" | "--help" | "help") => {
+                println!("{HELP_TEXT}");
+            }
+            Some(other) => {
+                eprintln!("不明なサブコマンド: {other}\n\n{HELP_TEXT}");
+                std::process::exit(2);
+            }
+        },
     }
 }
 

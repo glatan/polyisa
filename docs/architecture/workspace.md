@@ -20,8 +20,11 @@ polyisa/
 │   ├── mips/  openrisc/  parisc/  pdp11/  power/  riscv/  s390/
 │   └── sparc/  superh/  vax/  wasm/  x86/
 ├── tools/
-│   ├── devtool/          検査・status 生成・テスト計画を行う開発用コマンド
-│   └── testdata/         外部テストデータの取得定義（manifest.txt）
+│   ├── devtool/          検査・status 生成・テスト計画・カバレッジ集計を行う開発用コマンド
+│   ├── pdfsrc/           一次仕様書 PDF の取得・ページ画像化補助スクリプト
+│   ├── perf/             x86 エミュレータ向け性能ベンチマーク基盤
+│   ├── selftest/         エミュレーション内セルフテスト実行スクリプト
+│   └── testdata/         外部テストデータの取得定義（manifest.txt）と展開補助
 ├── .config/nextest.toml  cargo-nextest のプロファイル設定
 ├── Taskfile.yml          開発・検証タスクの入口
 ├── Containerfile         版固定の検証コンテナ定義
@@ -38,7 +41,7 @@ polyisa/
 |---|---|---|
 | `bits` | 符号拡張、ビット抽出・挿入、桁上げ/オーバーフロー計算、エンディアン変換、128 ビット整数補助 | CPU・ISA の概念 |
 | `softfloat` | ソフトウェア浮動小数点（IEEE 754 二進、x87 80bit、68881 拡張、IBM 16 進、DEC F/D/G/H、IA-64 82bit、FP8/FP4） | ISA ごとの規則選択（呼び出し側が環境で渡す） |
-| `decimal` | パック十進整数（BCD）と IEEE 754 十進浮動小数点（DPD 符号化） | 同上 |
+| `decimal` | パック十進整数（BCD）と IEEE 754 十進浮動小数点（DPD 符号化） | ISA ごとの規則選択（呼び出し側が環境で渡す） |
 | `diag` | 環境変数で制御する polyisa 自身の診断ログ | ゲストの実行トレース（`trace` の責務） |
 | `isadl` | ISA 仕様のモデル型（`Model`）、ビットパターン照合、述語評価、静的検査、モデル選択 | Rust コード生成 |
 | `isagen` | 検査済み `Model` からの Rust コード生成（`Insn`・デコーダ・エンコーダ・逆アセンブラ・モデル表） | 構文解析 |
@@ -51,18 +54,18 @@ polyisa/
 | `jit` | IR からの x86-64（System V）機械語生成、ホットブロック管理、実行時補助。非 x86-64 Unix ホストではスタブへ退避 | IR の最適化 |
 | `loader` | ELF（32/64 ビット、LE/BE）と a.out（PDP-11・VAX）の解析 | アドレス空間への配置方針 |
 | `kernel` | 仮想カーネル（プロセス・スレッド表、スケジューラ、多態 `FdTable`、`HostIo` 作業スレッド、パイプ、futex） | 特定 OS のシステムコール規約 |
-| `os-linux` | Linux パーソナリティ（16 ISA の ABI 定数・syscall 実装、`sock`/`wait` 正準層、`guest_path` パス解決） | 仮想カーネルの汎用機構 |
-| `os-v7` | PDP-11 向け Unix V7 パーソナリティ（`trap` 規約、`SYSENT`、分離 I/D の配置） | 同上 |
-| `os-bsd` | VAX 向け 4.3BSD-Reno パーソナリティ（`chmk` 規約、a.out 配置） | 同上 |
-| `os-semihost` | Semihosting 2.0 パーソナリティ（`Semi::call` 本体と aarch64/arm 用 `TrapHandler`） | 同上 |
-| `os-wasi` | WASI preview1 パーソナリティ（`wasi_snapshot_preview1` / `wasi_unstable`） | 同上 |
+| `os-linux` | Linux パーソナリティ（16 ISA の ABI 定数・syscall 実装、`sock`/`wait` 共通層、`guest_path` パス解決） | 仮想カーネルの汎用機構 |
+| `os-v7` | PDP-11 向け Unix V7 パーソナリティ（`trap` 規約、`SYSENT`、分離 I/D の配置） | 仮想カーネルの汎用機構 |
+| `os-bsd` | VAX 向け 4.3BSD-Reno パーソナリティ（`chmk` 規約、a.out 配置） | 仮想カーネルの汎用機構 |
+| `os-semihost` | Semihosting 2.0 パーソナリティ（`Semi::call` 本体と aarch64/arm 用 `TrapHandler`） | 仮想カーネルの汎用機構 |
+| `os-wasi` | WASI preview1 パーソナリティ（`wasi_snapshot_preview1` / `wasi_unstable`） | 仮想カーネルの汎用機構 |
 | `host` | 実行可能メモリ、ソケット FFI、端末制御などのホスト依存機能 | ゲストの概念 |
 | `trace` | 命令トレース（`InsnTrace`）とシステムコールトレースの整形 | 観測点の駆動（`engine` の責務） |
 | `gdbstub` | GDB リモートシリアルプロトコルサーバ、ターゲットトレイト、RISC-V レジスタ表 | 実行ループの駆動 |
 | `cli` | `polyisa` コマンド、ISA ごとの実行入口・`step`・ディスパッチ・ELF/a.out/Wasm 配置配線 | 実行ループ駆動、命令意味論、syscall 本体 |
 | `testkit` | テスト補助（擬似乱数、性質テスト、SHA-256、オラクル呼び出し、重いテストの要件表） | 本番コード（`dev-dependencies` 専用） |
 | `guests/<isa>` | ISA の `spec/` 記述、CPU 状態、命令意味論、ヘルパー、専用タイミングモデル | OS との結合 |
-| `tools/devtool` | `task check` / `refs:check` / `status` / `test:plan` / `testdata:fetch` / `isagen:dump` の実装 | 成果物の機能 |
+| `tools/devtool` | `task check` / `refs:check` / `status` / `coverage` / `test:plan` / `testdata:fetch` / `isagen:dump` の実装 | 成果物の機能 |
 
 OS と ISA の組み合わせに固有のコード（システムコール番号、構造体配置、シグナルフレーム等）を `os-*` 側に置くことで、ゲスト ISA クレートを OS から独立させている。これにより、同じ ISA を Linux・Semihosting・OS なし実行で共用できる。
 
@@ -78,11 +81,11 @@ ISA 基盤層     isagen → isadl
                sem → bits, mem
                guest → bits, sem, timing
 ゲスト ISA 層  guests/* → bits, softfloat, decimal, mem, sem, guest, timing
-               （build-dependency として isadl, isagen）
+               （一部ゲストは実行補助のため暫定的に engine 等にも依存。
+                build-dependency として isadl, isagen）
 実行層         engine → bits, mem, sem, guest, timing, softfloat, ir
                ir → sem, guest, mem
                jit → ir, host, engine, mem, sem
-               （build-dependency として isagen）
 OS 層          loader → bits, mem
                kernel → mem, engine, guest, timing, host
                os-linux → kernel, loader, engine, guest, host, mem, sem, guests/*（機能フラグで選択）
@@ -102,7 +105,7 @@ OS 層          loader → bits, mem
 - `host` への直接依存は `kernel`・`os-*`（`os-semihost` を除く）・`jit`・`cli` に限られる。
 - ゲスト ISA クレート同士は互いに依存しない。
 
-依存規則の許可表は `tools/devtool/src/main.rs` の `allowed_deps` と `allowed_build_deps` が検査し、`task check` で実行する。検査は各 `Cargo.toml` の `[dependencies]` と `[build-dependencies]` を対象とする。`build.rs` は ISADL のモデル型を直接使うため、ゲスト ISA クレートの build-dependency は `isadl` と `isagen` に限る。
+依存規則の許可表は `tools/devtool/src/check.rs` の `allowed_deps` と `allowed_build_deps` が検査し、`task check` で実行する。検査は各 `Cargo.toml` の `[dependencies]` と `[build-dependencies]` を対象とする。`build.rs` は ISADL のモデル型を直接使うため、ゲスト ISA クレートの build-dependency は `isadl` と `isagen` に限る。
 
 ## 外部依存の禁止
 
@@ -111,14 +114,14 @@ OS 層          loader → bits, mem
 外部クレートを完全に排除する理由は三つある。
 
 - 依存クレートの更新、脆弱性追跡、多数クレートのライセンス監査が発生せず、オフラインでビルドできる。
-- polyisa が必要とするホスト OS の FFI は十数個の関数に限られ、`libc` クレートを丸ごと導入する費用に見合わない。
-- JIT もゲスト固有の最適化（遅延フラグ削除など）を IR で行う必要があり、ホスト機械語のエンコーダは自前の ISADL 記述から生成できる。
+- polyisa が必要とするホスト OS の FFI は十数個の関数に限られ、`libc` クレートを丸ごと導入するコストに見合わない。
+- JIT もゲスト固有の最適化（遅延フラグ削除など）を IR で行う必要があり、将来的にホスト機械語のエンコーダも自前の ISADL 記述から生成できる（現行は `jit` 内で必要命令を手書きエンコードしている）。
 
 `task check` は `Cargo.lock` にワークスペース外のパッケージが含まれていないことを機械的に確認する。外部ツール（clang、llvm-objdump、gdb、wasmtime、Task、cargo-nextest 等）はリンクせず別プロセスとして実行し、[参照資料の台帳](../references.md) で利用条件を管理する。
 
 ## 機能フラグと生成コード
 
-`cli`・`os-linux`・`os-semihost` はゲスト ISA ごとに `guest-<isa>` 機能フラグを持ち、既定で全ゲスト ISA を有効にする。`cli` の `guest-riscv` は `gdbstub` 依存も連動させる。ゲスト ISA クレート自体は機能フラグで命令や CPU モデルを削らず、モデルの選択は実行時に行う。
+`cli`・`os-linux`・`os-semihost` はゲスト ISA ごとに `guest-<isa>` 機能フラグを持つ。`cli` は既定で全ゲスト ISA を有効にし（`guest-riscv` は `gdbstub` 依存も連動させる）、`os-linux` と `os-semihost` は呼び出し側が機能フラグで選択する。ゲスト ISA クレート自体は機能フラグで命令や CPU モデルを削らず、モデルの選択は実行時に行う。
 
 各ゲスト ISA クレートは `build.rs` から `isagen` を呼び出し、`spec/*.rs` の仕様記述から `OUT_DIR` に Rust コードを生成して `include!` で取り込む。生成コードはリポジトリにコミットしない。生成内容を確認したいときは `task isagen:dump ISA=<isa>` を使う。
 
@@ -134,7 +137,7 @@ OS 層          loader → bits, mem
 
 ### `unsafe` の許可範囲
 
-ワークスペース既定は `unsafe_code = "deny"` とし、以下の 4 クレートのみ `#![allow(unsafe_code)]` を許可する。その他のクレートは `#![forbid(unsafe_code)]` を宣言する。
+ワークスペース既定は `unsafe_code = "deny"` とし、以下の 4 クレートのみ `#![allow(unsafe_code)]` を許可する。その他のクレートでは本番コードでの `unsafe` を禁止し、大半のクレートは `#![forbid(unsafe_code)]` を明示宣言する。
 
 - `mem`：ソフトウェア TLB の高速経路でのページフレーム直接アクセス
 - `engine`：`InterpBackend` における CPU 状態フィールドへのオフセットアクセス

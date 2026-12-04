@@ -380,14 +380,15 @@ fn run_elf_power_impl(
     // root 指定時は ELF のパスもゲストの名前空間（chroot と同じ規則）。
     let host_elf = match root {
         Some(root) => polyisa_os_linux::guest_path::resolve_guest_path_links(root, "/", path)
-            .ok_or_else(|| format!("{path}: ゲストルートの外を指す"))?,
+            .ok_or_else(|| format!("{path}: ゲストルート（--root）外を指している"))?,
         None => path.to_string(),
     };
-    let bytes = std::fs::read(&host_elf).map_err(|e| format!("read {path}: {e}"))?;
+    let bytes = std::fs::read(&host_elf).map_err(|e| format!("{path} を読み込めない: {e}"))?;
     if !matches!(bytes.get(4), Some(2)) {
         return Err("Power は ELFCLASS64 のみ対応".to_string());
     }
-    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes).map_err(|e| format!("ehdr: {e:?}"))?;
+    let ehdr = polyisa_loader::elf::parse_ehdr(&bytes)
+        .map_err(|e| format!("ELF ヘッダの解析に失敗: {e}"))?;
     // EM_PPC64=21。Ref: SPEC-POWER-ABI (ELFv2 r1.5)。
     const EM_PPC64: u16 = 21;
     if ehdr.machine != EM_PPC64 {
@@ -395,8 +396,8 @@ fn run_elf_power_impl(
     }
     let le = ehdr.little;
     let data_endian = if le { Endian::Le } else { Endian::Be };
-    let phdrs =
-        polyisa_loader::elf::parse_phdrs(&bytes, &ehdr).map_err(|e| format!("phdrs: {e:?}"))?;
+    let phdrs = polyisa_loader::elf::parse_phdrs(&bytes, &ehdr)
+        .map_err(|e| format!("ELF プログラムヘッダの解析に失敗: {e}"))?;
     let interp_path = polyisa_loader::elf::parse_interp(&bytes, &phdrs);
     sys.set_endian(data_endian);
     if let Some(r) = root {
@@ -427,7 +428,7 @@ fn run_elf_power_impl(
         .unwrap_or(0)
         + main_bias;
     polyisa_loader::elf::load_segments_bias(&bytes, &phdrs, &mut env.backend.mem, main_bias)
-        .map_err(|e| format!("load: {e:?}"))?;
+        .map_err(|e| format!("ELF セグメントの配置に失敗: {e}"))?;
     // 主像の phdr 表のゲスト内番地（AT_PHDR）。
     // Ref: SPEC-ELF-GABI (Edition 4.1＋2001-04-24 DRAFT).
     let phdr_addr = match phdrs
@@ -459,18 +460,21 @@ fn run_elf_power_impl(
     let (entry, interp_bias) = if let Some(gpath) = interp_path {
         let host =
             polyisa_os_linux::guest_path::resolve_guest_path(root.unwrap_or(""), "/", &gpath)
-                .ok_or_else(|| format!("interp {gpath} が root 外を指す"))?;
-        let ibytes = std::fs::read(&host).map_err(|e| format!("read interp {host}: {e}"))?;
+                .ok_or_else(|| {
+                    format!("動的リンカ {gpath}: ゲストルート（--root）外を指している")
+                })?;
+        let ibytes =
+            std::fs::read(&host).map_err(|e| format!("動的リンカ {host} を読み込めない: {e}"))?;
         if !matches!(ibytes.get(4), Some(2)) {
-            return Err(format!("interp {host} は ELFCLASS64 ではない"));
+            return Err(format!("動的リンカ {host} は ELFCLASS64 ではない"));
         }
-        let iehdr =
-            polyisa_loader::elf::parse_ehdr(&ibytes).map_err(|e| format!("interp ehdr: {e:?}"))?;
+        let iehdr = polyisa_loader::elf::parse_ehdr(&ibytes)
+            .map_err(|e| format!("動的リンカの ELF ヘッダ解析に失敗: {e}"))?;
         if iehdr.machine != EM_PPC64 {
-            return Err(format!("interp {host} は ppc64 の ELF ではない"));
+            return Err(format!("動的リンカ {host} は ppc64 の ELF ではない"));
         }
         let iphdrs = polyisa_loader::elf::parse_phdrs(&ibytes, &iehdr)
-            .map_err(|e| format!("interp phdrs: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF プログラムヘッダ解析に失敗: {e}"))?;
         let imin = iphdrs
             .iter()
             .filter(|p| p.seg_type == 1)
@@ -483,7 +487,7 @@ fn run_elf_power_impl(
             0
         };
         polyisa_loader::elf::load_segments_bias(&ibytes, &iphdrs, &mut env.backend.mem, ibias)
-            .map_err(|e| format!("interp load: {e:?}"))?;
+            .map_err(|e| format!("動的リンカの ELF セグメント配置に失敗: {e}"))?;
         (ibias + iehdr.entry, ibias)
     } else {
         (main_bias + ehdr.entry, 0)
@@ -534,11 +538,11 @@ fn run_elf_power_impl(
             stack_pages,
             Perms(Perms::R.0 | Perms::W.0),
         )
-        .map_err(|e| format!("stack map: {e:?}"))?;
+        .map_err(|e| format!("スタックの写像に失敗: {e}"))?;
     env.backend
         .mem
         .write(VirtAddr(sp), &img)
-        .map_err(|e| format!("stack write: {e:?}"))?;
+        .map_err(|e| format!("スタックの書き込みに失敗: {e}"))?;
     // r1 = sp。ELFv2 の大域入口規約で r12 = 入口番地（入口関数が r12 から
     // r2/TOC を組み立てる）。r2/r13 はゲストが自分で張る。
     // Ref: SPEC-POWER-ABI (ELFv2 r1.5) §3.4.1。
@@ -552,13 +556,7 @@ fn run_elf_power_impl(
         top,
         limit: top - STACK_LIMIT,
     });
-    match run_with_growth(&mut env, entry, model, growth, sys) {
-        Outcome::Exit(code) => Ok(code),
-        Outcome::Unimplemented { pc, word } => Err(format!("unimplemented at {pc:#x}: {word:#x}")),
-        Outcome::StepLimit { pc } => Err(format!("step limit at {pc:#x}")),
-        Outcome::Deadlock => Err("deadlock".to_string()),
-        Outcome::Breakpoint { pc } => Err(format!("breakpoint at {pc:#x}")),
-    }
+    crate::outcome_to_result(run_with_growth(&mut env, entry, model, growth, sys))
 }
 
 /// スタックの成長窓。未写像フォルトをこの範囲で埋める。

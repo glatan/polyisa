@@ -208,7 +208,7 @@ fn table_type_plain(r: &mut Reader) -> D<(TableType, bool)> {
 }
 
 /// テーブル型。戻り値の `Some` は 2.0 の初期化式
-/// (`0x40 0x00 reftype limits expr` 形）を含み、`bool` は
+/// （`0x40 0x00 reftype limits expr` 形）を含み、`bool` は
 /// 要素型が non-null か。
 fn table_type(r: &mut Reader) -> D<(TableType, Option<ConstExpr>, bool)> {
     // 初期化式つき形の先頭バイト。

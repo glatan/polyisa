@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! WebAssembly 最小の命令意味論。バックエンドに対して総称的に書く.
+//! WebAssembly 最小の命令意味論。バックエンドに対して総称的に書く。
 //!
 //! オペランドスタックとローカル変数はフレーム基底からの動かない参照として扱う。
 //! 関数本体の検証は `validate` が行う。

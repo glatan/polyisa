@@ -1,20 +1,19 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! x87 transcendental evaluation support.
+//! x87 超越関数評価の補助演算。
 //!
-//! The first evaluation layer is double-double arithmetic.  It keeps about
-//! 106 significant bits so that a result can be rounded once to the x87
-//! 64-bit significand without the 53-bit truncation of the legacy host-f64
-//! implementation.
+//! 第一の評価層として double-double 演算を提供する。約 106 ビットの有効精度を保持し、
+//! ホスト `f64` の 53 ビット切り詰めを避けて x87 の 64 ビット仮数部へ一度だけ丸められるようにする。
 
 #![allow(dead_code)]
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Dd {
+pub struct Dd {
     pub hi: f64,
     pub lo: f64,
 }
 
+#[allow(clippy::should_implement_trait)]
 impl Dd {
     pub fn new(hi: f64, lo: f64) -> Self {
         Self { hi, lo }
@@ -74,7 +73,7 @@ impl Dd {
 /// Exact 80-bit finite input as a double-double value.  The 64-bit
 /// significand is split at its f64-significand boundary so no low bit is
 /// discarded before the transcendental evaluation.
-pub(crate) fn ext_to_dd(sig: u64, exp_word: u16) -> Dd {
+pub fn ext_to_dd(sig: u64, exp_word: u16) -> Dd {
     let mut ef = i32::from(exp_word & 0x7fff);
     let mut sig = sig;
     if ef == 0 && sig != 0 {
@@ -97,12 +96,12 @@ pub(crate) fn ext_to_dd(sig: u64, exp_word: u16) -> Dd {
 }
 
 /// ln(2) split into a double-double constant.
-pub(crate) const LN2: Dd = Dd {
+pub const LN2: Dd = Dd {
     hi: std::f64::consts::LN_2,
     lo: 2.3190468138462996e-17,
 };
 
-pub(crate) fn expm1_small(x: Dd) -> Dd {
+pub fn expm1_small(x: Dd) -> Dd {
     // expm1(x ln2) の Taylor 級数。oracle の valid-range 入力は
     // |x| < 1 なので、106 bit の double-double では数十項で収束する。
     let t = x.mul(LN2);
@@ -135,7 +134,7 @@ fn f64_parts(x: f64) -> (u64, i32) {
 /// double-double の positive finite 値を 80 bit extended へ丸める。
 /// nearest のほか、FCW の truncation/floor/ceil に対応する。DD 自身の
 /// 誤差は残るが、53 bit 変換とは違って下位 11 bit も使う。
-pub(crate) struct ExtRounded {
+pub struct ExtRounded {
     pub sig: u64,
     pub exp: u16,
     pub normal_sig: u64,
@@ -143,12 +142,12 @@ pub(crate) struct ExtRounded {
     pub tiny: bool,
 }
 
-pub(crate) fn dd_to_ext(value: Dd, rc: u16) -> (u64, u16) {
+pub fn dd_to_ext(value: Dd, rc: u16) -> (u64, u16) {
     let r = dd_to_ext_scaled_meta(value, 0, rc);
     (r.sig, r.exp)
 }
 
-pub(crate) fn dd_to_ext_scaled(value: Dd, scale_exp: i32, rc: u16) -> (u64, u16) {
+pub fn dd_to_ext_scaled(value: Dd, scale_exp: i32, rc: u16) -> (u64, u16) {
     let r = dd_to_ext_scaled_meta(value, scale_exp, rc);
     (r.sig, r.exp)
 }
@@ -193,7 +192,7 @@ fn round_units(units: i128, frac: f64, shift: u32, rc: u16, neg: bool) -> u128 {
     q + u128::from(up)
 }
 
-pub(crate) fn dd_to_ext_scaled_meta(value: Dd, scale_exp: i32, rc: u16) -> ExtRounded {
+pub fn dd_to_ext_scaled_meta(value: Dd, scale_exp: i32, rc: u16) -> ExtRounded {
     if value.hi == 0.0 && value.lo == 0.0 {
         let exp = if value.hi.is_sign_negative() {
             0x8000
@@ -269,7 +268,7 @@ pub(crate) fn dd_to_ext_scaled_meta(value: Dd, scale_exp: i32, rc: u16) -> ExtRo
     }
 }
 
-pub(crate) fn sin_small(x: Dd) -> Dd {
+pub fn sin_small(x: Dd) -> Dd {
     let x2 = x.mul(x);
     let mut sum = x;
     let mut term = x;
@@ -285,7 +284,7 @@ pub(crate) fn sin_small(x: Dd) -> Dd {
     sum
 }
 
-pub(crate) fn cos_small(x: Dd) -> Dd {
+pub fn cos_small(x: Dd) -> Dd {
     let x2 = x.mul(x);
     let mut sum = Dd::from_f64(1.0);
     let mut term = Dd::from_f64(1.0);
@@ -301,7 +300,7 @@ pub(crate) fn cos_small(x: Dd) -> Dd {
     sum
 }
 
-pub(crate) fn log2_near_one(x: Dd) -> Dd {
+pub fn log2_near_one(x: Dd) -> Dd {
     // ln(x)=2*(z+z^3/3+...), z=(x-1)/(x+1)。oracle の binary
     // corpus は x を 1 の近傍に寄せている。収束が遅い場合でも
     // double-double の精度内へ入るまで項を進める。
@@ -321,7 +320,7 @@ pub(crate) fn log2_near_one(x: Dd) -> Dd {
     sum.mul(Dd::from_f64(2.0)).div(LN2)
 }
 
-pub(crate) fn ext_mantissa_exp_dd(sig: u64, exp_word: u16) -> (Dd, i32) {
+pub fn ext_mantissa_exp_dd(sig: u64, exp_word: u16) -> (Dd, i32) {
     if sig == 0 {
         return (Dd::from_f64(0.0), 0);
     }
@@ -348,21 +347,21 @@ pub(crate) fn ext_mantissa_exp_dd(sig: u64, exp_word: u16) -> (Dd, i32) {
     )
 }
 
-pub(crate) fn log2_positive_ext(sig: u64, exp_word: u16) -> Dd {
+pub fn log2_positive_ext(sig: u64, exp_word: u16) -> Dd {
     let (m, e) = ext_mantissa_exp_dd(sig, exp_word);
     log2_near_one(m).add(Dd::from_f64(f64::from(e)))
 }
 
-pub(crate) const PI: Dd = Dd {
+pub const PI: Dd = Dd {
     hi: std::f64::consts::PI,
     lo: 1.2246467991473532e-16,
 };
-pub(crate) const PI2: Dd = Dd {
+pub const PI2: Dd = Dd {
     hi: std::f64::consts::FRAC_PI_2,
     lo: 6.123233995736766e-17,
 };
 
-pub(crate) fn sqrt_positive(x: Dd) -> Dd {
+pub fn sqrt_positive(x: Dd) -> Dd {
     let mut y = Dd::from_f64((x.hi + x.lo).sqrt());
     for _ in 0..5 {
         y = y.add(x.div(y)).div(Dd::from_f64(2.0));
@@ -370,7 +369,7 @@ pub(crate) fn sqrt_positive(x: Dd) -> Dd {
     y
 }
 
-pub(crate) fn atan_core(r: Dd) -> Dd {
+pub fn atan_core(r: Dd) -> Dd {
     let neg = r.hi < 0.0 || (r.hi == 0.0 && r.lo < 0.0);
     let mut z = if neg { r.neg() } else { r };
     let mut steps = 0u32;
@@ -396,7 +395,7 @@ pub(crate) fn atan_core(r: Dd) -> Dd {
     if neg { sum.neg() } else { sum }
 }
 
-pub(crate) fn atan2_dd(y: Dd, x: Dd) -> Dd {
+pub fn atan2_dd(y: Dd, x: Dd) -> Dd {
     let xneg = x.hi < 0.0 || (x.hi == 0.0 && x.lo < 0.0);
     let yneg = y.hi < 0.0 || (y.hi == 0.0 && y.lo < 0.0);
     let base = atan_core(y.div(x));
@@ -409,7 +408,7 @@ pub(crate) fn atan2_dd(y: Dd, x: Dd) -> Dd {
     }
 }
 
-pub(crate) const INV_PI2: Dd = Dd {
+pub const INV_PI2: Dd = Dd {
     hi: std::f64::consts::FRAC_2_PI,
     lo: -3.935735687792394e-17,
 };
@@ -421,7 +420,7 @@ fn nearby_int(x: f64) -> i64 {
 // x87 が内部で使う 66 bit の π/2 近似。Intel が示す
 // π のビット列 C90FDAA2 2168C234 C を有限値として保持する。
 const HW_PI2_P68: u128 = 0xC90FDAA2_2168C234C;
-pub(crate) fn hw_pi2() -> Dd {
+pub fn hw_pi2() -> Dd {
     let hi_int = HW_PI2_P68 >> 15;
     let lo_int = HW_PI2_P68 & ((1u128 << 15) - 1);
     Dd::new(
@@ -432,7 +431,7 @@ pub(crate) fn hw_pi2() -> Dd {
 
 /// trig 用の π/2 単位の引数削減。x87 と同じ 66 bit の π/2
 /// 近似を使い、戻り値は残余と象限。
-pub(crate) fn reduce_pi2(x: Dd) -> (Dd, i64) {
+pub fn reduce_pi2(x: Dd) -> (Dd, i64) {
     let qf = x.mul(INV_PI2).hi;
     let q = nearby_int(qf);
     if q == 0 {
@@ -443,7 +442,7 @@ pub(crate) fn reduce_pi2(x: Dd) -> (Dd, i64) {
     (r, q)
 }
 
-pub(crate) fn sin_reduced(x: Dd) -> Dd {
+pub fn sin_reduced(x: Dd) -> Dd {
     let (r, q) = reduce_pi2(x);
     match q.rem_euclid(4) {
         0 => sin_small(r),
@@ -453,7 +452,7 @@ pub(crate) fn sin_reduced(x: Dd) -> Dd {
     }
 }
 
-pub(crate) fn cos_reduced(x: Dd) -> Dd {
+pub fn cos_reduced(x: Dd) -> Dd {
     let (r, q) = reduce_pi2(x);
     match q.rem_euclid(4) {
         0 => cos_small(r),
@@ -467,13 +466,7 @@ pub(crate) fn cos_reduced(x: Dd) -> Dd {
 /// 正係数を掛けて一度だけ丸める。`coeff_scale` は係数の binary scaling。
 /// 返り値は同じ quantum を単位とする整数で、bit63 が立てば exponent 1
 /// の最小正規数側へ連続的に移る。
-pub(crate) fn mul_denormal_units(
-    sig: u64,
-    coeff_sig: u64,
-    coeff_scale: u32,
-    rc: u16,
-    neg: bool,
-) -> u128 {
+pub fn mul_denormal_units(sig: u64, coeff_sig: u64, coeff_scale: u32, rc: u16, neg: bool) -> u128 {
     let n = u128::from(sig) * u128::from(coeff_sig);
     let q = n >> coeff_scale;
     let rem = n & ((1u128 << coeff_scale) - 1);
@@ -487,7 +480,7 @@ pub(crate) fn mul_denormal_units(
     q + u128::from(up)
 }
 
-pub(crate) fn denormal_units_to_ext(units: u128, neg: bool) -> (u64, u16) {
+pub fn denormal_units_to_ext(units: u128, neg: bool) -> (u64, u16) {
     if units == 0 {
         return (0, if neg { 0x8000 } else { 0 });
     }
@@ -504,9 +497,9 @@ fn scale_pow2(x: Dd, scale: i32) -> Dd {
     Dd::new(x.hi * f, x.lo * f)
 }
 
-/// exponent 分離した extended 入力の atan2。比值そのものを f64 経路で
+/// exponent 分離した extended 入力の atan2。比値そのものを f64 経路で
 /// オーバーフローさせず、大きな比では逆数側へ落として atan を評価する。
-pub(crate) fn atan2_ext(ysig: u64, yexp_word: u16, xsig: u64, xexp_word: u16) -> Dd {
+pub fn atan2_ext(ysig: u64, yexp_word: u16, xsig: u64, xexp_word: u16) -> Dd {
     let yneg = yexp_word & 0x8000 != 0;
     let xneg = xexp_word & 0x8000 != 0;
     let (ym, ye) = ext_mantissa_exp_dd(ysig, yexp_word & 0x7fff);
@@ -658,7 +651,7 @@ fn exact_residue_pi2(sig: u64, exp_word: u16, q: u64) -> Dd {
 
 /// positive finite extended 入力を x87 の有限 π/2 で正確に引数削減する。
 /// 商は double-double で十分な精度で求め、剰余は整数 bit 列で計算する。
-pub(crate) fn reduce_pi2_positive_ext(sig: u64, exp_word: u16) -> (Dd, i64) {
+pub fn reduce_pi2_positive_ext(sig: u64, exp_word: u16) -> (Dd, i64) {
     let x = ext_to_dd(sig, exp_word & 0x7fff);
     let qf = x.mul(Dd::from_f64(1.0).div(hw_pi2()));
     let qi = nearest_integer_dd(qf);
@@ -668,7 +661,7 @@ pub(crate) fn reduce_pi2_positive_ext(sig: u64, exp_word: u16) -> (Dd, i64) {
     (exact_residue_pi2(sig, exp_word & 0x7fff, qi as u64), qi)
 }
 
-pub(crate) fn sin_reduced_ext(sig: u64, exp_word: u16) -> Dd {
+pub fn sin_reduced_ext(sig: u64, exp_word: u16) -> Dd {
     let neg = exp_word & 0x8000 != 0;
     let (r, q) = reduce_pi2_positive_ext(sig, exp_word);
     let mag = match q.rem_euclid(4) {
@@ -680,7 +673,7 @@ pub(crate) fn sin_reduced_ext(sig: u64, exp_word: u16) -> Dd {
     if neg { mag.neg() } else { mag }
 }
 
-pub(crate) fn cos_reduced_ext(sig: u64, exp_word: u16) -> Dd {
+pub fn cos_reduced_ext(sig: u64, exp_word: u16) -> Dd {
     let (r, q) = reduce_pi2_positive_ext(sig, exp_word);
     match q.rem_euclid(4) {
         0 => cos_small(r),

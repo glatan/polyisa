@@ -1,15 +1,12 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! OpenRISC のゲスト ISA。段階20 の骨格。
+//! OpenRISC のゲスト ISA。
 //!
-//! `CpuState` と機能・モデル宣言、ISADL から生成した命令集合・
-//! デコード・逆アセンブルの殻を提供する。命令の意味論は `sem`
-//! 層として後続の段階で足す。
+//! `CpuState`、機能・モデル宣言、ISADL 生成デコーダ／逆アセンブラ、および命令意味論（`sem`）を提供する。
 //!
-//! 対象は ORBIS32（32 ビット基本命令集合）と ORFPX32（単精度
-//! FP 拡張）・ORFPX64A32（GPR ペアの倍精度 FP 拡張）。
-//! ORBIS64・ORVDX64 は機能旗の宣言のみで命令の割当てはない。
-//! OpenRISC の配布物・Linux or1k ABI はビッグエンディアン
+//! 対象は ORBIS32（32 ビット基本命令集合）と ORFPX32（単精度 FP 拡張）・
+//! ORFPX64A32（GPR ペアの倍精度 FP 拡張）。ORBIS64・ORVDX64 は機能フラグの宣言のみで
+//! 命令は未実装である。OpenRISC の Linux or1k ABI はビッグエンディアン
 //! ELFCLASS32（EM_OPENRISC=92）である。
 //! 出典は SPEC-OPENRISC-1000 である。
 //! Ref: SPEC-OPENRISC-1000 §1（アーキテクチャ構成）, §17（ABI）.
@@ -35,7 +32,7 @@ impl polyisa_guest::GuestIsa for Openrisc {
 /// 5 ビットがグループ番号、下位 11 ビットがグループ内番号。
 /// ユーザモードの l.mfspr/l.mtspr が触る範囲をここに集める。
 /// Ref: SPEC-OPENRISC-1000 §4.3 表 4-1（SPR グループ）,
-/// §4.4 表 4-2（グループ 0）.
+/// §4.4 表 4-2（グループ 0）。
 pub mod spr {
     /// グループ番号をレジスタ番号と合成して SPR アドレスにする。
     pub const fn addr(group: u16, reg: u16) -> u16 {

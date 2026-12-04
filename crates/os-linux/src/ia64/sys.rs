@@ -2093,7 +2093,7 @@ impl Linux {
     /// 戻り値規約: 成功は r8=値・r10=0、失敗は r8=errno・r10=-1。
     /// r8/r10 の NaT は落とす。
     /// Ref: SRC-LINUX-66 — kernel/entry.S（strace_error の
-    /// 反転と r10 設定の規約）.
+    /// 反転と r10 設定の規約）。
     fn ret(b: &mut InterpBackend, r: Result<u64, u64>) {
         let (r8, r10) = match r {
             Ok(v) => (v, 0),
@@ -2147,7 +2147,7 @@ impl Linux {
                 let nm = name(n).unwrap_or("?");
                 if !self.reported.contains(&n) {
                     self.reported.push(n);
-                    eprintln!("ia64: unimplemented syscall {n} ({nm})");
+                    eprintln!("ia64: 未実装の syscall {n}（{nm}）");
                 }
                 Self::ret(&mut env.backend, Err(errno::ENOSYS));
                 TrapOutcome::Handled

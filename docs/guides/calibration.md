@@ -9,7 +9,7 @@
 1. 実機上で `guests/riscv/bench/` の各ベンチマークを実行し、PMU・`rdcycle` または `perf` で各区間のサイクル数を取得します。
 2. polyisa 上で同じバイナリを `--cpu riscv:sifive_u74` で実行し、対応する区間の仮想時間サイクルを記録します。
 3. 相対誤差 `|実機 − polyisa| / 実機` を計算し、`guests/riscv/src/timing.rs` の L2 ヒットレイテンシ・主記憶レイテンシ等を調整します。
-4. 全区間が宣言誤差内に収まったら、`guests/riscv/spec/rv64i.rs` 内の `sifive_u74` の忠実度を `approx_uncalibrated` から `approx` へ引き上げます（これにより `polyisa cpus` の `（未較正）` 表示が外れます）。
+4. 全区間が宣言誤差内に収まったら、`guests/riscv/spec/rv64i.rs` 内の `sifive_u74` の忠実度を `approx_uncalibrated` から `approx` へ引き上げます。これにより `polyisa cpus` の `（未較正）` 表示が外れます。
 
 ### 測定環境（未計測）
 
@@ -34,8 +34,8 @@
 | istream | 0 | 独立演算 8 命令 × 2^18 回 | | | |
 | branch | 0 | 予測可能な条件分岐 2^17 回 | | | |
 | branch | 1 | 予測困難な条件分岐 2^17 回 | | | |
-| stride | 0 | 64B ストライド × 4 周（4 MiB） | | | |
-| stride | 1 | 512B ストライド × 4 周 | | | |
+| stride | 0 | 64 B ストライド × 4 周（4 MiB） | | | |
+| stride | 1 | 512 B ストライド × 4 周 | | | |
 | stride | 2 | 4 KiB ストライド × 4 周 | | | |
 
 ### 較正の記録

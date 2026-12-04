@@ -1,7 +1,7 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! MIPS I 試作の命令単位のテスト。裸実行環境で CPU 状態と遅延スロットを検査する.
-//! 出典は SPEC-MIPS-IV Rev 3.2 (1995-09) である.
+//! MIPS I 試作の命令単位のテスト。裸実行環境で CPU 状態と遅延スロットを検査する。
+//! 出典は SPEC-MIPS-IV Rev 3.2 (1995-09) である。
 //! Ref: SPEC-MIPS-IV (Rev 3.2).
 
 use polyisa_engine::bare::BareEnv;

@@ -222,7 +222,6 @@ pub mod ioc {
 }
 
 /// asm-generic のシステムコール番号と名前の表（番号順）。
-/// `task status` の `syscalls.md` はこの表から生成する。
 pub const SYSCALLS: &[(u64, &str)] = &[
     (17, "getcwd"),
     (19, "eventfd2"),

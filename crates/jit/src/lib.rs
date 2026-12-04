@@ -400,9 +400,8 @@ impl Jit {
             cur_insns: 1,
             hot: FastMap::default(),
             cold: HashSet::new(),
-            // 既定は 16。IR 解釈はコンパイル済み実行より桁違いに高く、
-            // os-linux コンパイルの計測で 64→16 は wall が 25-30% 縮んだ
-            // (.testdata/perf の m0-exp2 系列。4 や 1 との差はノイズ級)。
+            // 既定は 16。IR 解釈はコンパイル済み実行より桁違いにコストが高く、
+            // os-linux ビルド計測で 64→16 は実行時間が 25〜30% 短縮された（4 や 1 との差は誤差範囲）。
             threshold: std::env::var("POLYISA_JIT_THRESHOLD")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -424,7 +423,7 @@ impl Jit {
         }
     }
 
-    /// 連結可能性の集計（単形态・多形态の遷移回数）。
+    /// 連結可能性の集計（単形態・多形態の遷移回数）。
     #[must_use]
     pub fn chain_stats(&self) -> (u64, u64) {
         (self.chain_mono, self.chain_poly)
@@ -1203,7 +1202,7 @@ pub static MEMFAST_ST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// POLYISA_CHAIN_MEASURE 計装: `chain_lookup` 呼出の内訳。
 /// UNRES = 完全鍵でターゲットが引けなかった（未翻訳・世代/空間違い）、
 /// ALT = サイトがこのエポックで別ターゲットに束縛済み（条件分岐の
-/// 第2方向や多形态の交互）、STALE = サイトが過去エポック束縛
+/// 第2方向や多形態の交互）、STALE = サイトが過去エポック束縛
 /// （CNT>0）、COLD = サイトがまだ一度も張られていない。
 pub static CHAIN_UNRES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static CHAIN_ALT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1225,6 +1224,7 @@ pub fn prof_enabled() -> bool {
 pub fn host_tsc() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
+        // SAFETY: x86-64 の基本命令 RDTSC は常に利用可能でメモリに触れない。
         unsafe { core::arch::x86_64::_rdtsc() }
     }
     #[cfg(not(target_arch = "x86_64"))]
@@ -1666,7 +1666,7 @@ struct ChainIo {
 /// 解決した遷移は `site` が指すパッチサイトを (ctrl,epoch) 検査つきの
 /// 直跳びへ張り替え、以後の遷移は hook を通らない。張り替えるのは
 /// サイトの EPO が現在の `chain_epoch` と違うときだけで、同一エポック
-/// 内の多形态ターゲットは先着の束縛を維持したまま hook 経由で処理する。
+/// 内の多形態ターゲットは先着の束縛を維持したまま hook 経由で処理する。
 /// `site` は生成コードが `lea` で渡す自身のサイト先頭、`src` はその
 /// ブロックの entry（ソースを現在鍵で引いて site の所属を検査する）。
 ///
@@ -1682,8 +1682,9 @@ unsafe extern "sysv64" fn chain_lookup<T: Translate>(
     src: u64,
 ) -> u64 {
     // 計装時だけ区間を計る（guest 実行時間の内訳として数える）。
-    prof_tick(prof_enabled(), &PROF_HOOK, || unsafe {
-        chain_lookup_body::<T>(ctx, pc, site, src)
+    prof_tick(prof_enabled(), &PROF_HOOK, || {
+        // SAFETY: chain_lookup の呼び出し規約が chain_lookup_body と同一の前提を保証する。
+        unsafe { chain_lookup_body::<T>(ctx, pc, site, src) }
     })
 }
 
@@ -1702,9 +1703,13 @@ unsafe fn chain_lookup_body<T: Translate>(
     if ctx.invalidate != 0 {
         return 0;
     }
+    // SAFETY: ctx.chain_data は呼び出し元が生かしている共有可能な ChainScope<T> を指す。
     let sc = unsafe { &*(ctx.chain_data as *const ChainScope<T>) };
+    // SAFETY: ctx.backend は呼び出しの間だけ排他に借用できる生きた InterpBackend を指す。
     let b = unsafe { &mut *(ctx.backend as *mut InterpBackend) };
+    // SAFETY: sc.t は ChainScope の生存期間中不変に保たれる Translate 実装を指す。
     let t = unsafe { &*sc.t };
+    // SAFETY: sc.blocks はブロック実行中変更されないブロック表を指す。
     let blocks = unsafe { &*sc.blocks };
     let key = t.key(b, pc);
     let meas = chain_measure_enabled();
@@ -1733,7 +1738,7 @@ unsafe fn chain_lookup_body<T: Translate>(
             }
             let epoch = ctx.chain_epoch;
             // EPO は RX のまま読めるので、現行束縛なら書き込み窓を
-            // 開けない。多形态の別ターゲットはここで抜ける。
+            // 開けない。多形態の別ターゲットはここで抜ける。
             if sc_.site_read(site as usize, chain_site::EPO) != Some(epoch) {
                 // エポックが交互するサイト（fs/gs が頻繁に変わる文脈）
                 // は張り替えても発火しないので回数を打ち切る。打ち止め
@@ -3190,7 +3195,7 @@ mod chain_tests {
         }
     }
 
-    /// 多形态: Jump のターゲットが state 依存。両方の行き先で
+    /// 多形態: Jump のターゲットが state 依存。両方の行き先で
     /// 連鎖全体を IR オラクルと照合する。
     #[test]
     fn chain_polymorphic_matches_oracle() {
@@ -3773,7 +3778,7 @@ mod chain_tests {
         }
     }
 
-    /// 遅延パッチの多形态: サイトは先着 1 ターゲットに束縛される。
+    /// 遅延パッチの多形態: サイトは先着 1 ターゲットに束縛される。
     /// 束縛先は直跳びで hook を呼ばず、別ターゲットは毎回 hook 経由で
     /// 正しく解決されること。
     #[test]
@@ -3818,7 +3823,7 @@ mod chain_tests {
         }
         // 本番: 各 dst を 2 回連続で回し、2 回目の hook 呼び出し数を
         // 比べる。先着で束縛された dst は末端 miss のみ、非束縛は
-        // 多形态サイトが毎回 hook へ落ちるので多い。
+        // 多形態サイトが毎回 hook へ落ちるので多い。
         let mut costs = HashMap::new();
         for &dst in &[0x300u64, 0x400] {
             for run in 0..2 {

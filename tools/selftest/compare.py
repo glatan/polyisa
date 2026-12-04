@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""native baseline とエミュレーション結果のカウント対称性を比較する。
+"""ネイティブ基準結果とエミュレーション実行結果のテスト件数・成否を比較する。
 
-B2: (binary,test) スキーマ・oracle 分類・crash/partial 検出に対応。
+(binary, test) スキーマ・オラクル分類・クラッシュ/中断検出に対応する。
 
 使い方:
-  compare.py <baseline-log> <emulated-log>...   # 従来の単純比較
+  compare.py <baseline-log> <emulated-log>...        # 単純比較モード
   compare.py --shards <baseline-log> <shard-outdir>  # shard 集約モード
 
-shard 集約モードでは各 .log をバイナリ名で名前空間化し、
-- ログが incomplete(最後の test result 行が無い・panic/trap 中断)な
+shard 集約モードでは各 .log をバイナリ名で名前空間化し、次を検証する。
+- ログが不完全（最後の test result 行がない・panic/trap で中断）な
   バイナリを「隠れた失敗」として計上する
-- test id を oracle 分類し、分類ごとの対称性を出す
+- テスト ID をオラクル種別ごとに分類し、分類ごとの対称性を出力する
 """
 import os
 import re
@@ -165,11 +165,11 @@ def main():
     args = sys.argv[1:]
     if args and args[0] == "--shards":
         if len(args) != 3:
-            print(__doc__)
+            print(__doc__, file=sys.stderr)
             return 2
         return shards_mode(args[1], args[2])
     if len(args) < 2:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     base_t, base_s = parse_cargo_test(open(args[0]).read())
     report("baseline", base_t, base_s)

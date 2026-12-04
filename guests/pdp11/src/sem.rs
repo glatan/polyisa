@@ -1606,7 +1606,7 @@ pub fn fp_imm_extra(b: &InterpBackend, f: &Fetched) -> u16 {
 /// 旧モードを挿入する。モード値 2（予約）はカーネル枠に畳む
 /// 決定的な選択。
 // Ref: SPEC-PDP11-ARCH83（第8章 トラップと割込み・第9章 メモリ管理
-// 制御下の割込み条件）.
+// 制御下の割込み条件）。
 pub fn deliver(b: &mut InterpBackend, vec: u16, stacked: u16) -> Result<(), InterpExit> {
     let old_psw = psw_get(b);
     // ベクタの 2 語はカーネルデータ空間から読む（MMR3<2> が立って
