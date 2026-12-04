@@ -21037,6 +21037,47 @@ fn bsf_zero_input_param() {
 }
 
 #[test]
+fn tzcnt_zero_input() {
+    // tzcnt eax, ecx（ecx=0）。入力 0 のときの宛先はオペランド幅 32。
+    // （bsf との後方互換でコンパイラが rep bsf として発行する経路）。
+    let prog: &[u8] = &[
+        0xB9, 0x00, 0x00, 0x00, 0x00, // mov ecx,0
+        0xB8, 0x34, 0x12, 0x00, 0x00, // mov eax,0x1234
+        0xF3, 0x0F, 0xBC, 0xC1, // tzcnt eax,ecx
+        0x50, // push eax
+        0x5B, // pop ebx
+        0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax,1
+        0xCD, 0x80, // int 0x80
+    ];
+    // v1(bmi1 なし)では rep-bsf として実行され、実機通り宛先は不変(0x1234)。
+    let (out, _) = run32_p(prog, 10, &polyisa_guest_x86::DEFAULT_PARAMS);
+    assert_eq!(out, Outcome::Exit(0x1234));
+    // bmi1 搭載なら tzcnt 意味で幅 32 になる。
+    let (out2, _) = run32_ex(
+        prog,
+        10,
+        polyisa_guest_x86::DEFAULT_FEATS | polyisa_guest_x86::FEAT_BMI1,
+    );
+    assert_eq!(out2, Outcome::Exit(32));
+}
+
+#[test]
+fn tzcnt_nonzero_input() {
+    // tzcnt eax, ecx（ecx=8）→ 3。非ゼロは bsf と一致。
+    let prog: &[u8] = &[
+        0xB9, 0x08, 0x00, 0x00, 0x00, // mov ecx,8
+        0xB8, 0x34, 0x12, 0x00, 0x00, // mov eax,0x1234
+        0xF3, 0x0F, 0xBC, 0xC1, // tzcnt eax,ecx
+        0x50, // push eax
+        0x5B, // pop ebx
+        0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax,1
+        0xCD, 0x80, // int 0x80
+    ];
+    let (out, _) = run32_p(prog, 10, &polyisa_guest_x86::DEFAULT_PARAMS);
+    assert_eq!(out, Outcome::Exit(3));
+}
+
+#[test]
 fn run16_x87_fnstenv_real16_layout() {
     // 16-bit real-address mode format（SDM Figure 8-12）。
     // FLD m32 は non-control で FIP/FDP を残す。例外がないので FOP は変わらず、FNSTENV は 14 バイト形式を書く。

@@ -13323,13 +13323,40 @@ fn bsf_set_zf<B: Backend>(b: &mut B, is_zero: B::B) {
     b.set(eflags_ref(), nv);
 }
 
-/// BSF r32, r/m32 reg-direct。最下位の1の位置を求める。src=0ならZF=1、dst=0.
+/// BSF/BSR のゼロ入力時の宛先選択。挙動パラメータ `bsf_zero_input` に従う:
+/// dest_zero は 0、dest_unchanged(既定)は入力前の宛先を保つ(実機 Intel 挙動)。
+/// F3 0F BC/BD(tzcnt/lzcnt エンコード)が機能非搭載 CPU で bsf/bsr として
+/// 実行される経路でもここに来る。コンパイラはこの後方互換性に依存して
+/// ctz/clz を「宛先に幅を事前ロードして rep-bsf 系を発行」と生成するため、
+/// unchanged でないと ctz(0) 等が壊れる。
+fn bsf_dst32<B: Backend>(b: &mut B, is_zero: B::B, acc: B::V<W32>, dst: Gpr) -> B::V<W32> {
+    if b.param::<crate::BsfZeroInputParam>() == crate::BSF_ZERO_INPUT_DEST_ZERO {
+        let zero = b.konst::<W32>(0);
+        b.select::<W32>(is_zero, zero, acc)
+    } else {
+        let old = read(b, dst);
+        b.select::<W32>(is_zero, old, acc)
+    }
+}
+
+fn bsf_dst64<B: Backend>(b: &mut B, is_zero: B::B, acc: B::V<W64>, dst: Gpr) -> B::V<W64> {
+    if b.param::<crate::BsfZeroInputParam>() == crate::BSF_ZERO_INPUT_DEST_ZERO {
+        let zero = b.konst::<W64>(0);
+        b.select::<W64>(is_zero, zero, acc)
+    } else {
+        let old = read64(b, dst);
+        b.select::<W64>(is_zero, old, acc)
+    }
+}
+
+/// BSF r32, r/m32 reg-direct。最下位の1の位置を求める。src=0ならZF=1。
+/// 宛先は挙動パラメータ `bsf_zero_input` に従う(既定は不変=実機 Intel 挙動)。
 pub fn bsf_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let y = read(b, src);
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsf_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13341,7 +13368,7 @@ pub fn bsf_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsf_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13354,7 +13381,7 @@ pub fn bsf_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsf_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13367,7 +13394,7 @@ pub fn bsf_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsf_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13380,7 +13407,7 @@ pub fn bsf_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsf_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13393,7 +13420,7 @@ pub fn bsf_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsf_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13406,7 +13433,7 @@ pub fn bsf_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsf_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13419,7 +13446,7 @@ pub fn bsf_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsf_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13434,7 +13461,7 @@ pub fn bsf_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsf_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -13449,7 +13476,7 @@ pub fn bsf_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsf_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsf_set_zf(b, is_zero);
     Ok(())
@@ -18238,7 +18265,7 @@ pub fn bsr_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsr_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18250,7 +18277,7 @@ pub fn bsr_r64<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsr_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18263,7 +18290,7 @@ pub fn bsr_r32_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsr_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18276,7 +18303,7 @@ pub fn bsr_r64_memnd<B: Backend>(b: &mut B, dst: Gpr, base: Gpr) -> Flow<B> {
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsr_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18289,7 +18316,7 @@ pub fn bsr_r32_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsr_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18302,7 +18329,7 @@ pub fn bsr_r64_mem8<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i8) -> Flo
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsr_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18315,7 +18342,7 @@ pub fn bsr_r32_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsr_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18328,7 +18355,7 @@ pub fn bsr_r64_mem32<B: Backend>(b: &mut B, dst: Gpr, base: Gpr, disp: i32) -> F
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsr_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18343,7 +18370,7 @@ pub fn bsr_r32_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     let zero = b.konst::<W32>(0);
     let is_zero = b.cmp::<W32>(Cmp::Eq, y, zero);
     let acc = bsr_ctz32(b, y);
-    let v = b.select::<W32>(is_zero, zero, acc);
+    let v = bsf_dst32(b, is_zero, acc, dst);
     write(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
@@ -18358,7 +18385,7 @@ pub fn bsr_r64_rip<B: Backend>(b: &mut B, dst: Gpr, next_rip: u64, disp: i32) ->
     let zero64 = b.konst::<W64>(0);
     let is_zero = b.cmp::<W64>(Cmp::Eq, y, zero64);
     let acc = bsr_ctz64(b, y);
-    let v = b.select::<W64>(is_zero, zero64, acc);
+    let v = bsf_dst64(b, is_zero, acc, dst);
     write64(b, dst, v);
     bsr_set_zf(b, is_zero);
     Ok(())
