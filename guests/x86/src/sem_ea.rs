@@ -7998,6 +7998,200 @@ pub fn epmovx<B: Backend, I: polyisa_sem::Width, O: polyisa_sem::Width>(
     Ok(())
 }
 
+/// KMOV の k←src 形(0x90: k/mem ソース、0x92: GPR ソース)。
+/// width バイト読んでゼロ拡張し k に書く。
+pub fn ekmov_ld<B: Backend>(
+    b: &mut B,
+    width: usize,
+    gpr_src: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let v: B::V<W64> = if gpr_src {
+        let g = decode::rm_reg(d);
+        sem::read64(b, g)
+    } else {
+        match ea {
+            Rm::Reg(_) => {
+                let ksrc = d.modrm & 7;
+                b.get(sem::kref(ksrc))
+            }
+            Rm::Mem { a, .. } => {
+                let mut acc = b.konst::<W64>(W64::from_u128(0));
+                for i in 0..width {
+                    let off = b.konst::<W64>(W64::from_u128(i as u128));
+                    let ad = b.add::<W64>(*a, off);
+                    let byte: B::V<W8> = b.load::<W8>(ad, sem::DATA_READ)?;
+                    let b64 = b.zext::<W8, W64>(byte);
+                    let sh = b.konst::<W64>(W64::from_u128((i * 8) as u128));
+                    let placed = b.shl::<W64>(b64, sh);
+                    acc = b.or::<W64>(acc, placed);
+                }
+                acc
+            }
+        }
+    };
+    let mask = if width >= 8 {
+        u64::MAX as u128
+    } else {
+        (1u128 << (width * 8)) - 1
+    };
+    let mk = b.konst::<W64>(W64::from_u128(mask));
+    let v = b.and::<W64>(v, mk);
+    b.set(sem::kref(kdst), v);
+    Ok(())
+}
+
+/// KMOV の dst←k 形(0x91: mem/k 宛、0x93: GPR 宛)。
+pub fn ekmov_st<B: Backend>(
+    b: &mut B,
+    width: usize,
+    gpr_dst: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let ksrc = if gpr_dst {
+        // 0x93 では reg フィールドが GPR 宛で、rm 側が k ソース
+        d.modrm & 7
+    } else {
+        // 0x91 では reg フィールドが k ソース
+        (d.modrm >> 3) & 7
+    };
+    let v: B::V<W64> = b.get(sem::kref(ksrc));
+    if gpr_dst {
+        // r32 宛はゼロ拡張で上位 32 ビットが消える
+        let g = decode::reg(d);
+        let v32 = b.trunc::<W64, W32>(v);
+        let v64 = b.zext::<W32, W64>(v32);
+        sem::write64(b, g, v64);
+        return Ok(());
+    }
+    match ea {
+        Rm::Reg(_) => {
+            let kdst = d.modrm & 7;
+            b.set(sem::kref(kdst), v);
+        }
+        Rm::Mem { a, .. } => {
+            for i in 0..width {
+                let sh = b.konst::<W64>(W64::from_u128((i * 8) as u128));
+                let s = b.shr_l::<W64>(v, sh);
+                let byte = b.trunc::<W64, W8>(s);
+                let off = b.konst::<W64>(W64::from_u128(i as u128));
+                let ad = b.add::<W64>(*a, off);
+                b.store::<W8>(ad, byte, sem::DATA_WRITE)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// VPMOVM2B/W/D/Q。マスクレジスタ(modrm.rm)のビット i を、要素 i の
+/// 全 1/0 に展開してベクタ(modrm.reg)に書く。
+pub fn epmovm2<B: Backend, W: polyisa_sem::Width>(b: &mut B, d: &MapDec) -> Result<(), B::Exit> {
+    let dst = decode::reg_x5(d);
+    let ksrc = d.modrm & 7;
+    let n = ev_parts(d, true);
+    let k: B::V<W64> = b.get(sem::kref(ksrc));
+    let per_part = (128 / W::BITS) as usize;
+    let z64 = b.konst::<W64>(W64::from_u128(0));
+    let eones = b.konst::<W64>(W64::from_u128(if W::BITS == 64 {
+        u64::MAX as u128
+    } else {
+        (1u128 << W::BITS) - 1
+    }));
+    for p in 0..4 {
+        let mut part = b.konst::<W128>(W128::from_u128(0));
+        if p < n {
+            for i in 0..per_part {
+                let idx = p * per_part + i;
+                let bit = ev_kbit(b, k, idx);
+                let m64 = b.sub::<W64>(z64, bit);
+                let m64 = b.and::<W64>(m64, eones);
+                let m128 = b.zext::<W64, W128>(m64);
+                let sh = b.konst::<W128>(W128::from_u128((i as u32 * W::BITS) as u128));
+                let m128 = b.shl::<W128>(m128, sh);
+                part = b.or::<W128>(part, m128);
+            }
+        }
+        b.set(sem::zreg_ref(dst, p), part);
+    }
+    Ok(())
+}
+
+/// VPMOVB2M/W2M/D2M/Q2M。ベクタ(modrm.rm)の要素 i の符号ビットを
+/// マスクレジスタ(modrm.reg)のビット i に集める。
+pub fn epmov2m<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let kdst = (d.modrm >> 3) & 7;
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let per_part = (128 / W::BITS) as usize;
+    let mut acc = b.konst::<W64>(W64::from_u128(0));
+    for p in 0..4 {
+        if p >= n {
+            continue;
+        }
+        let x = ev_src(b, d, ea, p, false)?;
+        for i in 0..per_part {
+            let at = (i as u32) * W::BITS + W::BITS - 1;
+            let lane = lane128(b, x, at, 1);
+            let bit = b.trunc::<W128, W64>(lane);
+            let idx = p * per_part + i;
+            let sh = b.konst::<W64>(W64::from_u128(idx as u128));
+            let placed = b.shl::<W64>(bit, sh);
+            acc = b.or::<W64>(acc, placed);
+        }
+    }
+    b.set(sem::kref(kdst), acc);
+    Ok(())
+}
+
+/// VPTESTM/VPTESTNM の EVEX 形。要素ごとに src1 AND src2 を計算し、
+/// 非ゼロ(test)またはゼロ(testn)ならマスクビットを立てる。
+pub fn evtestm<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    neg: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let kdst = (d.modrm >> 3) & 7;
+    let src1 = d.vex_v;
+    let mut acc = b.konst::<W64>(W64::from_u128(0));
+    let per_part = (128 / W::BITS) as usize;
+    let one = b.konst::<W64>(W64::from_u128(1));
+    for p in 0..4 {
+        if p >= n {
+            continue;
+        }
+        let x = b.get(sem::zreg_ref(src1, p));
+        let y = ev_src(b, d, ea, p, W::BITS == 64)?;
+        for i in 0..per_part {
+            let at = (i as u32) * W::BITS;
+            let xl = lane128(b, x, at, W::BITS);
+            let yl = lane128(b, y, at, W::BITS);
+            let xw = b.trunc::<W128, W>(xl);
+            let yw = b.trunc::<W128, W>(yl);
+            let and = b.and::<W>(xw, yw);
+            let z = b.konst::<W>(W::from_u128(0));
+            use polyisa_sem::Cmp;
+            let is_ne = cmp_bit::<B, W>(b, Cmp::Ne, and, z);
+            let bit = if neg { b.xor::<W64>(is_ne, one) } else { is_ne };
+            let idx = p * per_part + i;
+            let sh = b.konst::<W64>(W64::from_u128(idx as u128));
+            let placed = b.shl::<W64>(bit, sh);
+            acc = b.or::<W64>(acc, placed);
+        }
+    }
+    b.set(sem::kref(kdst), acc);
+    Ok(())
+}
+
 /// VPCMP/VPCMPU の EVEX 形。要素ごとに src1/src2 を比較し、結果ビットを
 /// マスクレジスタに書く。imm8[2:0] は述語(0=EQ,1=LT,2=LE,3=FALSE,
 /// 4=NEQ,5=NLT,6=NLE,7=TRUE)。signed は符号付き比較かどうか。
@@ -8007,12 +8201,33 @@ pub fn evcmp<B: Backend, W: polyisa_sem::Width>(
     d: &MapDec,
     ea: &Rm<B::V<W64>>,
 ) -> Result<(), B::Exit> {
+    let pred = (d.imm as u8) & 7;
+    evcmp_pred::<B, W>(b, signed, pred, d, ea)
+}
+
+/// VPCMPEQ*/VPCMPGT* の EVEX 0F/0F38 形。述語は imm ではなく固定
+/// (eq=0、gt=6)。
+pub fn evcmp_fix<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    pred: u8,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    evcmp_pred::<B, W>(b, true, pred, d, ea)
+}
+
+fn evcmp_pred<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    signed: bool,
+    pred: u8,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
     use polyisa_sem::Cmp;
     let reg_form = matches!(ea, Rm::Reg(_));
     let n = ev_parts(d, reg_form);
     let kdst = (d.modrm >> 3) & 7;
     let src1 = d.vex_v;
-    let pred = (d.imm as u8) & 7;
     let mut acc = b.konst::<W64>(W64::from_u128(0));
     let per_part = (128 / W::BITS) as usize;
     for p in 0..4 {
@@ -17397,17 +17612,19 @@ fn ev_parts(d: &MapDec, reg_form: bool) -> usize {
 /// 要素を 128 ビット全幅に複製する（埋め込み broadcast 用）。
 /// `v` は下位 `ebits`（32 または 64）に要素値を持つ W128。
 fn ev_splat128<B: Backend>(b: &mut B, v: B::V<W128>, ebits: u32) -> B::V<W128> {
-    assert!(ebits == 32 || ebits == 64, "ev_splat128: ebits={ebits}");
-    let sh = b.konst::<W128>(W128::from_u128(u128::from(ebits)));
-    let hi = b.shl::<W128>(v, sh);
-    let v = b.or::<W128>(v, hi);
-    if ebits == 32 {
-        let sh = b.konst::<W128>(W128::from_u128(64));
+    assert!(
+        matches!(ebits, 8 | 16 | 32 | 64),
+        "ev_splat128: ebits={ebits}"
+    );
+    let mut v = v;
+    let mut w = ebits;
+    while w < 128 {
+        let sh = b.konst::<W128>(W128::from_u128(u128::from(w)));
         let hi = b.shl::<W128>(v, sh);
-        b.or::<W128>(v, hi)
-    } else {
-        v
+        v = b.or::<W128>(v, hi);
+        w *= 2;
     }
+    v
 }
 
 /// EVEX r/m ソースの part `p`（128 ビット単位）を読む。

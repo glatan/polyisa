@@ -4362,10 +4362,14 @@ fn dispatch_map_inner<B: Backend>(
         | Insn::VmovapdWvXvEvexVl => sem_ea::emovdqu(b, d, &ea, true, true),
         Insn::Vmovdqu32XvWv
         | Insn::Vmovdqu32XvWvVl
+        | Insn::Vmovdqu8XvWv
+        | Insn::Vmovdqu8XvWvVl
         | Insn::Vmovdqa32XvWv
         | Insn::Vmovdqa32XvWvVl => sem_ea::emovdqu(b, d, &ea, false, d.vex_w),
         Insn::Vmovdqu32WvXv
         | Insn::Vmovdqu32WvXvVl
+        | Insn::Vmovdqu8WvXv
+        | Insn::Vmovdqu8WvXvVl
         | Insn::Vmovdqa32WvXv
         | Insn::Vmovdqa32WvXvVl => sem_ea::emovdqu(b, d, &ea, true, d.vex_w),
         // EVEX パック演算は efloat/eint/elogic/eabs の腕に統合
@@ -5046,6 +5050,60 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpmovsxdqXvWvEvex | Insn::VpmovsxdqXvWvEvexVl => {
             sem_ea::epmovx::<B, W32, W64>(b, true, d, &ea)
         }
+        Insn::Vpmovm2bXvKq | Insn::Vpmovm2bXvKqVl => sem_ea::epmovm2::<B, W8>(b, d),
+        Insn::Vpmovm2wXvKq | Insn::Vpmovm2wXvKqVl => sem_ea::epmovm2::<B, W16>(b, d),
+        Insn::Vpmovm2dXvKq | Insn::Vpmovm2dXvKqVl => sem_ea::epmovm2::<B, W32>(b, d),
+        Insn::Vpmovm2qXvKq | Insn::Vpmovm2qXvKqVl => sem_ea::epmovm2::<B, W64>(b, d),
+        Insn::Vpmovb2mXvKq | Insn::Vpmovb2mXvKqVl => sem_ea::epmov2m::<B, W8>(b, d, &ea),
+        Insn::Vpmovw2mXvKq | Insn::Vpmovw2mXvKqVl => sem_ea::epmov2m::<B, W16>(b, d, &ea),
+        Insn::Vpmovd2mXvKq | Insn::Vpmovd2mXvKqVl => sem_ea::epmov2m::<B, W32>(b, d, &ea),
+        Insn::Vpmovq2mXvKq | Insn::Vpmovq2mXvKqVl => sem_ea::epmov2m::<B, W64>(b, d, &ea),
+        Insn::KmovbKqWv => sem_ea::ekmov_ld(b, 1, false, d, &ea),
+        Insn::KmovwKqWv => sem_ea::ekmov_ld(b, 2, false, d, &ea),
+        Insn::KmovdKqWv => sem_ea::ekmov_ld(b, 4, false, d, &ea),
+        Insn::KmovqKqWv => sem_ea::ekmov_ld(b, 8, false, d, &ea),
+        Insn::KmovbWvKq => sem_ea::ekmov_st(b, 1, false, d, &ea),
+        Insn::KmovwWvKq => sem_ea::ekmov_st(b, 2, false, d, &ea),
+        Insn::KmovdWvKq => sem_ea::ekmov_st(b, 4, false, d, &ea),
+        Insn::KmovqWvKq => sem_ea::ekmov_st(b, 8, false, d, &ea),
+        Insn::KmovbKqRv => sem_ea::ekmov_ld(b, 1, true, d, &ea),
+        Insn::KmovwKqRv => sem_ea::ekmov_ld(b, 2, true, d, &ea),
+        Insn::KmovdKqRv => sem_ea::ekmov_ld(b, 4, true, d, &ea),
+        Insn::KmovqKqRv => sem_ea::ekmov_ld(b, 8, true, d, &ea),
+        Insn::KmovbRvKq => sem_ea::ekmov_st(b, 1, true, d, &ea),
+        Insn::KmovwRvKq => sem_ea::ekmov_st(b, 2, true, d, &ea),
+        Insn::KmovdRvKq => sem_ea::ekmov_st(b, 4, true, d, &ea),
+        Insn::KmovqRvKq => sem_ea::ekmov_st(b, 8, true, d, &ea),
+        Insn::VptestmbKqHvWv | Insn::VptestmbKqHvWvVl => sem_ea::evtestm::<B, W8>(b, false, d, &ea),
+        Insn::VptestnmbKqHvWv | Insn::VptestnmbKqHvWvVl => {
+            sem_ea::evtestm::<B, W8>(b, true, d, &ea)
+        }
+        Insn::VptestmwKqHvWv | Insn::VptestmwKqHvWvVl => {
+            sem_ea::evtestm::<B, W16>(b, false, d, &ea)
+        }
+        Insn::VptestnmwKqHvWv | Insn::VptestnmwKqHvWvVl => {
+            sem_ea::evtestm::<B, W16>(b, true, d, &ea)
+        }
+        Insn::VptestmdKqHvWv | Insn::VptestmdKqHvWvVl => {
+            sem_ea::evtestm::<B, W32>(b, false, d, &ea)
+        }
+        Insn::VptestnmdKqHvWv | Insn::VptestnmdKqHvWvVl => {
+            sem_ea::evtestm::<B, W32>(b, true, d, &ea)
+        }
+        Insn::VptestmqKqHvWv | Insn::VptestmqKqHvWvVl => {
+            sem_ea::evtestm::<B, W64>(b, false, d, &ea)
+        }
+        Insn::VptestnmqKqHvWv | Insn::VptestnmqKqHvWvVl => {
+            sem_ea::evtestm::<B, W64>(b, true, d, &ea)
+        }
+        Insn::VpcmpeqbKqHvWv | Insn::VpcmpeqbKqHvWvVl => sem_ea::evcmp_fix::<B, W8>(b, 0, d, &ea),
+        Insn::VpcmpeqwKqHvWv | Insn::VpcmpeqwKqHvWvVl => sem_ea::evcmp_fix::<B, W16>(b, 0, d, &ea),
+        Insn::VpcmpeqdKqHvWv | Insn::VpcmpeqdKqHvWvVl => sem_ea::evcmp_fix::<B, W32>(b, 0, d, &ea),
+        Insn::VpcmpeqqKqHvWv | Insn::VpcmpeqqKqHvWvVl => sem_ea::evcmp_fix::<B, W64>(b, 0, d, &ea),
+        Insn::VpcmpgtbKqHvWv | Insn::VpcmpgtbKqHvWvVl => sem_ea::evcmp_fix::<B, W8>(b, 6, d, &ea),
+        Insn::VpcmpgtwKqHvWv | Insn::VpcmpgtwKqHvWvVl => sem_ea::evcmp_fix::<B, W16>(b, 6, d, &ea),
+        Insn::VpcmpgtdKqHvWv | Insn::VpcmpgtdKqHvWvVl => sem_ea::evcmp_fix::<B, W32>(b, 6, d, &ea),
+        Insn::VpcmpgtqKqHvWv | Insn::VpcmpgtqKqHvWvVl => sem_ea::evcmp_fix::<B, W64>(b, 6, d, &ea),
         Insn::VpcmpbKqHvWvIb | Insn::VpcmpbKqHvWvIbVl => sem_ea::evcmp::<B, W8>(b, true, d, &ea),
         Insn::VpcmpwKqHvWvIb | Insn::VpcmpwKqHvWvIbVl => sem_ea::evcmp::<B, W16>(b, true, d, &ea),
         Insn::VpcmpdKqHvWvIb | Insn::VpcmpdKqHvWvIbVl => sem_ea::evcmp::<B, W32>(b, true, d, &ea),
@@ -5106,6 +5164,8 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VpbroadcastwXvWvEvex => sem_ea::ebroadcast(b, 16, d, &ea),
         Insn::VpbroadcastdXvWvEvex => sem_ea::ebroadcast(b, 32, d, &ea),
         Insn::VpbroadcastqXvWvEvex => sem_ea::ebroadcast(b, 64, d, &ea),
+        Insn::VpbroadcastbXvEv => sem_ea::ebroadcast_gpr(b, 8, d, &ea),
+        Insn::VpbroadcastwXvEv => sem_ea::ebroadcast_gpr(b, 16, d, &ea),
         Insn::VpbroadcastdXvEv => sem_ea::ebroadcast_gpr(b, 32, d, &ea),
         Insn::VpbroadcastqXvEv => sem_ea::ebroadcast_gpr(b, 64, d, &ea),
         Insn::VpbroadcastbXvWv => sem_ea::vpbroadcast(b, 8, d, &ea),
