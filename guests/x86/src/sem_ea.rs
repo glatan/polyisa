@@ -6542,6 +6542,38 @@ fn perm_pick8<B: Backend, W: polyisa_sem::Width>(
     acc.unwrap()
 }
 
+/// EVEX VPBLENDM — マスクビットで rm/vvvv を要素ごとに選択。
+/// dst[i] = k[i] ? rm[i] : vvvv[i](writemask マージは発生しない)。
+/// k ビットを要素幅に展開したビットマスクで選択する。
+pub fn eblendm<B: Backend, W: polyisa_sem::Width>(
+    b: &mut B,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let w64 = W::BITS == 64;
+    let k = ev_k(b, d);
+    let dst = decode::reg_x5(d);
+    let src = d.vex_v;
+    let zero = b.konst::<W128>(W128::from_u128(0));
+    for p in 0..4 {
+        let v = if p < n {
+            let a = b.get(sem::zreg_ref(src, p));
+            let c = ev_src(b, d, ea, p, w64)?;
+            let m = ev_kmask128w(b, k, p, W::BITS);
+            let nm = b.not::<W128>(m);
+            let hi = b.and::<W128>(c, m);
+            let lo = b.and::<W128>(a, nm);
+            b.or::<W128>(hi, lo)
+        } else {
+            zero
+        };
+        b.set(sem::zreg_ref(dst, p), v);
+    }
+    Ok(())
+}
+
 /// EVEX ローテート — imm 形と可変形。
 /// left: 左ローテート。imm は Some(定数) か None(可変=rm がカウント)。
 #[allow(clippy::needless_range_loop)]

@@ -4741,6 +4741,32 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
+    // EVEX VPBLENDM(0F38.66=b/w, 64=d/q) — マスクによる要素選択。
+    for (op, w, mn, ed) in [
+        (0x66u8, false, "vpblendmb", 1u8),
+        (0x66, true, "vpblendmw", 2),
+        (0x64, false, "vpblendmd", 4),
+        (0x64, true, "vpblendmq", 8),
+    ] {
+        for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
+            let sfx = if vl { "_evexvl" } else { "_evex" };
+            let mut it = ex(
+                &format!("{mn}_xv_hv_wv{sfx}"),
+                &[RegX, Vv, RmX],
+                PfxSel::P66,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            it.edisp = ed;
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            v.push(MapItem::Insn(op, it));
+        }
+    }
     // EVEX VPRORVD/VPRORVQ/VPROLVD/VPROLVQ(0F38.14/15) — 可変ローテート。
     for (op, w, mn, ed) in [
         (0x14u8, false, "vprorvd", 4u8),
