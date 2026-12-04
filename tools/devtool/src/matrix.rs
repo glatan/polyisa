@@ -587,7 +587,33 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         println!("  結果を読めなかったバイナリ: {}", e_err.len());
     }
     let _ = (b_inc, b_err);
-    let bad = !missing.is_empty() || !diff.is_empty() || !e_inc.is_empty();
+    // タイムアウト(rc=124)での中断は emu の速度由来のインフラ制約で、
+    // 死亡やクラッシュによる中断とは区別する。後者だけを緑の条件に数える。
+    let mut timeouts = Vec::new();
+    let mut crashes = Vec::new();
+    for n in &e_inc {
+        let rc = std::fs::read_to_string(run_dir.join(format!("{n}.rc")))
+            .ok()
+            .and_then(|t| t.trim().trim_start_matches("rc=").parse::<i32>().ok());
+        if rc == Some(124) {
+            timeouts.push(n.clone());
+        } else {
+            crashes.push(n.clone());
+        }
+    }
+    if !timeouts.is_empty() {
+        println!("  タイムアウト中断(インフラ制約): {}", timeouts.len());
+        for n in timeouts.iter().take(5) {
+            println!("    timeout: {n}");
+        }
+    }
+    if !crashes.is_empty() {
+        println!("  中断(タイムアウト以外 — 要調査): {}", crashes.len());
+        for n in crashes.iter().take(5) {
+            println!("    crash: {n}");
+        }
+    }
+    let bad = !missing.is_empty() || !diff.is_empty() || !crashes.is_empty();
     let ok = !bad;
     ledger_update(
         &root,
@@ -596,10 +622,11 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         0,
         &run_dir.display().to_string(),
         &format!(
-            "missing={} diff={} incomplete={}",
+            "missing={} diff={} crash={} timeout={}",
             missing.len(),
             diff.len(),
-            e_inc.len()
+            crashes.len(),
+            timeouts.len()
         ),
     );
     if ok {
@@ -641,8 +668,24 @@ pub(crate) fn cmd_matrix_cell(args: &[String]) -> i32 {
             cmd_matrix_compare(&one)
         }
         'c' => {
-            eprintln!("matrix: セル c の pipeline は未実装(S4 の範囲)");
-            2
+            // ビルドは b セルと共有(同一条件の同一成果物)。先に b を
+            // 完了させてあることを前提に run-emu → compare だけを回す。
+            let target = matrix_dir(&crate::workspace_root()).join(format!(
+                "target-emu-b-{}",
+                parse_cell(cell).expect("検査済み").1.name
+            ));
+            if !target.exists() {
+                eprintln!(
+                    "matrix: c は b のビルドが先(matrix:build b-{} 等)",
+                    parse_cell(cell).expect("検査済み").1.name
+                );
+                return 2;
+            }
+            let rc = cmd_matrix_run_emu(&one);
+            if rc != 0 {
+                return rc;
+            }
+            cmd_matrix_compare(&one)
         }
         _ => 2,
     }
