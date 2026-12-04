@@ -2362,6 +2362,7 @@ const X86_32_SYSCALLS: &[(&str, SysFn)] = &[
     ("lseek", sys_lseek),
     ("llseek", sys_llseek),
     ("getdents64", sys_getdents64),
+    ("statx", sys_statx),
     ("sendfile", sys_sendfile),
     ("time", sys_time),
     ("gettimeofday", sys_gettimeofday),
