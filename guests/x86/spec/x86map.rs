@@ -2997,6 +2997,37 @@ pub fn build_maps(m: &mut Model) {
             vmx(&format!("{mn}_xv_hv_wv_ib"), &[RegX, Vv, RmX, Imm(B8)], sel, l, false, "{op} {x}, {h}, {w}, {i}", "alu"),
         ));
     }
+    // VCMPPS/PD/SS/SD の EVEX 形(0F.C2)。結果は k レジスタで imm は
+    // 32 述語。ps/pd はパック、ss/sd はスカラ(要素 0 のみ)。
+    for (sel, w, mn) in [
+        (PfxSel::Plain, false, "vcmpps"),
+        (PfxSel::P66, true, "vcmppd"),
+        (PfxSel::PF3, false, "vcmpss"),
+        (PfxSel::PF2, true, "vcmpsd"),
+    ] {
+        let scalar = matches!(sel, PfxSel::PF3 | PfxSel::PF2);
+        let lls: &[(u8, bool)] = if scalar {
+            &[(0b111u8, false)]
+        } else {
+            &[(0b100u8, false), (0b011, true)]
+        };
+        for (ll, vl) in lls.iter().copied() {
+            let mut it = ex(
+                &format!("{mn}_kq_hv_wv_ib_evex{}", if vl { "_vl" } else { "" }),
+                &[RegX, Vv, RmX, Imm(B8)],
+                sel,
+                ll,
+                false,
+                "{op} {x}, {h}, {w}, {i}",
+                "alu",
+            );
+            it.wsel = Some(w);
+            if vl {
+                it.when = Pred::Flag("avx512vl".to_string());
+            }
+            m0f.push(MapItem::Insn(0xC2, it));
+        }
+    }
     // VPMULUDQ/VPMADDWD/VPSADBW（F4-F6）。128 は AVX、256 は AVX2。
     for (b, mn) in [(0xF4u8, "vpmuludq"), (0xF5, "vpmaddwd"), (0xF6, "vpsadbw")] {
         let n = format!("{mn}_xv_hv_wv");

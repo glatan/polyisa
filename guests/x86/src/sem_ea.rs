@@ -8939,6 +8939,71 @@ pub fn evtestm<B: Backend, W: polyisa_sem::Width>(
     Ok(())
 }
 
+/// VCMPPS/PD/SS/SD の EVEX 形(0F.C2)。要素ごとに浮動小数点を比較し
+/// 結果ビットを k レジスタに書く。imm[4:0] は 32 述語だが bit3/4 は
+/// quiet/signaling の違いのみで、例外をモデル化しない本実装では
+/// 意味に影響しない(fcmp_pred の low3bit 分解で正しい真偽値)。
+/// スカラ形(ss/sd)は要素 0 のみ比較し上位ビットは 0。
+pub fn evcmpf<B: Backend>(
+    b: &mut B,
+    fbits: u32,
+    scalar: bool,
+    d: &MapDec,
+    ea: &Rm<B::V<W64>>,
+) -> Result<(), B::Exit> {
+    let pred = d.imm as u8;
+    let reg_form = matches!(ea, Rm::Reg(_));
+    let n = ev_parts(d, reg_form);
+    let kdst = (d.modrm >> 3) & 7;
+    let src1 = d.vex_v;
+    let w64 = fbits == 64;
+    let per_part = if scalar {
+        1usize
+    } else {
+        (128 / fbits) as usize
+    };
+    let one = b.konst::<W64>(W64::from_u128(1));
+    let zero64 = b.konst::<W64>(W64::from_u128(0));
+    let mut acc = zero64;
+    for p in 0..4 {
+        if p >= n {
+            continue;
+        }
+        let x = b.get(sem::zreg_ref(src1, p));
+        let y = ev_src(b, d, ea, p, w64)?;
+        for i in 0..per_part {
+            if scalar && (p != 0 || i != 0) {
+                continue;
+            }
+            let at = (i as u32) * fbits;
+            let xl = lane128(b, x, at, fbits);
+            let yl = lane128(b, y, at, fbits);
+            let m = if w64 {
+                let xw = b.trunc::<W128, W64>(xl);
+                let yw = b.trunc::<W128, W64>(yl);
+                let af = b.trunc::<W64, polyisa_sem::F64>(xw);
+                let cf = b.trunc::<W64, polyisa_sem::F64>(yw);
+                fcmp_pred::<B, polyisa_sem::F64>(b, pred, true, af, cf)
+            } else {
+                let xw = b.trunc::<W128, W32>(xl);
+                let yw = b.trunc::<W128, W32>(yl);
+                let af = b.trunc::<W32, polyisa_sem::F32>(xw);
+                let cf = b.trunc::<W32, polyisa_sem::F32>(yw);
+                fcmp_pred::<B, polyisa_sem::F32>(b, pred, true, af, cf)
+            };
+            let bit = b.select::<W64>(m, one, zero64);
+            let idx = p * per_part + i;
+            let sh = b.konst::<W64>(W64::from_u128(idx as u128));
+            let placed = b.shl::<W64>(bit, sh);
+            acc = b.or::<W64>(acc, placed);
+        }
+    }
+    let k = ev_k(b, d);
+    acc = b.and::<W64>(acc, k);
+    b.set(sem::kref(kdst), acc);
+    Ok(())
+}
+
 /// VPCMP/VPCMPU の EVEX 形。要素ごとに src1/src2 を比較し、結果ビットを
 /// マスクレジスタに書く。imm8[2:0] は述語(0=EQ,1=LT,2=LE,3=FALSE,
 /// 4=NEQ,5=NLT,6=NLE,7=TRUE)。signed は符号付き比較かどうか。

@@ -1825,6 +1825,11 @@ fn run_mode_go(
     // 予算を使い切っても、初期プロセスの終了コードで締める。
     // 永久に回る子孫（デモン化）でエミュレータが止まらないように
     // する保険で、shell から見える終了コードとも一致する。
+    if matches!(out, Outcome::StepLimit { .. }) && std::env::var_os("POLYISA_HIST").is_some() {
+        for (e, i) in hist.iter() {
+            eprintln!("hist {e:#x} {i}");
+        }
+    }
     match out {
         Outcome::StepLimit { .. } => match sys.root_exit_code() {
             Some(code) => Outcome::Exit(u64::from(code)),
@@ -4957,6 +4962,14 @@ fn dispatch_map_inner<B: Backend>(
         Insn::VmovqWvXv => sem_ea::vmovq_w_x(b, d, &ea),
         Insn::VlddquXvMv => sem_ea::vmov_x_w(b, d, &ea),
         // VEX の比較（32 述語）。
+        Insn::VcmppsKqHvWvIbEvex | Insn::VcmppsKqHvWvIbEvexVl => {
+            sem_ea::evcmpf(b, 32, false, d, &ea)
+        }
+        Insn::VcmppdKqHvWvIbEvex | Insn::VcmppdKqHvWvIbEvexVl => {
+            sem_ea::evcmpf(b, 64, false, d, &ea)
+        }
+        Insn::VcmpssKqHvWvIbEvex => sem_ea::evcmpf(b, 32, true, d, &ea),
+        Insn::VcmpsdKqHvWvIbEvex => sem_ea::evcmpf(b, 64, true, d, &ea),
         Insn::VcmppsXvHvWvIb => sem_ea::vpfloat(b, sem_ea::Fop::Cmp(d.imm as u8), 32, d, &ea),
         Insn::VcmppdXvHvWvIb => sem_ea::vpfloat(b, sem_ea::Fop::Cmp(d.imm as u8), 64, d, &ea),
         Insn::VcmpssXvHvWvIb => sem_ea::vsfloat(b, sem_ea::Fop::Cmp(d.imm as u8), 32, d, &ea),
