@@ -225,6 +225,32 @@ pub(crate) fn load_shard_dir(outdir: &Path) -> Result<(TestSet, Vec<String>, Vec
     }
     entries.sort();
 
+    // 同一 stem(= hash 接尾辞を落とした名前)の rc が複数あるときは
+    // 最新のものだけを採用する。emu の列挙はバイナリの再ビルド等で
+    // hash が変わると別名の rc が残り、陳腐な結果が二重に混ざる。
+    {
+        let mut newest: std::collections::HashMap<String, (String, std::time::SystemTime)> =
+            std::collections::HashMap::new();
+        for rcf in &entries {
+            if !rcf.ends_with(".rc") {
+                continue;
+            }
+            let stem = strip_hash_suffix(&rcf[..rcf.len() - 3]).to_string();
+            let mt = std::fs::metadata(outdir.join(rcf))
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            match newest.get(&stem) {
+                Some((_, old)) if *old >= mt => {}
+                _ => {
+                    newest.insert(stem, (rcf.clone(), mt));
+                }
+            }
+        }
+        let keep: std::collections::HashSet<&str> =
+            newest.values().map(|(f, _)| f.as_str()).collect();
+        entries.retain(|e| !e.ends_with(".rc") || keep.contains(e.as_str()));
+    }
+
     let mut tests = TestSet::default();
     let mut incomplete = Vec::new();
     let mut errors = Vec::new();
