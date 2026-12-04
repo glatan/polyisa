@@ -441,8 +441,11 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
         return 1;
     }
     let mut env = selftest::ShardEnv::from_env(&root);
-    // toolchain の cpu 分散に耐える実績 spec(consensus の既定)を使う。
+    // テストバイナリは対象レベルの spec で実行するのがセルの意味論。
+    // (ビルド時と違い toolchain の cpu 分散は絡まない。std の動的分散は
+    // v1 レベルの cpuid に従って退避するはずで、それ自体が検証対象。)
     // MATRIX_RUN_CPU で上書きできる。
+    env.cpu = level.emu_cpu.to_string();
     if let Ok(cpu) = std::env::var("MATRIX_RUN_CPU") {
         env.cpu = cpu;
     }
