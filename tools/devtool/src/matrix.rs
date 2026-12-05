@@ -385,6 +385,11 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
         .arg("--env")
         .arg("CARGO_NET_OFFLINE=true")
         .arg("--env")
+        .arg(format!(
+            "CARGO_BUILD_JOBS={}",
+            std::env::var("MATRIX_CARGO_JOBS").unwrap_or_else(|_| "2".to_string())
+        ))
+        .arg("--env")
         .arg(format!("CARGO_TARGET_DIR={}", target.display()))
         .arg("--env")
         .arg(format!("TMPDIR={}", tmpdir.display()))
