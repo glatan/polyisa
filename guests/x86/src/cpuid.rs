@@ -476,10 +476,10 @@ pub fn xstate_size(mask: u64) -> u64 {
 /// XCOMP_SUPP は leaf D の uabi 成分と一致する）。
 #[must_use]
 pub fn xcomp_supp(features: &BTreeSet<String>) -> u64 {
-    // bit9 の PKRU は polyisa が無条件に持つ状態なので常に対応
-    // 成分とする（xsave 非対応モデルでは xcomp_supp 自体が
-    // 参照されない）。
-    let mut m = 0x203u64;
+    // bit9 の PKRU は実機 Linux の xcr0/xcomp_supp が立てない
+    // (pku 未宣言の構成では)ため含めない — 含めると xcr0 初期値が
+    // 実機とずれ x86ext の対照が崩れる。
+    let mut m = 0x3u64;
     if features.contains("avx") {
         m |= 0x4;
     }
