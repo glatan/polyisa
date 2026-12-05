@@ -1044,6 +1044,10 @@ fn run_one(bin: &str, cwd: &str, outdir: &Path, env: &ShardEnv) -> i32 {
     // pid 命名の temp dir 衝突を避けるためバイナリごとに TMPDIR を隔離する
     // (shell 版にはなかった改良 — 衝突失敗の実績がある)。
     let tmpdir = outdir.join(format!("tmp-{name}"));
+    // emu では guest pid が決定的なので、前回実行の残滓(pid 命名の
+    // temp path)が残っているとテストが AlreadyExists で fail する。
+    // バイナリごとの隔離に加えて、使用前に空にする。
+    let _ = std::fs::remove_dir_all(&tmpdir);
     let _ = std::fs::create_dir_all(&tmpdir);
     let mut cmd = std::process::Command::new(&env.cli);
     cmd.arg("run")
