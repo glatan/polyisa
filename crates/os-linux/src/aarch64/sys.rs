@@ -1704,6 +1704,8 @@ mod tests {
         // /bin/busybox ではなく <root>/bin/busybox を指す（回帰: ホスト
         // 側でダングリングして stat/open が失敗していた）。
         let dir = std::env::temp_dir().join(format!("polyisa-root-{}", std::process::id()));
+        // emu では guest pid が決定的なので再実行で衝突する — 先に掃除する
+        let _ = std::fs::remove_dir_all(&dir);
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("busybox"), b"x").unwrap();
