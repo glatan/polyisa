@@ -476,10 +476,11 @@ pub fn xstate_size(mask: u64) -> u64 {
 /// XCOMP_SUPP は leaf D の uabi 成分と一致する）。
 #[must_use]
 pub fn xcomp_supp(features: &BTreeSet<String>) -> u64 {
-    // bit9 の PKRU は実機 Linux の xcr0/xcomp_supp が立てない
-    // (pku 未宣言の構成では)ため含めない — 含めると xcr0 初期値が
-    // 実機とずれ x86ext の対照が崩れる。
-    let mut m = 0x3u64;
+    // bit9 の PKRU は実機 Linux が xcomp_supp/xcr0 に立てる
+    // (このホストで実測 0x2e7)。emu は実機忠実に含める — x86ext の
+    // 固定期待値が 0xe7 なのはホスト側も fails する陳腐化した
+    // テスト側の問題であり、emu 側を合わせてはいけない。
+    let mut m = 0x203u64;
     if features.contains("avx") {
         m |= 0x4;
     }
