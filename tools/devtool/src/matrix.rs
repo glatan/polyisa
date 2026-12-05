@@ -369,6 +369,19 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let td_link = snap.join(".testdata");
     if !td_link.exists() {
         let _ = std::os::unix::fs::symlink(root.join(".testdata"), &td_link);
+    } else if td_link.is_dir() && !td_link.is_symlink() {
+        // 実ディレクトリとして部分的に存在する場合(過去の複製等)は、
+        // 不足しているトップレベルエントリを実体への symlink で補完する。
+        // 受入計測が fixture を snap 経由の相対パスで解決できることが前提。
+        if let Ok(rd) = std::fs::read_dir(root.join(".testdata")) {
+            for ent in rd.flatten() {
+                let name = ent.file_name();
+                let dst = td_link.join(&name);
+                if !dst.exists() {
+                    let _ = std::os::unix::fs::symlink(ent.path(), &dst);
+                }
+            }
+        }
     }
     println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
