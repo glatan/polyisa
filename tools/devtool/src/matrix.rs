@@ -385,6 +385,11 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
         .arg("--env")
         .arg("CARGO_NET_OFFLINE=true")
         .arg("--env")
+        // ワンショットビルドでは増分コンパイルの利益がなく、無効化
+        // セッションの再帰削除が emu 内で失敗してビルドが死ぬのを
+        // 回避する(os error 2 での死亡を確認済み)
+        .arg("CARGO_INCREMENTAL=0")
+        .arg("--env")
         .arg(format!(
             "CARGO_BUILD_JOBS={}",
             std::env::var("MATRIX_CARGO_JOBS").unwrap_or_else(|_| "2".to_string())
