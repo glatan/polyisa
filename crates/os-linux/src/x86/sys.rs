@@ -4238,18 +4238,54 @@ fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    let r = {
+    // カーネル内のロック表で仲裁する。ホスト flock に頼ると非停止でしか
+    // 取れず、並行 cargo のパッケージキャッシュ競合で破たんする。
+    // flock は全体施錠なのでレンジは [0, MAX)。解放は close 時に
+    // close_fd が行う(fcntl と同じ表・同じ owner 規約)。
+    let key = {
         let fds = sys.fds.borrow();
-        fds.file(fd).map(|f| polyisa_host::flock(f, op | LOCK_NB))
-    };
-    match r {
-        Some(Ok(())) => set64(env, Gpr(0), 0),
-        Some(Err(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-            set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN))
+        let Some(file) = fds.file(fd) else {
+            set64(env, Gpr(0), cx.neg(EBADF));
+            return Some(TrapOutcome::Handled);
+        };
+        match polyisa_host::fstat(file) {
+            Ok(st) => (st.dev, st.ino),
+            Err(_) => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
         }
-        Some(Err(_)) => set64(env, Gpr(0), cx.neg(EBADF)),
-        None => set64(env, Gpr(0), cx.neg(EBADF)),
+    };
+    let owner = {
+        let me = sys.ensure_self().0;
+        if sys.tgid != 0 { sys.tgid } else { me }
+    };
+    let write = kind == LOCK_EX;
+    let conflict = if kind == LOCK_UN {
+        None
+    } else {
+        sys.flocks.borrow().conflict(key, owner, 0, u64::MAX, write)
+    };
+    if let Some(c) = conflict {
+        let _ = c;
+        if op & LOCK_NB != 0 {
+            set64(env, Gpr(0), cx.neg(crate::x86::EAGAIN));
+            return Some(TrapOutcome::Handled);
+        }
+        let id = sys.ensure_self();
+        if sys.interrupt_blocked_syscall(env, cx.neg(crate::x86::EINTR), true) {
+            return Some(TrapOutcome::Handled);
+        }
+        sys.queue.0.borrow_mut().meta.block(
+            polyisa_kernel::ThreadId(id.0),
+            polyisa_kernel::ThreadWait::Lock,
+        );
+        return Some(TrapOutcome::Blocked);
     }
+    let lk = if kind == LOCK_UN { None } else { Some(write) };
+    sys.flocks.borrow_mut().apply(key, owner, 0, u64::MAX, lk);
+    sys.queue.0.borrow_mut().meta.unblock_locks();
+    set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
 
