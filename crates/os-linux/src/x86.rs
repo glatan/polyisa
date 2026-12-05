@@ -1430,6 +1430,10 @@ pub fn synth_stat(fd: u32, mode: u32, is64: bool) -> Vec<u8> {
     }
 }
 
+fn perm_bits(m: &std::fs::Metadata) -> u32 {
+    polyisa_host::stat_of_metadata(m).mode & 0o7777
+}
+
 pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
     let mut st = [0u8; 144];
     // S_IFDIR/S_IFREG/S_IFLNK。fifo 等の判別は可搬 API にないため、
@@ -1447,7 +1451,7 @@ pub fn stat144(m: &std::fs::Metadata, ino: u64) -> [u8; 144] {
         S_IFREG
     };
     st[8..16].copy_from_slice(&ino.to_le_bytes());
-    st[24..28].copy_from_slice(&(kind | 0o700).to_le_bytes());
+    st[24..28].copy_from_slice(&(kind | perm_bits(m)).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
     // atime/mtime/ctime。x86-64 struct stat は {sec i64, nsec i64} の対を
     // 72/88/104 に持つ。statx と一致させ cargo の fingerprint が効くようにする。
@@ -1481,7 +1485,7 @@ pub fn stat64(m: &std::fs::Metadata, ino: u64) -> [u8; 96] {
         S_IFREG
     };
     st[8..16].copy_from_slice(&ino.to_le_bytes());
-    st[16..20].copy_from_slice(&(kind | 0o700).to_le_bytes());
+    st[16..20].copy_from_slice(&(kind | perm_bits(m)).to_le_bytes());
     st[48..56].copy_from_slice(&(m.len() as i64).to_le_bytes());
     // atime/mtime/ctime。i386 stat64 は {sec u32, nsec u32} の対を
     // 72/80/88 に持つ。statx/stat144 と同じ実時刻を入れる。
