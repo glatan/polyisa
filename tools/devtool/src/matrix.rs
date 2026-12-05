@@ -494,12 +494,29 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
         return 2;
     }
     println!("matrix: {cell}: バイナリを列挙中");
-    let entries = match selftest::enumerate_with_env(&root, Some(&rustflags(&level)), Some(&target))
-    {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("matrix: 列挙失敗: {e}");
-            return 1;
+    // c セルは b の emu ビルド成果物を測るのが意味論。cargo 再列挙は
+    // host 側の unit hash を計算するため emu ビルドの artifact と一致せず、
+    // 古い試行の残骸や host 再ビルドを計測してしまう(実害を確認済み)。
+    // build.log に記録された真の成果物列を駆動源にする。
+    let entries = if cell.starts_with('c') {
+        let blog = matrix_dir(&root)
+            .join(format!("b-{}", level.name))
+            .join("build.log");
+        let text = match std::fs::read_to_string(&blog) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("matrix: {} を読めない: {e}(matrix:build を先に)", blog.display());
+                return 2;
+            }
+        };
+        artifacts_from(&text)
+    } else {
+        match selftest::enumerate_with_env(&root, Some(&rustflags(&level)), Some(&target)) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("matrix: 列挙失敗: {e}");
+                return 1;
+            }
         }
     };
     if entries.is_empty() {
