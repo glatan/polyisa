@@ -344,7 +344,7 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let cp = std::process::Command::new("sh")
         .arg("-c")
         .arg(format!(
-            "tar cf - --exclude=./target --exclude=./.git --exclude=./.local . | tar xf - -C {}",
+            "tar cf - --exclude=./target --exclude=./.git --exclude=./.local --exclude=./.testdata . | tar xf - -C {}",
             snap.display()
         ))
         .current_dir(&root)
@@ -362,6 +362,13 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             eprintln!("matrix: スナップショットの複製に失敗: {e}");
             return 2;
         }
+    }
+    // .testdata は巨大(8GB+)で zoneinfo のハードリンクが tar を
+    // 壊すため除外し、実体へのシンボリックリンクで参照する。
+    // 読み取り用途(fixture 参照)はこれで足りる。
+    let td_link = snap.join(".testdata");
+    if !td_link.exists() {
+        let _ = std::os::unix::fs::symlink(root.join(".testdata"), &td_link);
     }
     println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
