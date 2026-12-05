@@ -621,6 +621,10 @@ pub(crate) fn cmd_run(args: &[String]) -> i32 {
         .arg(format!("PATH={tc}/bin:/usr/bin:/bin"))
         .arg("--env")
         .arg("CARGO_NET_OFFLINE=true")
+        // 入れ子エミュレーション(program 系テスト)が内側でも JIT を
+        // 使うように伝播する。ゲスト環境は既定で空なので明示が必要。
+        .arg("--env")
+        .arg("POLYISA_JIT=1")
         .arg("--env")
         .arg(format!("CARGO_TARGET_DIR={}", target_dir.display()));
     // EMU_EXTRA_ENV はスペース区切り KEY=VAL(sh 版の SC2206 と同じ分割)。
