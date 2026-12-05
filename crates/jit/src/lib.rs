@@ -440,7 +440,7 @@ impl Jit {
             threshold: std::env::var("POLYISA_JIT_THRESHOLD")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(16),
+                .unwrap_or(4),
             ran: 0,
             interp: 0,
             chains: 0,
