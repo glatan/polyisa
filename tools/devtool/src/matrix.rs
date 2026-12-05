@@ -407,6 +407,8 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             "test",
             "--workspace",
             "--no-run",
+            "--target",
+            "x86_64-unknown-linux-gnu",
             "--message-format",
             "json",
         ])
