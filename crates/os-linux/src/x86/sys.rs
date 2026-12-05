@@ -2400,7 +2400,8 @@ fn sys_open(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     // open は dirfd を持たない。パスは AT_FDCWD からの相対パスとして開く。
     let path_addr = get64(env, cx.r_a);
     let flags = get64(env, cx.r_b) as u32;
-    open_at_cwd(sys, env, cx, path_addr, flags)
+    let mode = get64(env, cx.r_c) as u32;
+    open_at_cwd(sys, env, cx, path_addr, flags, mode)
 }
 
 fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
@@ -2408,8 +2409,9 @@ fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     let dirfd = get64(env, cx.r_a);
     let path_addr = get64(env, cx.r_b);
     let flags = get64(env, cx.r_c) as u32;
+    let mode = get64(env, cx.r_d) as u32;
     if cx.is_at_fdcwd(dirfd) {
-        return open_at_cwd(sys, env, cx, path_addr, flags);
+        return open_at_cwd(sys, env, cx, path_addr, flags, mode);
     }
     // dirfd 相対。dirfd の実パスに継いで開く（newfstatat/statx と
     // 同じく jail 解決は dirfd を開いた時点で済んでいる）。絶対
@@ -2417,7 +2419,7 @@ fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
     // （remove_dir_all 等）が使う。
     let path_bytes = crate::x86::guest_c_string(env, path_addr).unwrap_or_default();
     if path_bytes.starts_with('/') {
-        return open_at_cwd(sys, env, cx, path_addr, flags);
+        return open_at_cwd(sys, env, cx, path_addr, flags, mode);
     }
     if path_bytes.is_empty() {
         set64(env, Gpr(0), cx.neg(ENOENT));
@@ -2433,7 +2435,7 @@ fn sys_openat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOut
         set64(env, Gpr(0), cx.neg(EBADF));
         return Some(TrapOutcome::Handled);
     };
-    let out = open_resolved_path(sys, env, cx, flags, host_path);
+    let out = open_resolved_path(sys, env, cx, flags, mode, host_path);
     openat_done(sys, env, flags, out)
 }
 
@@ -2567,8 +2569,9 @@ fn open_at_cwd(
     cx: &SysCtx,
     path_addr: u64,
     flags: u32,
+    mode: u32,
 ) -> Option<TrapOutcome> {
-    let out = open_at_cwd_run(sys, env, cx, path_addr, flags);
+    let out = open_at_cwd_run(sys, env, cx, path_addr, flags, mode);
     openat_done(sys, env, flags, out)
 }
 
@@ -2597,6 +2600,7 @@ fn open_at_cwd_run(
     cx: &SysCtx,
     path_addr: u64,
     flags: u32,
+    mode: u32,
 ) -> Option<TrapOutcome> {
     // 書込み・生成・切詰めを受け付ける。O_NONBLOCK/O_DIRECTORY/O_NOFOLLOW 等は無視する。
     // truncate/cp/split が O_WRONLY|O_CREAT 等で開く。Ref: SRC-LINUX (7.3).
@@ -2795,7 +2799,7 @@ Cpus_allowed_list:\t0
             }
         });
     }
-    open_resolved_path(sys, env, cx, flags, path)
+    open_resolved_path(sys, env, cx, flags, mode, path)
 }
 
 /// 解決済みのホストパスを `flags` の意味で開いて fd を割り当てる。
@@ -2805,6 +2809,7 @@ fn open_resolved_path(
     env: &mut BareEnv,
     cx: &SysCtx,
     flags: u32,
+    mode: u32,
     path: String,
 ) -> Option<TrapOutcome> {
     const O_ACCMODE: u32 = 3;
@@ -2819,19 +2824,22 @@ fn open_resolved_path(
     }
     let want_write = acc != 0 || flags & (O_CREAT | O_TRUNC | O_APPEND) != 0;
     let opened = if want_write {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.read(acc != 1);
-        opts.write(true);
-        if flags & O_CREAT != 0 {
-            if flags & O_EXCL != 0 {
-                opts.create_new(true);
-            } else {
-                opts.create(true);
-            }
-        }
-        opts.truncate(flags & O_TRUNC != 0);
-        opts.append(flags & O_APPEND != 0);
-        opts.open(&path)
+        let create_new = flags & (O_CREAT | O_EXCL) == (O_CREAT | O_EXCL);
+        let create = flags & O_CREAT != 0 && !create_new;
+        let perm = if flags & O_CREAT != 0 {
+            (mode & 0o7777) & !sys.umask
+        } else {
+            0o666
+        };
+        polyisa_host::open_with_mode(
+            &path,
+            acc != 1,
+            create,
+            create_new,
+            flags & O_TRUNC != 0,
+            flags & O_APPEND != 0,
+            perm,
+        )
     } else {
         std::fs::File::open(&path)
     };
@@ -8467,19 +8475,38 @@ fn sys_utimensat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<Trap
     crate::x86::sys_utimensat(&root, &cwd, &sys.fds.borrow(), &sys.std_paths, env, cx)
 }
 
-fn sys_chmod(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
-    crate::x86::sys_chmod(env, cx)
+fn sys_chmod(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    sys.ensure_cwd();
+    crate::x86::sys_chmod_impl(&sys.guest_root.clone(), &sys.cwd.clone(), env, cx)
 }
 
-fn sys_fchmod(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は `os-linux` に置く。WP2 の移管が終わるまでの適合層。
-    crate::x86::sys_fchmod(env, cx)
+fn sys_fchmod(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    let std_paths = sys.std_paths.clone();
+    let fds = sys.fds.clone();
+    let f = move |fd: u32| -> Option<String> {
+        if fd < 3 {
+            std_paths[fd as usize].clone()
+        } else {
+            fds.borrow().path_of(fd).map(str::to_string)
+        }
+    };
+    crate::x86::sys_fchmod_impl(&f, env, cx)
 }
 
-fn sys_fchmodat(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 実体は os-linux に置く。WP2 の移管が終わるまでの適合層。
-    crate::x86::sys_fchmodat(env, cx)
+fn sys_fchmodat(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
+    sys.ensure_cwd();
+    let root = sys.guest_root.clone();
+    let cwd = sys.cwd.clone();
+    let std_paths = sys.std_paths.clone();
+    let fds = sys.fds.clone();
+    let f = move |fd: u32| -> Option<String> {
+        if fd < 3 {
+            std_paths[fd as usize].clone()
+        } else {
+            fds.borrow().path_of(fd).map(str::to_string)
+        }
+    };
+    crate::x86::sys_fchmodat_impl(&root, &cwd, &f, env, cx)
 }
 
 fn sys_chown(_sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {

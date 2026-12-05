@@ -125,6 +125,52 @@ pub fn symlink(_old: &str, _new: &str) -> std::io::Result<()> {
 /// パスの許可ビットを変える（chmod）。ゲストの chmod 系実装が使う。
 /// 非 Unix ホストでは成功だけ返す。
 #[cfg(unix)]
+pub fn open_with_mode(
+    path: &str,
+    acc_read: bool,
+    create: bool,
+    create_new: bool,
+    truncate: bool,
+    append: bool,
+    mode: u32,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(acc_read).write(true);
+    if create_new {
+        opts.create_new(true);
+    } else if create {
+        opts.create(true);
+    }
+    opts.truncate(truncate).append(append);
+    if create || create_new {
+        opts.mode(mode);
+    }
+    opts.open(path)
+}
+
+#[cfg(not(unix))]
+pub fn open_with_mode(
+    path: &str,
+    acc_read: bool,
+    create: bool,
+    create_new: bool,
+    truncate: bool,
+    append: bool,
+    _mode: u32,
+) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(acc_read).write(true);
+    if create_new {
+        opts.create_new(true);
+    } else if create {
+        opts.create(true);
+    }
+    opts.truncate(truncate).append(append);
+    opts.open(path)
+}
+
+#[cfg(unix)]
 pub fn chmod(path: &str, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))

@@ -181,14 +181,87 @@ fn sched_priority_bounds(policy: u64) -> Option<(i32, i32)> {
     }
 }
 
-pub fn sys_chmod(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // chmod/fchmod/fchmodat。試作では権限変更を無視して 0 を返す。
-    set64(env, Gpr(0), 0);
+fn chmod_errno(e: &std::io::Error) -> u32 {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => ENOENT,
+        std::io::ErrorKind::PermissionDenied => EACCES,
+        _ => e.raw_os_error().map(|n| n as u32).unwrap_or(EIO),
+    }
+}
+
+fn chmod_host(env: &mut BareEnv, cx: &SysCtx, host: &str, mode: u32) -> Option<TrapOutcome> {
+    match polyisa_host::chmod(host, mode) {
+        Ok(()) => set64(env, Gpr(0), 0),
+        Err(e) => set64(env, Gpr(0), cx.neg(chmod_errno(&e))),
+    }
     Some(TrapOutcome::Handled)
 }
 
-pub fn sys_fchmod(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    sys_chmod(env, cx)
+pub fn sys_chmod_impl(
+    root: &str,
+    cwd: &str,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    let (path_addr, mode) = (get64(env, cx.r_a), get64(env, cx.r_b));
+    let path = match guest_c_string(env, path_addr) {
+        Some(p) => p,
+        None => {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let Some(host) = resolve_guest_path(root, cwd, &path) else {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    };
+    chmod_host(env, cx, &host, mode as u32)
+}
+
+pub fn sys_fchmodat_impl(
+    root: &str,
+    cwd: &str,
+    fds_path: &dyn Fn(u32) -> Option<String>,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    let (dirfd, path_addr, mode) = (get64(env, cx.r_a), get64(env, cx.r_b), get64(env, cx.r_c));
+    let path = match guest_c_string(env, path_addr) {
+        Some(p) => p,
+        None => {
+            set64(env, Gpr(0), cx.neg(EFAULT));
+            return Some(TrapOutcome::Handled);
+        }
+    };
+    let base = if cx.is_at_fdcwd(dirfd) {
+        cwd.to_string()
+    } else {
+        match fds_path(dirfd as u32) {
+            Some(p) => p,
+            None => {
+                set64(env, Gpr(0), cx.neg(EBADF));
+                return Some(TrapOutcome::Handled);
+            }
+        }
+    };
+    let Some(host) = resolve_guest_path(root, &base, &path) else {
+        set64(env, Gpr(0), cx.neg(EPERM));
+        return Some(TrapOutcome::Handled);
+    };
+    chmod_host(env, cx, &host, mode as u32)
+}
+
+pub fn sys_fchmod_impl(
+    fds_path: &dyn Fn(u32) -> Option<String>,
+    env: &mut BareEnv,
+    cx: &SysCtx,
+) -> Option<TrapOutcome> {
+    let (fd, mode) = (get64(env, cx.r_a), get64(env, cx.r_b));
+    let Some(host) = fds_path(fd as u32) else {
+        set64(env, Gpr(0), cx.neg(EBADF));
+        return Some(TrapOutcome::Handled);
+    };
+    chmod_host(env, cx, &host, mode as u32)
 }
 
 pub fn sys_chown(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
@@ -3195,9 +3268,7 @@ pub fn sys_getdents64(
     set64(env, Gpr(0), out.len() as u64);
     Some(TrapOutcome::Handled)
 }
-pub fn sys_fchmodat(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    sys_chmod(env, cx)
-}
+
 pub fn sys_getegid(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     sys_getgid(env, cx)
 }
