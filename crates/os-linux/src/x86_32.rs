@@ -57,6 +57,7 @@ pub const READLINK: u64 = 85;
 pub const FSTATAT64: u64 = 300;
 pub const FSTAT: u64 = 108;
 pub const STATX: u64 = 383;
+pub const PRCTL: u64 = 157;
 pub const SENDFILE: u64 = 187;
 pub const TIME: u64 = 13;
 pub const NANOSLEEP: u64 = 162;

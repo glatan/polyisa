@@ -262,6 +262,7 @@ pub fn syscall_name(abi: GuestAbi, nr: u64) -> Option<&'static str> {
             x86_32::FSTATAT64 => Some("fstatat64"),
             x86_32::FSTAT => Some("fstat"),
             x86_32::STATX => Some("statx"),
+            x86_32::PRCTL => Some("prctl"),
             x86_32::READV => Some("readv"),
             x86_32::WRITEV => Some("writev"),
             x86_32::SENDFILE => Some("sendfile"),
