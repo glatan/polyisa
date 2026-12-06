@@ -505,7 +505,10 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
         let text = match std::fs::read_to_string(&blog) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("matrix: {} を読めない: {e}(matrix:build を先に)", blog.display());
+                eprintln!(
+                    "matrix: {} を読めない: {e}(matrix:build を先に)",
+                    blog.display()
+                );
                 return 2;
             }
         };
