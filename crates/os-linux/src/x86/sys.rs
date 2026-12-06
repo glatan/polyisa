@@ -10470,6 +10470,9 @@ mod tests {
         let path_s = dir.join("f.txt").to_string_lossy().into_owned();
         let mut sys = Linux::default();
         let mut env = bare();
+        // openat の第4引数 mode(esi) — chmod 実装で mode が適用されるため
+        // 未設定(0)だと mode 000 で作成されて再 open が EACCES になる。
+        env.backend.set(Gpr(6).state(), 0o644);
         env.backend
             .mem
             .write(VirtAddr(0x100), path_s.as_bytes())
@@ -15575,6 +15578,8 @@ mod tests {
         set64(&mut env, Gpr(7), AT_FDCWD_U32 as u64);
         set64(&mut env, Gpr(6), 0x100);
         set64(&mut env, Gpr(2), 0o1101);
+        // 第4引数 mode(r10) — 未設定だと mode 000 で作成される。
+        set64(&mut env, Gpr(10), 0o644);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 3);
         // dup2(3, 1) -> 1。
