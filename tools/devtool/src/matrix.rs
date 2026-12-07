@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 12 セル・マトリクスのドライバ。
 //!
-//! セルは ISA レベル(v1..v4)×配置(A/B/C)の直積:
+//! セルは ISA レベル（v1..v4）× 配置（A/B/C）の直積:
 //! - A: host でビルド → polyisa で実行
 //! - B: polyisa でビルド → host で実行
-//! - C: polyisa でビルドも実行も
+//! - C: polyisa でビルドと実行の両方を行う
 //!
 //! 台帳 `.local/matrix/cells.tsv` は本ドライバが更新する成果物であり、
 //! 人手で編集しない。リファレンスは `.local/matrix/refs/<level>/` に
-//! shard 互換レイアウトで置き、生成時の HEAD sha を ref.meta に残す。
+//! shard 互換レイアウトで置き、生成時の HEAD SHA を `ref.meta` に残す。
 
 use std::path::{Path, PathBuf};
 
@@ -18,19 +18,19 @@ use crate::selftest;
 const MATRIX_USAGE: &str = "使い方: devtool matrix:<サブコマンド> [引数...]
 
 サブコマンド:
-  matrix:ref <level>        host リファレンスを生成する(v1..v4)
-  matrix:build <cell>       emu 内で workspace をビルドする(b-v1 等)
-  matrix:run-host <cell>    emu ビルド産物を host で実行する
-  matrix:run-emu <cell>     ref ツリーのバイナリを emu で実行する(a/c セル)
-  matrix:compare <cell>     host 実行結果をリファレンスと比較する
-  matrix:cell <cell>        セル pipeline を一通り実行する
+  matrix:ref <level>        host リファレンスを生成する（v1..v4）
+  matrix:build <cell>       emu 内で workspace をビルドする（b-v1 等）
+  matrix:run-host <cell>    emu ビルド成果物を host で実行する（b セル）
+  matrix:run-emu <cell>     対象バイナリを emu で実行する（a は ref、c は b の成果物）
+  matrix:compare <cell>     実行結果をリファレンスと比較する
+  matrix:cell <cell>        セルのパイプラインを一通り実行する
   matrix:status             cells.tsv の内容を表示する";
 
-/// ISA レベルの設定。emu の cpu 指定はテスト実行時に使う。
+/// ISA レベルの設定。`emu_cpu` はテスト実行時の `--cpu` 指定に使う。
 struct Level {
     name: &'static str,
     target_cpu: &'static str,
-    emu_cpu: &'static str,
+    emu_cpu: String,
 }
 
 fn level_of(name: &str) -> Option<Level> {
@@ -42,28 +42,28 @@ fn level_of(name: &str) -> Option<Level> {
         "v1" => Level {
             name: "v1",
             target_cpu: "x86-64",
-            emu_cpu: "x86:",
+            emu_cpu: "x86:".to_string(),
         },
         "v2" => Level {
             name: "v2",
             target_cpu: "x86-64-v2",
-            emu_cpu: Box::leak(format!("x86:,{v2}").into_boxed_str()),
+            emu_cpu: format!("x86:,{v2}"),
         },
         "v3" => Level {
             name: "v3",
             target_cpu: "x86-64-v3",
-            emu_cpu: Box::leak(format!("x86:,{v2},{v3f}").into_boxed_str()),
+            emu_cpu: format!("x86:,{v2},{v3f}"),
         },
         "v4" => Level {
             name: "v4",
             target_cpu: "x86-64-v4",
-            emu_cpu: Box::leak(format!("x86:,{v2},{v3f},{v4f}").into_boxed_str()),
+            emu_cpu: format!("x86:,{v2},{v3f},{v4f}"),
         },
         _ => return None,
     })
 }
 
-/// セル id(b-v1 等)を配置とレベルに分解する。
+/// セル ID（b-v1 等）を配置とレベルに分解する。
 fn parse_cell(cell: &str) -> Option<(char, Level)> {
     let (kind, level) = cell.split_once('-')?;
     let k = kind.chars().next()?;
@@ -94,7 +94,7 @@ fn head_sha(root: &Path) -> String {
     }
 }
 
-/// 台帳の1行を更新する(なければ追記)。cell 列が主キー。
+/// 台帳の 1 行を更新する（なければ追記）。`cell` 列が主キー。
 fn ledger_update(root: &Path, cell: &str, state: &str, cost_secs: u64, log: &str, note: &str) {
     let dir = matrix_dir(root);
     let _ = std::fs::create_dir_all(&dir);
@@ -117,7 +117,7 @@ fn ledger_update(root: &Path, cell: &str, state: &str, cost_secs: u64, log: &str
         out.push('\n');
     }
     if let Err(e) = std::fs::write(&path, out) {
-        eprintln!("matrix: 台帳を書けない: {e}");
+        eprintln!("matrix: 台帳を書き込めない: {e}");
     }
 }
 
@@ -128,21 +128,14 @@ fn artifacts_from(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// 1 バイナリを host で実行し outdir に .log/.rc を書く。
+/// 1 バイナリを host で実行し outdir に `.log` / `.rc` を書く。
 fn run_binary_host(bin: &str, cwd: &Path, outdir: &Path) -> i32 {
     let name = selftest::basename(bin);
     let log_path = outdir.join(format!("{name}.log"));
-    let log = match std::fs::File::create(&log_path) {
-        Ok(f) => f,
+    let (log, log_err) = match selftest::open_log_pair(&log_path) {
+        Ok(pair) => pair,
         Err(e) => {
-            eprintln!("matrix: {name}: ログを作れない: {e}");
-            return 2;
-        }
-    };
-    let log_err = match log.try_clone() {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("matrix: {name}: ログの複製に失敗: {e}");
+            eprintln!("matrix: {name}: {e}");
             return 2;
         }
     };
@@ -157,7 +150,7 @@ fn run_binary_host(bin: &str, cwd: &Path, outdir: &Path) -> i32 {
     let rc = match st {
         Ok(s) => s.code().unwrap_or(128),
         Err(e) => {
-            eprintln!("matrix: {name}: 起動失敗: {e}");
+            eprintln!("matrix: {name}: 起動に失敗: {e}");
             127
         }
     };
@@ -197,7 +190,7 @@ pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
     let outdir = mdir.join(format!("refs/{}", level.name));
     let t0 = std::time::Instant::now();
     println!(
-        "matrix: ref {}: host ビルド({})",
+        "matrix: ref {}: host ビルド（{}）",
         level.name, level.target_cpu
     );
     let st = std::process::Command::new("cargo")
@@ -215,7 +208,7 @@ pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
     let out = match st {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("matrix: cargo の起動: {e}");
+            eprintln!("matrix: cargo の起動に失敗: {e}");
             return 2;
         }
     };
@@ -225,7 +218,7 @@ pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
     let _ = std::fs::write(&build_log, &text);
     if !out.status.success() {
         eprintln!(
-            "matrix: ref ビルド失敗(rc={:?})。{} を参照",
+            "matrix: ref ビルドに失敗（rc={:?}）。{} を参照",
             out.status.code(),
             build_log.display()
         );
@@ -260,7 +253,7 @@ pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
         &format!("binaries={done} failed={failed}"),
     );
     println!(
-        "matrix: ref {} 完了: {done} バイナリ(失敗 {failed})、{cost}s",
+        "matrix: ref {} 完了: {done} バイナリ（失敗 {failed}）、{cost}s",
         level.name
     );
     0
@@ -273,23 +266,21 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
         return 2;
     };
     let Some((kind, level)) = parse_cell(cell) else {
-        eprintln!("matrix: セル id が不正: {cell}(b-v1 等)");
+        eprintln!("matrix: 不正なセル ID: {cell}（b-v1 等）");
         return 2;
     };
     if kind == 'a' {
-        eprintln!("matrix: セル A は host でビルドする(matrix:ref と同じ手順)");
+        eprintln!("matrix: セル A は host でビルドする（matrix:ref と同じ手順）");
         return 2;
     }
     let root = crate::workspace_root();
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    let tc = std::env::var("RUSTUP_TOOLCHAIN_DIR")
-        .unwrap_or_else(|_| format!("{home}/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"));
+    let tc = selftest::toolchain_dir();
     let cli = std::env::var("POLYISA_CLI")
         .map(PathBuf::from)
         .unwrap_or_else(|_| root.join("target/release/polyisa-cli"));
     if !cli.exists() {
         eprintln!(
-            "matrix: {} がない(cargo build --release -p polyisa-cli)",
+            "matrix: {} が見つからない（cargo build --release -p polyisa-cli でビルドが必要）",
             cli.display()
         );
         return 2;
@@ -302,43 +293,36 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let tmpdir = cdir.join("tmp");
     for d in [&cdir, &target, &emu_home, &cargo_home, &tmpdir] {
         if let Err(e) = std::fs::create_dir_all(d) {
-            eprintln!("matrix: {} を作れない: {e}", d.display());
+            eprintln!("matrix: {} を作成できない: {e}", d.display());
             return 2;
         }
     }
     let log_path = cdir.join("build.log");
-    let log = match std::fs::File::create(&log_path) {
-        Ok(f) => f,
+    let (log, log_err) = match selftest::open_log_pair(&log_path) {
+        Ok(pair) => pair,
         Err(e) => {
-            eprintln!("matrix: ログを作れない: {e}");
-            return 2;
-        }
-    };
-    let log_err = match log.try_clone() {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("matrix: ログの複製に失敗: {e}");
+            eprintln!("matrix: {e}");
             return 2;
         }
     };
     let steps = std::env::var("EMU_STEPS").unwrap_or_else(|_| "4000000000000".to_string());
-    // ビルドに使う cpu 指定は MATRIX_BUILD_CPU で上書きできる(切り分け用)。
-    // 既定は v3 相当: toolchain(cargo/rustc)自体が cpu 分散で AVX/AVX2 を
+    // ビルドに使う cpu 指定は MATRIX_BUILD_CPU で上書きできる（切り分け用）。
+    // 既定は v3 相当: toolchain（cargo/rustc）自体が実行時分岐で AVX/AVX2 を
     // 使うため、成果物レベルに関わらず v1/v2 相当の spec では toolchain が
     // 動かない。成果物の ISA レベルは RUSTFLAGS が保証するので emu spec は
-    // これでよい。avx512 は decode 未実装なので v4 にはできない。
+    // これでよい。
     let v3spec = level_of("v3").expect("v3 は常にある").emu_cpu;
-    let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or_else(|_| v3spec.to_string());
+    let emu_cpu = std::env::var("MATRIX_BUILD_CPU").unwrap_or(v3spec);
     // ソースはスナップショットに固めてからビルドする。ライブツリーの
     // ままだと開発中の編集と競合して、中途半端な状態をコンパイルし
-    // たり cargo の fingerprint が混乱したりする(実害を確認済み)。
+    // たり cargo の fingerprint が混乱したりする（実害を確認済み）。
     // target/.git/.local は重い・不要なので外す。
     let snap = mdir.join(format!("srcsnap-{cell}"));
     if snap.exists() {
         let _ = std::fs::remove_dir_all(&snap);
     }
     if let Err(e) = std::fs::create_dir_all(&snap) {
-        eprintln!("matrix: スナップショットを作れない: {e}");
+        eprintln!("matrix: スナップショットを作成できない: {e}");
         return 2;
     }
     let cp = std::process::Command::new("sh")
@@ -363,14 +347,14 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             return 2;
         }
     }
-    // .testdata は巨大(8GB+)で zoneinfo のハードリンクが tar を
+    // .testdata は巨大（8GB+）で zoneinfo のハードリンクが tar を
     // 壊すため除外し、実体へのシンボリックリンクで参照する。
-    // 読み取り用途(fixture 参照)はこれで足りる。
+    // 読み取り用途（fixture 参照）はこれで足りる。
     let td_link = snap.join(".testdata");
     if !td_link.exists() {
         let _ = std::os::unix::fs::symlink(root.join(".testdata"), &td_link);
     } else if td_link.is_dir() && !td_link.is_symlink() {
-        // 実ディレクトリとして部分的に存在する場合(過去の複製等)は、
+        // 実ディレクトリとして部分的に存在する場合（過去の複製等）は、
         // 不足しているトップレベルエントリを実体への symlink で補完する。
         // 受入計測が fixture を snap 経由の相対パスで解決できることが前提。
         if let Ok(rd) = std::fs::read_dir(root.join(".testdata")) {
@@ -398,9 +382,9 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
         .arg("--env")
         .arg("CARGO_NET_OFFLINE=true")
         .arg("--env")
-        // ワンショットビルドでは増分コンパイルの利益がなく、無効化
-        // セッションの再帰削除が emu 内で失敗してビルドが死ぬのを
-        // 回避する(os error 2 での死亡を確認済み)
+        // ワンショットビルドでは増分コンパイルの利点がなく、無効化
+        // セッションの再帰削除が emu 内で失敗してビルドが停止するのを
+        // 回避する（os error 2 での失敗を確認済み）。
         .arg("CARGO_INCREMENTAL=0")
         .arg("--env")
         .arg(format!(
@@ -433,7 +417,7 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let rc = match cmd.status() {
         Ok(s) => s.code().unwrap_or(128),
         Err(e) => {
-            eprintln!("matrix: emu の起動失敗: {e}");
+            eprintln!("matrix: emu の起動に失敗: {e}");
             return 2;
         }
     };
@@ -455,48 +439,51 @@ fn rustflags_env(level: &Level) -> String {
     format!("RUSTFLAGS={}", rustflags(level))
 }
 
-/// emu ビルド産物の host 実行。
-/// emu 実行(A/C セル): ref ビルドツリーのバイナリを polyisa 内で並列実行する。
-/// タイムアウト付き・再開対応は selftest の shard 機構そのまま。
+/// emu 実行（A/C セル）: A セルは ref ツリー、C セルは B セルの emu ビルド成果物を
+/// polyisa 内で並列実行する。タイムアウト付き・再開対応は selftest の shard 機構を使う。
 pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
         eprintln!("{MATRIX_USAGE}");
         return 2;
     };
     let Some((kind, level)) = parse_cell(cell) else {
-        eprintln!("matrix: セル id が不正: {cell}");
+        eprintln!("matrix: 不正なセル ID: {cell}");
         return 2;
     };
     if kind != 'a' && kind != 'c' {
-        eprintln!("matrix: run-emu は a/c セル用(b は run-host)");
+        eprintln!("matrix: run-emu は A/C セル専用（B セルは matrix:run-host）");
         return 2;
     }
     let root = crate::workspace_root();
     let mdir = matrix_dir(&root);
-    // a: ref ツリー(host ビルド済み)。c: emu ビルドツリー(b セルの成果物)。
+    // a: ref ツリー（host ビルド済み）。c: emu ビルドツリー（b セルの成果物）。
     let target = if kind == 'c' {
         mdir.join(format!("target-emu-b-{}", level.name))
     } else {
         mdir.join(format!("target-ref-{}", level.name))
     };
     if !target.exists() {
+        let prereq = if kind == 'c' {
+            format!("matrix:build b-{}", level.name)
+        } else {
+            format!("matrix:ref {}", level.name)
+        };
         eprintln!(
-            "matrix: {} がない(matrix:ref {} を先に)",
-            target.display(),
-            level.name
+            "matrix: {} が見つからない（先に {prereq} を実行）",
+            target.display()
         );
         return 2;
     }
     let cdir = mdir.join(cell);
     let outdir = cdir.join("emu-logs");
     if let Err(e) = std::fs::create_dir_all(&outdir) {
-        eprintln!("matrix: {} を作れない: {e}", outdir.display());
+        eprintln!("matrix: {} を作成できない: {e}", outdir.display());
         return 2;
     }
     println!("matrix: {cell}: バイナリを列挙中");
     // c セルは b の emu ビルド成果物を測るのが意味論。cargo 再列挙は
     // host 側の unit hash を計算するため emu ビルドの artifact と一致せず、
-    // 古い試行の残骸や host 再ビルドを計測してしまう(実害を確認済み)。
+    // 古い試行の残骸や host 再ビルドを計測してしまう（実害を確認済み）。
     // build.log に記録された真の成果物列を駆動源にする。
     let entries = if cell.starts_with('c') {
         let blog = matrix_dir(&root)
@@ -506,8 +493,9 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
             Ok(t) => t,
             Err(e) => {
                 eprintln!(
-                    "matrix: {} を読めない: {e}(matrix:build を先に)",
-                    blog.display()
+                    "matrix: {} を読み込めない: {e}（先に matrix:build b-{} を実行）",
+                    blog.display(),
+                    level.name
                 );
                 return 2;
             }
@@ -517,21 +505,21 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
         match selftest::enumerate_with_env(&root, Some(&rustflags(&level)), Some(&target)) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("matrix: 列挙失敗: {e}");
+                eprintln!("matrix: 列挙に失敗: {e}");
                 return 1;
             }
         }
     };
     if entries.is_empty() {
-        eprintln!("matrix: 列挙が空 — ref ビルドが未完の可能性");
+        eprintln!("matrix: 列挙が空（前段のビルドが未完の可能性）");
         return 1;
     }
     let mut env = selftest::ShardEnv::from_env(&root);
     // テストバイナリは対象レベルの spec で実行するのがセルの意味論。
-    // (ビルド時と違い toolchain の cpu 分散は絡まない。std の動的分散は
-    // v1 レベルの cpuid に従って退避するはずで、それ自体が検証対象。)
+    // （ビルド時と違い toolchain の動的ディスパッチは絡まない。std の動的判定は
+    // v1 レベルの cpuid に従って退避するはずで、それ自体が検証対象。）
     // MATRIX_RUN_CPU で上書きできる。
-    env.cpu = level.emu_cpu.to_string();
+    env.cpu = level.emu_cpu;
     if let Ok(cpu) = std::env::var("MATRIX_RUN_CPU") {
         env.cpu = cpu;
     }
@@ -540,7 +528,7 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(6);
     println!(
-        "matrix: {cell}: {} バイナリを emu 実行(jobs={jobs})",
+        "matrix: {cell}: {} バイナリを emu 実行（jobs={jobs}）",
         entries.len()
     );
     let t0 = std::time::Instant::now();
@@ -562,13 +550,14 @@ pub(crate) fn cmd_matrix_run_emu(args: &[String]) -> i32 {
     rc
 }
 
+/// emu ビルド成果物の host 実行（B セル）。
 pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
         eprintln!("{MATRIX_USAGE}");
         return 2;
     };
     if parse_cell(cell).is_none() {
-        eprintln!("matrix: セル id が不正: {cell}");
+        eprintln!("matrix: 不正なセル ID: {cell}");
         return 2;
     }
     let root = crate::workspace_root();
@@ -578,7 +567,7 @@ pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(e) => {
             eprintln!(
-                "matrix: {} を読めない: {e}(matrix:build を先に)",
+                "matrix: {} を読み込めない: {e}（先に matrix:build {cell} を実行）",
                 build_log.display()
             );
             return 2;
@@ -586,7 +575,7 @@ pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
     };
     let bins = artifacts_from(&text);
     if bins.is_empty() {
-        eprintln!("matrix: build.log に artifact がない(ビルド未完の可能性)");
+        eprintln!("matrix: build.log に artifact がない（ビルド未完の可能性）");
         return 1;
     }
     let outdir = cdir.join("host-logs");
@@ -606,18 +595,18 @@ pub(crate) fn cmd_matrix_run_host(args: &[String]) -> i32 {
         &outdir.display().to_string(),
         &format!("binaries={done} failed={failed}"),
     );
-    println!("matrix: {cell}: host 実行 {done} バイナリ(失敗 {failed})、{cost}s");
+    println!("matrix: {cell}: host 実行 {done} バイナリ（失敗 {failed}）、{cost}s");
     0
 }
 
-/// host 実行結果とリファレンスの比較。
+/// 実行結果とリファレンスの比較。
 pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
         eprintln!("{MATRIX_USAGE}");
         return 2;
     };
     let Some((kind, level)) = parse_cell(cell) else {
-        eprintln!("matrix: セル id が不正: {cell}");
+        eprintln!("matrix: 不正なセル ID: {cell}");
         return 2;
     };
     let root = crate::workspace_root();
@@ -632,7 +621,7 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         let now = head_sha(&root);
         if !refsha.is_empty() && refsha != now {
             eprintln!(
-                "警告: ref {} は {refsha} 生成で HEAD({now}) と異なる — 古い可能性",
+                "警告: ref {} は {refsha} 生成で HEAD（{now}）と異なる — 古い可能性",
                 level.name
             );
         }
@@ -640,7 +629,7 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
     let (base, b_inc, b_err) = match selftest::load_shard_dir(&refdir) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("matrix: リファレンスを読めない: {e}");
+            eprintln!("matrix: リファレンスを読み込めない: {e}");
             return 2;
         }
     };
@@ -649,7 +638,12 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
     let (emu, e_inc, e_err) = match selftest::load_shard_dir(&run_dir) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("matrix: 実行結果を読めない: {e}(matrix:run-host を先に)");
+            let prereq = if kind == 'b' {
+                "matrix:run-host"
+            } else {
+                "matrix:run-emu"
+            };
+            eprintln!("matrix: 実行結果を読み込めない: {e}（先に {prereq} {cell} を実行）");
             return 2;
         }
     };
@@ -660,7 +654,7 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         extra.len(),
         diff.len()
     );
-    // 不完走バイナリ(timeout/crash)由来の missing/diff は emu バグと
+    // 不完走バイナリ（timeout/crash）由来の missing/diff は emu バグと
     // 確定できないので分別する。テスト鍵は `<binary stem>::<test>` 形。
     let inc_stems: std::collections::HashSet<String> = e_inc
         .iter()
@@ -678,7 +672,7 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
     let inc_missing = missing.len() - real_missing.len();
     let inc_diff = diff.len() - real_diff.len();
     if inc_missing != 0 || inc_diff != 0 {
-        println!("  不完走由来(採点外): missing={inc_missing} diff={inc_diff}");
+        println!("  不完走由来（採点外）: missing={inc_missing} diff={inc_diff}");
     }
     println!(
         "  実質: missing={} extra={} diff={}",
@@ -702,8 +696,8 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         println!("  結果を読めなかったバイナリ: {}", e_err.len());
     }
     let _ = (b_inc, b_err);
-    // タイムアウト(rc=124)での中断は emu の速度由来のインフラ制約で、
-    // 死亡やクラッシュによる中断とは区別する。後者だけを緑の条件に数える。
+    // タイムアウト（rc=124）での中断は emu の速度由来のインフラ制約で、
+    // 異常終了やクラッシュによる中断とは区別する。後者だけを緑の条件に数える。
     let mut timeouts = Vec::new();
     let mut crashes = Vec::new();
     for n in &e_inc {
@@ -717,13 +711,13 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
         }
     }
     if !timeouts.is_empty() {
-        println!("  タイムアウト中断(インフラ制約): {}", timeouts.len());
+        println!("  タイムアウト中断（インフラ制約）: {}", timeouts.len());
         for n in timeouts.iter().take(5) {
             println!("    timeout: {n}");
         }
     }
     if !crashes.is_empty() {
-        println!("  中断(タイムアウト以外 — 要調査): {}", crashes.len());
+        println!("  中断（タイムアウト以外 — 要調査）: {}", crashes.len());
         for n in crashes.iter().take(5) {
             println!("    crash: {n}");
         }
@@ -752,14 +746,14 @@ pub(crate) fn cmd_matrix_compare(args: &[String]) -> i32 {
     }
 }
 
-/// セルの pipeline 実行。B: build → run-host → compare。
+/// セルのパイプライン実行（A/C: run-emu → compare、B: build → run-host → compare）。
 pub(crate) fn cmd_matrix_cell(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
         eprintln!("{MATRIX_USAGE}");
         return 2;
     };
-    let Some((kind, _)) = parse_cell(cell) else {
-        eprintln!("matrix: セル id が不正: {cell}");
+    let Some((kind, level)) = parse_cell(cell) else {
+        eprintln!("matrix: 不正なセル ID: {cell}");
         return 2;
     };
     let one = vec![cell.clone()];
@@ -783,16 +777,14 @@ pub(crate) fn cmd_matrix_cell(args: &[String]) -> i32 {
             cmd_matrix_compare(&one)
         }
         'c' => {
-            // ビルドは b セルと共有(同一条件の同一成果物)。先に b を
+            // ビルドは b セルと共有（同一条件の同一成果物）。先に b を
             // 完了させてあることを前提に run-emu → compare だけを回す。
-            let target = matrix_dir(&crate::workspace_root()).join(format!(
-                "target-emu-b-{}",
-                parse_cell(cell).expect("検査済み").1.name
-            ));
+            let target =
+                matrix_dir(&crate::workspace_root()).join(format!("target-emu-b-{}", level.name));
             if !target.exists() {
                 eprintln!(
-                    "matrix: c は b のビルドが先(matrix:build b-{} 等)",
-                    parse_cell(cell).expect("検査済み").1.name
+                    "matrix: c セルは先に b セルのビルドが必要（matrix:build b-{} 等）",
+                    level.name
                 );
                 return 2;
             }

@@ -31,11 +31,11 @@ const USAGE: &str = "\
   coverage              命令×テスト層の静的カバレッジを target/status/ へ出力する
   isagen:dump <isa>     指定 ISA の isagen 生成コードを target/isagen/<isa>/ へ出力する
   test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）
-  selftest:compare    ネイティブ基準結果とエミュレーション実行結果を比較する
-  selftest:shard      テストバイナリをエミュレーション内で並列分割実行する
-  selftest:run        指定コマンドをエミュレーション内で実行しログを保存する
-  selftest:summarize  shard 出力を集計しネイティブ基準との対称性を報告する
-  matrix:*            12 セル・マトリクスのドライバ(ref/build/run-host/compare/cell/status)";
+  selftest:compare      ネイティブ基準結果とエミュレーション実行結果を比較する
+  selftest:shard        テストバイナリをエミュレーション内で並列分割実行する
+  selftest:run          指定コマンドをエミュレーション内で実行しログを保存する
+  selftest:summarize    shard 出力を集計しネイティブ基準との対称性を報告する
+  matrix:*              12 セル・マトリクスのドライバ（ref/build/run-host/run-emu/compare/cell/status）";
 
 fn main() {
     let mut args = std::env::args().skip(1);

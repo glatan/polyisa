@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! 最小の JSON パーサ。cargo の compiler-artifact / metadata 出力のように
 //! 機械生成された整形式の入力を読むためのもので、外部クレートを使わない。
-//! 数値は f64 で保持する(精度が要る用途には使わない)。
+//! 数値は f64 で保持する（精度が要る用途には使わない）。
 
 /// JSON の値。
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +41,7 @@ impl Json {
     }
 }
 
-/// テキストを JSON として読む。エラーは位置つきの簡易メッセージ。
+/// テキストを JSON として読む。エラーは位置付きの簡易メッセージ。
 pub(crate) fn parse(text: &str) -> Result<Json, String> {
     let mut p = Parser {
         bytes: text.as_bytes(),
@@ -51,7 +51,7 @@ pub(crate) fn parse(text: &str) -> Result<Json, String> {
     let v = p.value()?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
-        return Err(format!("{}: 末尾にゴミがある", p.pos));
+        return Err(format!("{}: 末尾に余分な文字がある", p.pos));
     }
     Ok(v)
 }
@@ -197,7 +197,7 @@ impl<'a> Parser<'a> {
                                     let lo = self.hex4()?;
                                     if !(0xdc00..0xe000).contains(&lo) {
                                         return Err(format!(
-                                            "{}: 下位サロゲートでない {lo:#x}",
+                                            "{}: 下位サロゲートではない {lo:#x}",
                                             self.pos
                                         ));
                                     }
@@ -249,7 +249,7 @@ impl<'a> Parser<'a> {
                 b'0'..=b'9' => c - b'0',
                 b'a'..=b'f' => c - b'a' + 10,
                 b'A'..=b'F' => c - b'A' + 10,
-                _ => return Err(format!("{}: hex 桁でない", self.pos)),
+                _ => return Err(format!("{}: 16 進桁ではない", self.pos)),
             };
             v = v * 16 + u32::from(d);
         }
@@ -267,7 +267,8 @@ impl<'a> Parser<'a> {
         ) {
             self.pos += 1;
         }
-        let s = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "utf8")?;
+        let s = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| format!("{start}: 不正な UTF-8"))?;
         let n: f64 = s
             .parse()
             .map_err(|_| format!("{start}: 数値の読み取り失敗"))?;
@@ -310,7 +311,7 @@ mod tests {
             Json::Str("a\nb\"c\\d".into())
         );
         assert_eq!(parse(r#""\u0041""#).unwrap(), Json::Str("A".into()));
-        // サロゲートペア(𐀀 = U+10000)
+        // サロゲートペア（𐀀 = U+10000）。
         assert_eq!(
             parse(r#""\ud800\udc00""#).unwrap(),
             Json::Str("\u{10000}".into())
