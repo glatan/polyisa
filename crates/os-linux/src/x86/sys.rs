@@ -14125,6 +14125,103 @@ mod tests {
     }
 
     #[test]
+    fn fcntl_dupfd_allocates_above_minfd_and_cloexec() {
+        use crate::x86_64 as abi;
+        // fcntl F_DUPFD/CLOEXEC 実装(46242aeb)の回帰: arg 以上の最下位の
+        // 空きに複製し、F_DUPFD_CLOEXEC では cloexec が立つ。
+        // 無条件成功スタブだと jobserver が偽 fd を読んで early EOF になっていた。
+        let dir = std::env::temp_dir().join(format!("polyisa-unit-fcntl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100 + path_s.len() as u64), &[0])
+            .unwrap();
+        // openat -> fd 3。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x100);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // fcntl(3, F_GETFD=1) -> 初期は cloexec なし。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // fcntl(3, F_DUPFD=0, 10) -> 10(空いていればそのまま)。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0);
+        set64(&mut env, Gpr(2), 10);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 10);
+        // F_DUPFD では cloexec は付かない。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 10);
+        set64(&mut env, Gpr(6), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // fcntl(3, F_DUPFD_CLOEXEC=1030, 20) -> 20、cloexec 付き。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 1030);
+        set64(&mut env, Gpr(2), 20);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 20);
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 20);
+        set64(&mut env, Gpr(6), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 1);
+        // 10 が埋まった状態で fcntl(3, F_DUPFD, 10) -> 11(最下位の空き)。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0);
+        set64(&mut env, Gpr(2), 10);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 11);
+        // 不正 fd は EBADF。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 99);
+        set64(&mut env, Gpr(6), 0);
+        set64(&mut env, Gpr(2), 10);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EBADF));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmap_large_reservation_succeeds() {
+        use crate::x86_64 as abi;
+        // mmap 上限引き上げ(b0ed0a18)の回帰: 1GiB 超の仮想予約が ENOMEM に
+        // ならない。wasmtime 級のランタイムは wasm 線形メモリ用に 4GiB 超を
+        // prot_none で予約する。ページは遅延材料化なので実コストはほぼ無い。
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        // mmap(NULL, 2GiB, PROT_NONE=0, MAP_PRIVATE|MAP_ANONYMOUS=0x22, -1, 0)。
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x8000_0000);
+        set64(&mut env, Gpr(2), 0);
+        set64(&mut env, Gpr(10), 0x22);
+        set64(&mut env, Gpr(8), u64::MAX);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let addr = get64(&mut env, Gpr(0));
+        assert!(addr < u64::MAX - 4095, "2GiB mmap が errno: {addr:#x}");
+    }
+
+    #[test]
     fn getsockopt_so_error_success_returns_zero() {
         use crate::x86_64 as abi;
         // getsockopt(SO_ERROR) の成功値 0 が EINVAL に化けていた修正(51607771)の回帰。

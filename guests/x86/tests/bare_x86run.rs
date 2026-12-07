@@ -32973,3 +32973,71 @@ fn run64_vpbroadcast_gpr_form_masks_input_to_element() {
         assert_eq!(back[17 + i * 2], 0x42, "vpbroadcastw lane{i} hi");
     }
 }
+
+#[test]
+fn run64_vptestmb_accepts_writemask() {
+    // vptestm/nm の no_mask 除去(bc374066)の回帰: vptestmb は writemask を
+    // 取るのが正しく、{k} 付きで decode 死亡してはならない。結果は
+    // writemask AND 済みで、マスク外のビットは 0。glibc memmem の
+    // EVEX パスが vptestmb k{k} を使い decode 死亡していた。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v4");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
+    // xmm0 入力(0x2200)と xmm1 入力(0x2210)。バイト AND が非0ならビットが立つ。
+    let x0: [u8; 16] = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xf0, 0xaa, 0x55, 0xff, 0x01, 0x80, 0x00, 0xff, 0xff, 0xff,
+        0xff,
+    ];
+    let x1: [u8; 16] = [
+        0xff, 0xff, 0xff, 0xff, 0x0f, 0x0f, 0x0a, 0xaa, 0xff, 0x02, 0x80, 0xff, 0xff, 0xff, 0xff,
+        0xff,
+    ];
+    env.backend.mem.write(VirtAddr(0x2200), &x0).unwrap();
+    env.backend.mem.write(VirtAddr(0x2210), &x1).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
+        0x48, 0xc7, 0xc1, 0x00, 0x22, 0x00, 0x00, // mov rcx,0x2200
+        0xb8, 0xf0, 0x0f, 0x00, 0x00, // mov eax,0x0FF0
+        0xc5, 0xf8, 0x92, 0xc8, // kmovw k1,eax
+        0x62, 0xf1, 0x7f, 0x08, 0x6f, 0x01, // vmovdqu8 xmm0,[rcx]
+        0x62, 0xf1, 0x7f, 0x08, 0x6f, 0x49, 0x01, // vmovdqu8 xmm1,[rcx+0x10]
+        0x62, 0xf2, 0x7d, 0x09, 0x26, 0xd1, // vptestmb xmm1,xmm0,k2{k1}
+        0xc5, 0xf8, 0x93, 0xc2, // kmovw eax,k2
+        0x66, 0x89, 0x03, // mov [rbx],ax
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v4"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    // writemask 0x0FF0 の内側ではビット 4,6,8,10 が立ち 0x0550。
+    // マスク外(0-3, 12-15)は入力が真でも 0 でなければならない。
+    let mut back = [0u8; 2];
+    env.backend
+        .mem
+        .read(VirtAddr(0x2100), &mut back, acc)
+        .unwrap();
+    assert_eq!(
+        u16::from_le_bytes(back),
+        0x0550,
+        "k2={:04x}",
+        u16::from_le_bytes(back)
+    );
+}
