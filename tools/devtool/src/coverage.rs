@@ -75,15 +75,43 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
+fn collect_rs_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_dir() {
+            collect_rs_recursive(&p, out);
+        } else if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// `tests/` 配下から `(テストターゲット名, .rs ファイル)` を集める。
+/// 単一ファイル形式（`tests/<stem>.rs`）とディレクトリ形式（`tests/<stem>/main.rs`）の両方を認識する。
+fn test_target_files(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(dir) else {
         return out;
     };
     for ent in rd.flatten() {
         let p = ent.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            out.push(p);
+        if p.is_file()
+            && p.extension().and_then(|s| s.to_str()) == Some("rs")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+        {
+            out.push((stem.to_string(), p));
+        } else if p.is_dir()
+            && p.join("main.rs").is_file()
+            && let Some(stem) = p.file_name().and_then(|s| s.to_str())
+        {
+            let mut sub = Vec::new();
+            collect_rs_recursive(&p, &mut sub);
+            for f in sub {
+                out.push((stem.to_string(), f));
+            }
         }
     }
     out.sort();
@@ -297,10 +325,9 @@ pub(crate) fn write_coverage(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
 
         let scan_names: Vec<String> = cov.keys().cloned().collect();
-        for file in rust_files(&root.join(format!("guests/{}/tests", spec.isa))) {
+        for (stem, file) in test_target_files(&root.join(format!("guests/{}/tests", spec.isa))) {
             let Some(text) = read(&file) else { continue };
-            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("test");
-            let layer = layer_for_stem(stem);
+            let layer = layer_for_stem(&stem);
             for name in &scan_names {
                 let variant = format!("Insn::{}", variant_name(name));
                 if has_token(&text, &variant) {
@@ -448,5 +475,29 @@ mod tests {
     fn token_boundaries() {
         assert!(has_token("x = Insn::Add;", "Insn::Add"));
         assert!(!has_token("Insn::FaddH", "Insn::Add"));
+    }
+
+    #[test]
+    fn test_target_files_supports_single_and_dir_targets() {
+        let dir = std::env::temp_dir().join(format!("devtool-cov-targets-{}", std::process::id()));
+        let _guard = std::mem::DropGuard::new(dir.clone(), |p| {
+            let _ = std::fs::remove_dir_all(p);
+        });
+        std::fs::create_dir_all(dir.join("bare_vax")).unwrap();
+        std::fs::create_dir_all(dir.join("ignored")).unwrap();
+        std::fs::write(dir.join("bare_one.rs"), "").unwrap();
+        std::fs::write(dir.join("bare_vax/main.rs"), "").unwrap();
+        std::fs::write(dir.join("bare_vax/alu.rs"), "").unwrap();
+        std::fs::write(dir.join("ignored/helper.rs"), "").unwrap();
+
+        let got = test_target_files(&dir);
+        assert_eq!(
+            got,
+            vec![
+                ("bare_one".to_string(), dir.join("bare_one.rs")),
+                ("bare_vax".to_string(), dir.join("bare_vax/alu.rs")),
+                ("bare_vax".to_string(), dir.join("bare_vax/main.rs")),
+            ]
+        );
     }
 }

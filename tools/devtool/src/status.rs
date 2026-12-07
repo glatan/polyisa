@@ -180,13 +180,20 @@ fn list_test_stems(dir: &Path) -> Vec<String> {
     let mut stems = Vec::new();
     for entry in rd.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("rs")
+        if path.is_file()
+            && path.extension().and_then(|s| s.to_str()) == Some("rs")
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            stems.push(stem.to_string());
+        } else if path.is_dir()
+            && path.join("main.rs").is_file()
+            && let Some(stem) = path.file_name().and_then(|s| s.to_str())
         {
             stems.push(stem.to_string());
         }
     }
     stems.sort();
+    stems.dedup();
     stems
 }
 
@@ -834,6 +841,25 @@ mod tests {
     fn committed_status_is_fresh() {
         let root = crate::workspace_root();
         check_status_fresh(&root).expect("status.md fresh");
+    }
+
+    #[test]
+    fn list_test_stems_supports_single_file_and_dir_targets() {
+        let dir = std::env::temp_dir().join(format!("devtool-status-stems-{}", std::process::id()));
+        let _guard = std::mem::DropGuard::new(dir.clone(), |p| {
+            let _ = std::fs::remove_dir_all(p);
+        });
+        std::fs::create_dir_all(dir.join("bare_vax")).unwrap();
+        std::fs::create_dir_all(dir.join("not_a_target")).unwrap();
+        std::fs::write(dir.join("model_diff.rs"), "").unwrap();
+        std::fs::write(dir.join("bare_vax/main.rs"), "").unwrap();
+        std::fs::write(dir.join("bare_vax/exec_loop.rs"), "").unwrap();
+        std::fs::write(dir.join("not_a_target/helper.rs"), "").unwrap();
+
+        assert_eq!(
+            list_test_stems(&dir),
+            vec!["bare_vax".to_string(), "model_diff".to_string()]
+        );
     }
 
     #[test]
