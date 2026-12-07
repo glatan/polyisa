@@ -20,10 +20,10 @@ polyisa/
 │   ├── mips/  openrisc/  parisc/  pdp11/  power/  riscv/  s390/
 │   └── sparc/  superh/  vax/  wasm/  x86/
 ├── tools/
-│   ├── devtool/          検査・status 生成・テスト計画・カバレッジ集計を行う開発用コマンド
+│   ├── devtool/          検査・status 生成・テスト計画・カバレッジ集計・セルフテスト実行を行う開発用コマンド
 │   ├── pdfsrc/           一次仕様書 PDF の取得・ページ画像化補助スクリプト
 │   ├── perf/             x86 エミュレータ向け性能ベンチマーク基盤
-│   ├── selftest/         エミュレーション内セルフテスト実行スクリプト
+│   ├── selftest/         エミュレーション内セルフテストの案内と RISC-V テスト事前ビルド補助
 │   └── testdata/         外部テストデータの取得定義（manifest.txt）と展開補助
 ├── .config/nextest.toml  cargo-nextest のプロファイル設定
 ├── Taskfile.yml          開発・検証タスクの入口
@@ -65,7 +65,7 @@ polyisa/
 | `cli` | `polyisa` コマンド、ISA ごとの実行入口・`step`・ディスパッチ・ELF/a.out/Wasm 配置配線 | 実行ループ駆動、命令意味論、syscall 本体 |
 | `testkit` | テスト補助（擬似乱数、性質テスト、SHA-256、オラクル呼び出し、重いテストの要件表） | 本番コード（`dev-dependencies` 専用） |
 | `guests/<isa>` | ISA の `spec/` 記述、CPU 状態、命令意味論、ヘルパー、専用タイミングモデル | OS との結合 |
-| `tools/devtool` | `task check` / `refs:check` / `status` / `coverage` / `test:plan` / `testdata:fetch` / `isagen:dump` の実装 | 成果物の機能 |
+| `tools/devtool` | `task check` / `refs:check` / `status` / `coverage` / `test:plan` / `testdata:fetch` / `isagen:dump` / `selftest:*` / `matrix:*` の実装 | 成果物の機能 |
 
 OS と ISA の組み合わせに固有のコード（システムコール番号、構造体配置、シグナルフレーム等）を `os-*` 側に置くことで、ゲスト ISA クレートを OS から独立させている。これにより、同じ ISA を Linux・Semihosting・OS なし実行で共用できる。
 

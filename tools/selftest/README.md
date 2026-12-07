@@ -1,18 +1,17 @@
 # selftest — エミュレーション内セルフテスト
 
-x86-64 ホスト上で、polyisa 自身の `cargo test` やテストバイナリを polyisa のエミュレーション内で実行・検証するための基盤である（他アーキテクチャのホストは JIT がなく実用にならないため、実行時にエラーとする）。実行・集計のロジックは `tools/devtool` の `selftest:*` サブコマンドに実装されている。
+x86-64 ホスト上で、polyisa 自身の `cargo test` やワークスペースビルドを polyisa のエミュレーション内で実行・検証するための基盤である（他アーキテクチャのホストは JIT がなく実用にならないため、実行時にエラーとする）。実行・分割・集計・比較および 12 セルマトリクス検証の本体は `tools/devtool` に実装している。
 
-## スクリプト一覧
+## `devtool` サブコマンドと補助スクリプト
 
-| ファイル | 役割 |
+| コマンド／ファイル | 役割 |
 |---|---|
+| `devtool selftest:run` | 指定コマンドをエミュレーション内で実行しログを保存する |
+| `devtool selftest:shard` | cargo の `compiler-artifact` JSON からテストバイナリを列挙し、メモリ量に応じた並列数制限・`.rc` 済みバイナリの再開スキップ・バイナリ単位の `TMPDIR` 隔離を伴って分割実行する |
+| `devtool selftest:summarize` | shard 出力を集計し、ネイティブ基準との対称性を報告する |
+| `devtool selftest:compare` | ネイティブ基準結果とエミュレーション実行結果を比較し、件数・成否の対称性と中断由来の隠れた失敗を検出する |
+| `devtool matrix:*` | ISA レベル（`v1`〜`v4`）×配置（`a`/`b`/`c`）の 12 セル・マトリクスを実行・比較・台帳更新する（`matrix:ref` / `build` / `run-host` / `run-emu` / `compare` / `cell` / `status`） |
 | `prebuild-rv-tests.sh` | RISC-V 向けテストアーティファクトを事前ビルドする補助スクリプト |
-
-コマンド実行は `devtool selftest:run`、shard 出力の集計は `devtool selftest:summarize` が担う（かつての `run-emulated.sh` / `summarize.sh` から移行した）。
-
-ネイティブ基準結果とエミュレーション実行結果の比較（件数・成否の対称性の検証）は `devtool selftest:compare` が担う（かつての `compare.py` から移行した）。`selftest:summarize` と `test:emulated:report` の内部でもこれが呼ばれる。
-
-テストバイナリの列挙・並列分割実行は `devtool selftest:shard` が担う（かつての `shard-run.sh` から移行した）。列挙は cargo の compiler-artifact json を正とし、メモリ量に応じた並列数上限・`.rc` 済みバイナリの再開スキップ・バイナリごとの TMPDIR 隔離を備える。
 
 ## `Taskfile.yml` からの実行
 
@@ -27,5 +26,6 @@ task test:emulated:report                    # 実行結果とネイティブ基
 
 - `EMU_STEPS`：ゲスト命令ステップ数の上限（既定：`400000000000`）
 - `JOBS`：`test:emulated:shard` のホスト並列数（メモリ消費を考慮して小さい値から始める）
+- `BASELINE`：`test:emulated:report` が参照するネイティブ基準ファイル（未指定時：`.local/selftest/native-baseline-full.txt`）
 
-`test:emulated:report` が参照するネイティブ基準ファイルは、ホスト上で `cargo test --workspace` の結果を取得して指定パス（`BASELINE` 変数、未指定時は `.local/selftest/native-baseline-full.txt`）へ保存して使用する。なお cargo test は失敗バイナリで停止するため、基準の取得には `cargo test --workspace --no-fail-fast` を使う。
+基準ファイルはホスト上で `cargo test --workspace --no-fail-fast` を実行して取得する（`--no-fail-fast` を付けないと失敗バイナリで停止し、後続バイナリの件数が欠落する）。

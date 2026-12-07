@@ -18,7 +18,7 @@ OS 層は、形式解析の `loader`、OS 非依存の共通機構を持つ `ker
 
 ### 多態ファイル記述子表と `HostIo`
 
-`kernel::FdTable` はすべての fd 対象を単一の列挙型 `FdTarget`（`File`・`MemFd`・`EventFd`・`TimerFd`・`SignalFd`・`Epoll`・`PipeEnd`・`PairSock`・`HostSock`・`Terminal`・`Reserved`）で管理する。パイプ表は `Rc<RefCell<...>>` で `fork`/`dup` 間に共有する。
+`kernel::FdTable` はすべての fd 対象を単一の列挙型 `FdTarget`（`File`・`MemFd`・`EventFd`・`TimerFd`・`SignalFd`・`Epoll`・`PipeEnd`・`PairSock`・`HostSock`・`Terminal`・`Reserved`）で管理する。パイプ表は `Rc<RefCell<...>>` で `fork`/`dup` 間に共有する。アドバイザリファイルロック（`fcntl`/`flock`）は `kernel::FlockTable` でプロセス（`tgid`）単位の区間として管理し、競合時は `ThreadWait::Lock` で待機させる。
 
 ホストソケットなどのブロッキング I/O は、ゲスト命令を実行しない専用の作業スレッド `kernel::HostIo` に監視集合を渡し、準備イベントを `mpsc` 経由で受け取る。ホストスレッドを持たない環境（`wasm32-wasip1` 等）では `HostIo::spawn` が `None` を返し、呼び出し側で直接フォールバックする。
 
@@ -33,6 +33,14 @@ Linux のシステムコール実装は、16 ISA ごとの ABI モジュール�
 - **`os-linux::guest_path`**：`--root` 指定時にシンボリックリンクを含めてゲストルート外への脱出を防ぐパス解決を行う。
 
 `sock`・`wait` の共通層は `rv64` を除く 15 ISA の Linux ABI に接続済みである。未実装のシステムコールは既定で一度だけログ出力したうえで `ENOSYS` を返し、実行を継続する。
+
+### 先行実装の周辺機構（x86）
+
+`os-linux::x86` では自己ホスト実行（セルフテスト・並列ビルド）に備えて次の機構を実装している。
+
+- **異ビット幅 `execve`**：`elfload` が `EI_CLASS` と `e_machine` を自動判別し、64 ビットプロセスから i386 バイナリ（および逆向き）への `execve` に対応する。切り替え時は `is64`・`x32`・`addr_mask`・`mode_tag` を更新し、実行ループが毎ステップ `mode_tag` を読み直す。
+- **ファイルロック・権限・標準入出力の複製**：`flock(2)` はホストの非停止実装へ委ねず `kernel::FlockTable` の全体施錠（`[0, u64::MAX)`）として待機・起床を仲裁する。`chmod`/`fchmod`/`fchmodat` および `open`/`openat`（`O_CREAT` 時）の `mode` 引数を `host` 経由で実ファイルへ反映し、`stat`/`stat64` も実ファイルのパーミッションビットを返す。標準入出力（fd 0〜2）に対する `dup`・`fcntl`（`F_DUPFD`/`F_DUPFD_CLOEXEC`）は `Reserved` エントリと写し先表（`std_mirror`）で管理し、`write` の stdio 受け流しと `dup2` による復元に対応する。
+- **`memfd` の `mmap` と写像上限**：`memfd_create` 由来の仮想 fd に対する `mmap` は仮想ストアの内容をオフセットからスナップショット読み出しして写像する（`MAP_PRIVATE` 用途に対応）。`mmap` の単一写像サイズ上限は 32 GiB である。
 
 ### 現行の横断的な制限（Linux）
 

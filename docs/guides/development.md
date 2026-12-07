@@ -8,7 +8,7 @@ polyisa では CI を使わず、すべての検査とテストを開発者の�
 |---|---|---|
 | Task | `Taskfile.yml` | 検査、テスト、テストデータ取得、status 生成、コンテナ実行の入口 |
 | cargo-nextest | `.config/nextest.toml` | プロファイル別のテスト実行とタイムアウト制御 |
-| devtool | `tools/devtool/` | タスクから呼ぶ Rust 製チェック・生成コマンド（外部依存なし） |
+| devtool | `tools/devtool/` | タスクから呼ぶ Rust 製チェック・生成・セルフテストコマンド（外部依存なし） |
 | Podman | `Containerfile` | Rust・LLVM・各種オラクルを版固定した検証コンテナの実行 |
 
 主要な検査・生成タスクの条件分岐やデータ処理はシェルではなく `tools/devtool`（Rust）に実装し、ホスト環境によるシェルの挙動差を避けています。
@@ -35,7 +35,7 @@ polyisa では CI を使わず、すべての検査とテストを開発者の�
 | `task perf:micro` / `task perf:compile` | マイクロベンチマーク 5 種・compile ベンチマークの host/JIT 交互計測 |
 | `task perf:record -- <tag>` | 基準ベンチマーク一式を実行し `results.tsv` へ記録 |
 | `task perf:profile` / `perf:seed` / `perf:snapshot` / `perf:calibrate` | 内訳プロファイリング・事前ビルド・CLI 保存・反復回数再較正（詳細は [tools/perf/README.md](../../tools/perf/README.md)） |
-| `task test:emulated:*` | x86-64 ホスト上で polyisa 自身のテストをエミュレーション内実行（詳細は [tools/selftest/README.md](../../tools/selftest/README.md)） |
+| `task test:emulated:*` | x86-64 ホスト上で polyisa 自身のテストをエミュレーション内で実行（`fixture`/`build`/`shard`/`report`。詳細は [tools/selftest/README.md](../../tools/selftest/README.md)） |
 | `task doctor` | 外部ツールとインストール済み Rust ターゲットの版を表示 |
 | `task hooks:install` | `task check` を実行する Git pre-commit フックを `.git/hooks/pre-commit` に配置 |
 | `task container:build` | `Containerfile` から `localhost/polyisa-dev` イメージをビルド |
