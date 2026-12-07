@@ -305,12 +305,15 @@ struct Sec {
     code: Option<std::rc::Rc<backend::Compiled>>,
 }
 
-/// `blocks` の値型: 機械語・verify 用の記録・guest 命令数。
+/// `blocks` の値型: 機械語・verify 用の記録・guest 命令数・entry pc。
 /// secondary cache とは `Rc` で機械語と記録を共有する。
+/// キャッシュ鍵は pc/generation 等を XOR で畳んだ lossy な値なので、
+/// 別 pc のブロックが衝突しうる。hit 時に entry pc を照合して衝突を排除する。
 type BlockCell = (
     std::rc::Rc<backend::Compiled>,
     Option<std::rc::Rc<polyisa_ir::Recorded>>,
     u32,
+    u64,
 );
 
 /// JIT 実行器。ブロックのキャッシュと呼び出し回数を持つ。
@@ -742,7 +745,8 @@ impl Jit {
                 break;
             };
             let key = t.key(b, target);
-            let Some((c, keep, insns)) = self.blocks.get(&key) else {
+            let Some((c, keep, insns, _)) = self.blocks.get(&key).filter(|cell| cell.3 == target)
+            else {
                 break;
             };
             let insns = *insns;
@@ -791,7 +795,8 @@ impl Jit {
             return None;
         }
         if ironly_enabled() {
-            if let Some(r) = self.ircache.get(&key) {
+            // entry pc を照合して XOR 鍵の衝突（別 pc のブロックを返す）を排除する。
+            if let Some(r) = self.ircache.get(&key).filter(|r| r.entry == pc) {
                 let r = r.clone();
                 remark_code(&mut b.mem, pc, r.fall);
                 return Some(self.exec_ir(b, &r));
@@ -808,7 +813,8 @@ impl Jit {
                 }
             };
         }
-        if let Some((c, keep, insns)) = self.blocks.get(&key) {
+        // entry pc を照合して XOR 鍵の衝突（別 pc のブロックを返す）を排除する。
+        if let Some((c, keep, insns, _)) = self.blocks.get(&key).filter(|cell| cell.3 == pc) {
             self.cur_insns = *insns;
             if let Some(ch) = chain.as_mut() {
                 ch.insns = u64::from(self.cur_insns.max(1));
@@ -848,7 +854,7 @@ impl Jit {
         }
         if n < self.threshold
             && !noircache_enabled()
-            && let Some(r) = self.ircache.get(&key)
+            && let Some(r) = self.ircache.get(&key).filter(|r| r.entry == pc)
         {
             remark_code(&mut b.mem, pc, r.fall);
             let warm = warm_opt();
@@ -911,7 +917,7 @@ impl Jit {
                 self.ircache.remove(&key);
                 let c2 = std::rc::Rc::clone(&c);
                 let keep2 = keep.clone();
-                self.blocks.insert(key, (c, keep, insns));
+                self.blocks.insert(key, (c, keep, insns, pc));
                 let cap = block_cap();
                 if cap != 0 && self.blocks.len() >= cap {
                     // 上限を超えたので fast cache ごと全て落とす。連鎖は
@@ -1045,7 +1051,7 @@ impl Jit {
                 self.ircache.remove(&key);
                 let c2 = std::rc::Rc::clone(&c);
                 let keep2 = keep.clone();
-                self.blocks.insert(key, (c, keep, r.insns));
+                self.blocks.insert(key, (c, keep, r.insns, pc));
                 let cap = block_cap();
                 if cap != 0 && self.blocks.len() >= cap {
                     self.invalidate();
@@ -1772,7 +1778,7 @@ unsafe fn chain_lookup_body<T: Translate>(
     let blocks = unsafe { &*sc.blocks };
     let key = t.key(b, pc);
     let meas = chain_measure_enabled();
-    let Some((c, _, insns)) = blocks.get(&key) else {
+    let Some((c, _, insns, _)) = blocks.get(&key).filter(|cell| cell.3 == pc) else {
         if meas {
             CHAIN_UNRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         }
@@ -1783,7 +1789,7 @@ unsafe fn chain_lookup_body<T: Translate>(
     // 条件はサイトが都度検査するので、今回が連結不能でも張ってよい。
     if !site.is_null() && ctx.chain_epoch != 0 {
         let skey = t.key(b, src);
-        if let Some((sc_, _, _)) = blocks.get(&skey) {
+        if let Some((sc_, _, _, _)) = blocks.get(&skey).filter(|cell| cell.3 == src) {
             if meas {
                 use core::sync::atomic::Ordering::Relaxed;
                 let epo = sc_.site_read(site as usize, chain_site::EPO).unwrap_or(0);
