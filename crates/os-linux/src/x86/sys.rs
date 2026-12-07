@@ -4227,12 +4227,13 @@ fn sys_umount2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
 }
 
 fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // flock(fd, op)。host の open file description に透過し、multiprocess
-    // の競合（cargo の package cache 等）は host kernel に裁かせる。
-    // blocking 指定はエミュレータ内の協調スレッドと素朴な待ちが衝突して
-    // デッドロックしうるため、host では常に LOCK_NB に落とす。競合時は
-    // POSIX 経路（F_SETLKW）と同じく EAGAIN を返す近似で、無競合なら
-    // blocking 指定でも正しく成功する。
+    // flock(fd, op)。カーネル内のロック表で仲裁し、blocking 指定は
+    // ThreadWait::Lock で駐車して unlock 時の unblock_locks で起床する。
+    // owner は fcntl と同じプロセス(tgid)単位の規約で、Linux の flock が
+    // 持つ open file description 単位の意味(同一プロセスでも別 open なら
+    // 競合する)との差異がある — 同一プロセス内の fd 同士はここでは
+    // 競合しない。プロセス間競合(cargo の package cache 等)を主用途と
+    // する近似。
     let fd = get64(env, cx.r_a) as u32;
     let op = get64(env, cx.r_b) as i32;
     const LOCK_SH: i32 = 1;
@@ -4247,8 +4248,6 @@ fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
         set64(env, Gpr(0), cx.neg(EINVAL));
         return Some(TrapOutcome::Handled);
     }
-    // カーネル内のロック表で仲裁する。ホスト flock に頼ると非停止でしか
-    // 取れず、並行 cargo のパッケージキャッシュ競合で破たんする。
     // flock は全体施錠なのでレンジは [0, MAX)。解放は close 時に
     // close_fd が行う(fcntl と同じ表・同じ owner 規約)。
     let key = {
@@ -14236,6 +14235,84 @@ mod tests {
             .read(VirtAddr(a1), &mut pg, data_access())
             .unwrap();
         assert_eq!(&pg, b"page1mk", "offset は memfd 内の位置として効く");
+    }
+
+    #[test]
+    fn flock_conflicts_across_processes_until_unlock() {
+        use crate::x86_64 as abi;
+        // flock 実装(a01d65fb)の核心: プロセス間競合。親が LOCK_EX を保持する
+        // 間、独立に開いた子プロセスの LOCK_EX|LOCK_NB は EAGAIN、親の解放後は
+        // 取得できる。fork で継承した fd は同じ open file description なので、
+        // 子側で同じ path を独立に openat して競合させる。
+        let dir = std::env::temp_dir().join(format!("polyisa-unit-flockmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
+        env.backend
+            .mem
+            .map(VirtAddr(0x2000), 1, Perms(Perms::R.0 | Perms::W.0))
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000 + path_s.len() as u64), &[0])
+            .unwrap();
+        // 親で openat -> fd 3、LOCK_EX を取得。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // fork して子へ切り替える。
+        set64(&mut env, Gpr(0), abi::CLONE);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let child = get64(&mut env, Gpr(0));
+        assert!(child > 1);
+        let parent = sys.pid;
+        assert!(sys.swap_in(&mut env, child));
+        // 子で同じ path を独立に開く。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let cfd = get64(&mut env, Gpr(0));
+        assert!(cfd >= 3, "child fd: {cfd}");
+        // 親が LOCK_EX 保持中: 子の LOCK_EX|LOCK_NB(6) は EAGAIN。
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), cfd);
+        set64(&mut env, Gpr(6), 6);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(11), "競合は EAGAIN");
+        // 親へ戻して LOCK_UN。
+        assert!(sys.swap_in(&mut env, parent));
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 8);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // 解放後は子で取得できる。
+        assert!(sys.swap_in(&mut env, child));
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), cfd);
+        set64(&mut env, Gpr(6), 6);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0, "解放後は取得できる");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
