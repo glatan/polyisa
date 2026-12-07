@@ -2077,9 +2077,29 @@ mod tests {
         assert!(decode_map(&[0x62, 0xF1, 0x7E, 0x09, 0x2F, 0xC1], modes, favx10).is_none());
         let d = decode_map(&[0x62, 0xF1, 0x7E, 0x08, 0x2F, 0x40, 0x01], modes, favx10).unwrap();
         assert_eq!(d.disp, 4);
-        // 埋め込み broadcast は宣言された L'L 形（512 のみ）で
-        // だけ有効。b=1 のメモリ形で L'L!=2 は #UD。
-        assert!(decode_map(&[0x62, 0xF1, 0x6C, 0x18, 0x58, 0x48, 0x11], modes, fvl).is_none());
+        // 埋め込み broadcast は AVX512VL の xmm/ymm 形でもアーキテクチャ上
+        // 有効(gas も {1to8}/{1to4} を受理する)。b=1 のメモリ形で L'L!=2 は
+        // #UD ではない — このバイト列は xmm 幅の vaddps broadcast で、
+        // avx512vl があれば decode できる。旧テストの期待は誤りだった。
+        let d = decode_map(&[0x62, 0xF1, 0x6C, 0x18, 0x58, 0x48, 0x11], modes, fvl).unwrap();
+        assert_eq!(d.insn, Insn::VaddpsXvHvWv);
+        assert!(d.evex_b && d.evex_ll == 0);
+        // broadcast の disp8 倍率は要素幅(4)。disp8=0x11 -> 0x44。
+        assert_eq!(d.disp, 0x44);
+        // full-mem タプルの disp8 はベクタ幅スケール(62d7e684 の根本原因修正 —
+        // 要素幅を掛けると圧縮変位が誤スケールする)。同じオフセット 0x40 が
+        // 幅ごとに違う disp8 に圧縮される: zmm は 1×64、ymm は 2×32、xmm は 4×16。
+        let d = decode_map(&[0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x40, 0x01], modes, f512).unwrap();
+        assert_eq!(d.disp, 0x40, "zmm full-mem: disp8=1 x 64");
+        let d = decode_map(&[0x62, 0xF1, 0x7E, 0x28, 0x6F, 0x48, 0x02], modes, fvl).unwrap();
+        assert_eq!(d.disp, 0x40, "ymm full-mem: disp8=2 x 32");
+        let d = decode_map(&[0x62, 0xF1, 0x7E, 0x08, 0x6F, 0x50, 0x04], modes, fvl).unwrap();
+        assert_eq!(d.disp, 0x40, "xmm full-mem: disp8=4 x 16");
+        // ktestw(0F.99)は decode 死亡の根治対象だった(62d7e684) —
+        // glibc/Rust core の EVEX 文字列ルーチンが使う。decode できること。
+        // ktest は VEX 接頭辞の命令なので AVX feature が要る。
+        let avx = FEAT_AVX | FEAT_SSE | FEAT_SSE2;
+        assert!(decode_map(&[0xC5, 0xF8, 0x99, 0xD1], modes, f512 | avx).is_some());
         // B2b の FVM 群。論理演算は 0F マップ（VPANDD）、
         // min/max/mul/abs は 0F38 に分かれる。
         let d = decode_map(&[0x62, 0xD1, 0x45, 0x48, 0xDB, 0xC8], modes, f512).unwrap();

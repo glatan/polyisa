@@ -33041,3 +33041,71 @@ fn run64_vptestmb_accepts_writemask() {
         u16::from_le_bytes(back)
     );
 }
+
+#[test]
+fn run64_roundps_truncate_zero_sign_and_large_negative() {
+    // roundps/pd/ss/sd の隅ケース修正(4ddb2a33)の回帰: 整数経由の丸めは
+    // ±0 の符号を失う(結果は入力と同じ符号でなければならない)のと、
+    // 絶対値の計算が fsgnjx(a,kz) の XOR で誤っていた(abs には a,a が
+    // 必要)ため負の大値・無限大が壊れていた。truncate モードで検査する:
+    // lane0: -0.5 -> -0.0(符号保存) / lane1: -inf -> -inf /
+    // lane2: -3e9(int32 超の負の大値) -> 不変 / lane3: 2.7 -> 2.0。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
+    // 入力 4 レーン(f32 LE): -0.5 / -inf / -3e9 / 2.7。
+    env.backend
+        .mem
+        .write(
+            VirtAddr(0x2200),
+            &[
+                0x00, 0x00, 0x00, 0xbf, // -0.5
+                0x00, 0x00, 0x80, 0xff, // -inf
+                0x5e, 0xd0, 0x32, 0xcf, // -3e9
+                0xcd, 0xcc, 0x2c, 0x40, // 2.7
+            ],
+        )
+        .unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xc7, 0xc0, 0x00, 0x22, 0x00, 0x00, // mov rax,0x2200
+        0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
+        0x0f, 0x10, 0x08, // movups xmm1,[rax]
+        0x66, 0x0f, 0x3a, 0x08, 0xc1, 0x03, // roundps xmm0,xmm1,3(truncate)
+        0x0f, 0x11, 0x03, // movups [rbx],xmm0
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut back = [0u8; 16];
+    env.backend
+        .mem
+        .read(VirtAddr(0x2100), &mut back, acc)
+        .unwrap();
+    let lanes: Vec<u32> = back
+        .chunks(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    assert_eq!(lanes[0], 0x8000_0000, "-0.5 trunc -> -0.0(符号保存)");
+    assert_eq!(lanes[1], 0xff80_0000, "-inf trunc -> -inf");
+    assert_eq!(lanes[2], 0xcf32_d05e, "-3e9 trunc -> 不変(int32 超)");
+    assert_eq!(lanes[3], 0x4000_0000, "2.7 trunc -> 2.0");
+}
