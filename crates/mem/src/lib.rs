@@ -638,6 +638,118 @@ fn jit_tlb_disabled() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_NOJITTLB").is_some())
 }
 
+/// 診断: POLYISA_MEM_WLOG=<path> で全ての write 本体を
+/// `seq addr len hash` の行で書き出す。interp と jit で同じ系列を
+/// 吐かせて diff し、最初に食い違う write(= 誤実行の起点)を特定する。
+/// fast path を殺さないと jit は write_body を迂回するので、比較時は
+/// POLYISA_JIT_NOFASTMEM と併用すること。hash は buf の FNV-1a。
+fn wlog(addr: VirtAddr, buf: &[u8]) {
+    use std::sync::{Mutex, OnceLock};
+    struct Sink {
+        ctr: u64,
+        out: std::io::BufWriter<std::fs::File>,
+    }
+    static SINK: OnceLock<Option<Mutex<Sink>>> = OnceLock::new();
+    let Some(mu) = SINK
+        .get_or_init(|| {
+            std::env::var("POLYISA_MEM_WLOG").ok().and_then(|p| {
+                std::fs::File::create(p).ok().map(|f| {
+                    Mutex::new(Sink {
+                        ctr: 0,
+                        out: std::io::BufWriter::new(f),
+                    })
+                })
+            })
+        })
+        .as_ref()
+    else {
+        return;
+    };
+    use std::io::Write as _;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in buf {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut g = mu.lock().unwrap();
+    g.ctr += 1;
+    let ctr = g.ctr;
+    // 値の先頭 16 バイトを hex で残す(len<=16 の write がほとんどで、
+    // divergence の実値を見るため)。大きい write は hash だけにする。
+    if buf.len() <= 16 {
+        let mut hexs = String::with_capacity(buf.len() * 2);
+        for &bb in buf {
+            hexs.push_str(&format!("{bb:02x}"));
+        }
+        let _ = writeln!(
+            g.out,
+            "{} {:#x} {} {:#x} {}",
+            ctr,
+            addr.0,
+            buf.len(),
+            h,
+            hexs
+        );
+    } else {
+        let _ = writeln!(g.out, "{} {:#x} {} {:#x}", ctr, addr.0, buf.len(), h);
+    }
+    // 大きなrunでも diff 可能性を保つため逐次 flush する(遅いが診断用)。
+    let _ = g.out.flush();
+}
+
+/// 診断: POLYISA_MEM_RLOG=<path> で全ての data read(fetch 以外)本体を
+/// `seq addr len hash [hex]` の行で書き出す。write stream が同一と分かった
+/// 以上、load/制御フローの誤りを捉える決定打。fastmem を殺さないと jit は
+/// read_body を迂回するので POLYISA_JIT_NOFASTMEM(+NOJITTLB)と併用する。
+fn rlog(addr: VirtAddr, buf: &[u8]) {
+    use std::sync::{Mutex, OnceLock};
+    struct Sink {
+        ctr: u64,
+        out: std::io::BufWriter<std::fs::File>,
+    }
+    static SINK: OnceLock<Option<Mutex<Sink>>> = OnceLock::new();
+    let Some(mu) = SINK
+        .get_or_init(|| {
+            std::env::var("POLYISA_MEM_RLOG").ok().and_then(|p| {
+                std::fs::File::create(p).ok().map(|f| {
+                    Mutex::new(Sink {
+                        ctr: 0,
+                        out: std::io::BufWriter::new(f),
+                    })
+                })
+            })
+        })
+        .as_ref()
+    else {
+        return;
+    };
+    use std::io::Write as _;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in buf {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut g = mu.lock().unwrap();
+    g.ctr += 1;
+    let ctr = g.ctr;
+    if buf.len() <= 16 {
+        let mut hexs = String::with_capacity(buf.len() * 2);
+        for &bb in buf {
+            hexs.push_str(&format!("{bb:02x}"));
+        }
+        let _ = writeln!(
+            g.out,
+            "{} {:#x} {} {:#x} {}",
+            ctr,
+            addr.0,
+            buf.len(),
+            h,
+            hexs
+        );
+    } else {
+        let _ = writeln!(g.out, "{} {:#x} {} {:#x}", ctr, addr.0, buf.len(), h);
+    }
+    let _ = g.out.flush();
+}
+
 /// 診断: POLYISA_MEM_TLBCHK で TLB ヒットのフレーム同一性をページ表と
 /// 照合する(陳腐項目の捕捉用)。
 fn tlb_check() -> bool {
@@ -932,13 +1044,19 @@ impl AddressSpace {
     /// バイト列を読む。未写像や許可不足ではエラーを返す。
     pub fn read(&self, addr: VirtAddr, buf: &mut [u8], acc: Access) -> Result<(), MemError> {
         MEM_READS.fetch_add(1, Ordering::Relaxed);
-        if mem_prof() {
+        let r = if mem_prof() {
             let t0 = prof_now();
             let r = self.read_body(addr, buf, acc);
             MEM_READ_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            return r;
+            r
+        } else {
+            self.read_body(addr, buf, acc)
+        };
+        // 診断: data read(fetch 以外)の読んだ値を記録する。成功時のみ。
+        if r.is_ok() && !matches!(acc.kind, AccessKind::Fetch) {
+            rlog(addr, buf);
         }
-        self.read_body(addr, buf, acc)
+        r
     }
 
     /// `read` の本体（区間計測の外側）。
@@ -1047,6 +1165,7 @@ impl AddressSpace {
 
     /// `write` の本体（区間計測の外側）。
     fn write_body(&mut self, addr: VirtAddr, buf: &[u8]) -> Result<(), MemError> {
+        wlog(addr, buf);
         let mut off = 0;
         while off < buf.len() {
             let (no, page_off) = VirtAddr(addr.0 + off as u64).split();

@@ -22315,19 +22315,27 @@ fn divprobe(env: &BareEnv, pc: u64) {
     };
     let at = sem::fs_base_ref().offset();
     let fs = u64::from_le_bytes(env.backend.state[at..at + 8].try_into().unwrap_or([0; 8]));
-    let (rax, rdx, r8) = (rd(0), rd(2), rd(8));
-    let mut b2 = [0u8; 2];
-    let cnt = env
+    // 分岐命令での全 GPR を一行で吐き、interp/jit のレジスタ状態を包括比較する。
+    // 制御フロー target を高位ビット欠落で壊す reg 破壊を捕捉するのが目的。
+    let mut s = String::new();
+    for r in 0..16u8 {
+        s.push_str(&format!("r{r}={:#x} ", rd(r)));
+    }
+    // 命令バイトも最大 15B 読んで逆アセンブルできるようにする(メモリは同一なので
+    // 一度分かればよい)。
+    let mut ib = [0u8; 15];
+    let nb = env
         .backend
         .mem
-        .read(
-            VirtAddr(r8.wrapping_add(rax.wrapping_mul(2))),
-            &mut b2,
-            acc_fetch(),
-        )
-        .map(|()| u16::from_le_bytes(b2))
-        .unwrap_or(u16::MAX);
-    eprintln!("divprobe pc={pc:#x} fs={fs:#x} rax={rax:#x} rdx={rdx:#x} r8={r8:#x} cnt={cnt:#x}");
+        .read(VirtAddr(pc), &mut ib, acc_fetch())
+        .map(|()| {
+            ib.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_else(|_| "?".to_string());
+    eprintln!("divprobe pc={pc:#x} fs={fs:#x} bytes={nb} {s}");
 }
 
 /// 命令トレース（POLYISA_INSN_TRACE=path）。pc を u64 LE で連続して書く。

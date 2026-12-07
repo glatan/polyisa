@@ -1193,12 +1193,29 @@ pub fn sys_getrandom(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // xorshift の簡易乱数に落とす（entropy の質はエミュレーション
     // 用途では問わないが、0 埋めでは hashmap seed 等が退化する）。
     let mut data = vec![0u8; len as usize];
-    let filled = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| {
-            use std::io::Read;
-            f.read_exact(&mut data)
-        })
-        .is_ok();
+    // 診断: POLYISA_RNG_SEED があれば /dev/urandom を使わず固定シードの
+    // xorshift で埋める。interp と jit でゲストの乱数利用(HashMap seed 等)を
+    // 一致させ、write ストリームの diff から乱数由来のノイズを除くため。
+    let det = std::env::var_os("POLYISA_RNG_SEED").is_some();
+    if det {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static X: AtomicU64 = AtomicU64::new(0x2545_f491_4f6c_dd1d);
+        for b in data.iter_mut() {
+            let mut x = X.load(Ordering::Relaxed);
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            X.store(x, Ordering::Relaxed);
+            *b = x as u8;
+        }
+    }
+    let filled = det
+        || std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| {
+                use std::io::Read;
+                f.read_exact(&mut data)
+            })
+            .is_ok();
     if !filled {
         let mut x = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2755,7 +2772,20 @@ pub fn sys_clock_gettime(
     let tp = get64(env, cx.r_b);
     if tp != 0 {
         let start = *mono.get_or_insert_with(std::time::Instant::now);
-        let elapsed = start.elapsed();
+        let real = start.elapsed();
+        // 診断: POLYISA_DETTIME があれば時刻を実時間ではなく呼び出し回数で
+        // 決定的に進める。interp(実時間で遅い)と jit(速い)で同じ時刻進行に
+        // なり、時刻依存の挙動(timedwait/スケジューリング)を両者で一致させる。
+        // 死亡が実行正確性ではなくタイミング依存かを切り分ける決定打。
+        let elapsed = if std::env::var_os("POLYISA_DETTIME").is_some() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NS: AtomicU64 = AtomicU64::new(0);
+            // 1 呼び出しごとに 1ms 進める。timedwait が進むだけ進めばよい。
+            let ns = NS.fetch_add(1_000_000, Ordering::Relaxed);
+            std::time::Duration::from_nanos(ns)
+        } else {
+            real
+        };
         let (sec, nsec) = if clk == 0 {
             // CLOCK_REALTIME。2000-01-01 01:00:00 UTC を基底に、
             // MONOTONIC と同じ速さで進める。cond の timedwait が
