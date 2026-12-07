@@ -13965,6 +13965,200 @@ mod tests {
     }
 
     #[test]
+    fn chmod_fchmod_update_stat_mode() {
+        use crate::x86_64 as abi;
+        // chmod/fchmod 実装(53074b01)と stat の mode 実値報告(1965c3bf)の回帰。
+        // 旧実装は chmod が無害化スタブ、stat の mode は kind|0o700 の固定値だった。
+        let dir = std::env::temp_dir().join(format!("polyisa-unit-chmod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100 + path_s.len() as u64), &[0])
+            .unwrap();
+        // chmod(path, 0o600) -> 0。
+        set64(&mut env, Gpr(0), abi::CHMOD);
+        set64(&mut env, Gpr(7), 0x100);
+        set64(&mut env, Gpr(6), 0o600);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // stat(path, 0x200) の st_mode(offset 24) & 0o777 は 0o600。
+        set64(&mut env, Gpr(0), abi::STAT);
+        set64(&mut env, Gpr(7), 0x100);
+        set64(&mut env, Gpr(6), 0x200);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        let mut back = [0u8; 144];
+        env.backend
+            .mem
+            .read(VirtAddr(0x200), &mut back, data_access())
+            .unwrap();
+        let mode = u32::from_le_bytes(back[24..28].try_into().unwrap());
+        assert_eq!(mode & 0o777, 0o600, "st_mode={mode:o}");
+        // openat で開いて fchmod(3, 0o640) -> 0、fstat で 0o640 を確認。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x100);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        set64(&mut env, Gpr(0), abi::FCHMOD);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0o640);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        set64(&mut env, Gpr(0), abi::FSTAT);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        env.backend
+            .mem
+            .read(VirtAddr(0x200), &mut back, data_access())
+            .unwrap();
+        let mode = u32::from_le_bytes(back[24..28].try_into().unwrap());
+        assert_eq!(mode & 0o777, 0o640, "st_mode={mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flock_lock_ops_and_errors() {
+        use crate::x86_64 as abi;
+        // flock 実装(a01d65fb)の回帰: LOCK_SH/EX/UN が成功し、不正な op は
+        // EINVAL、不正 fd は EBADF。仲裁は owner=プロセス規約(fcntl と共用)
+        // なので同一プロセスの fd 同士は競合しない — Linux の flock 意味
+        // (open file description 単位)とは違う意図的な近似。
+        let dir = std::env::temp_dir().join(format!("polyisa-unit-flock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x100 + path_s.len() as u64), &[0])
+            .unwrap();
+        // openat -> fd 3。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x100);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // LOCK_SH -> LOCK_EX -> LOCK_UN(1/2/8)はいずれも成功。
+        for op in [1u64, 2, 8] {
+            set64(&mut env, Gpr(0), abi::FLOCK);
+            set64(&mut env, Gpr(7), 3);
+            set64(&mut env, Gpr(6), op);
+            assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+            assert_eq!(get64(&mut env, Gpr(0)), 0, "op={op}");
+        }
+        // 操作ビットの組合せ不正(SH|EX=3)は EINVAL、未知ビット(0x40)も EINVAL。
+        for op in [3u64, 0x40] {
+            set64(&mut env, Gpr(0), abi::FLOCK);
+            set64(&mut env, Gpr(7), 3);
+            set64(&mut env, Gpr(6), op);
+            assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+            assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EINVAL), "op={op}");
+        }
+        // 不正 fd は EBADF。
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), 99);
+        set64(&mut env, Gpr(6), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(EBADF));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memfd_create_write_mmap_read() {
+        use crate::x86_64 as abi;
+        // memfd の mmap(2e56d3e9)の回帰。書いた内容が mmap 経由で読めることを見る。
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        env.backend.mem.write(VirtAddr(0x100), b"u\0").unwrap();
+        env.backend.mem.write(VirtAddr(0x200), b"wxyz").unwrap();
+        // memfd_create("u", 0) -> fd 3。
+        set64(&mut env, Gpr(0), abi::MEMFD_CREATE);
+        set64(&mut env, Gpr(7), 0x100);
+        set64(&mut env, Gpr(6), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // write(3, 0x200, 4) -> 4。
+        set64(&mut env, Gpr(0), abi::WRITE);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x200);
+        set64(&mut env, Gpr(2), 4);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 4);
+        // mmap(NULL, 0x1000, PROT_READ=1, MAP_SHARED=1, 3, 0) -> 領域。
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x1000);
+        set64(&mut env, Gpr(2), 1);
+        set64(&mut env, Gpr(10), 1);
+        set64(&mut env, Gpr(8), 3);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let addr = get64(&mut env, Gpr(0));
+        assert!(addr < u64::MAX - 4095, "mmap が errno: {addr:#x}");
+        // 写した内容が読める。
+        let mut buf = [0u8; 4];
+        env.backend
+            .mem
+            .read(VirtAddr(addr), &mut buf, data_access())
+            .unwrap();
+        assert_eq!(&buf, b"wxyz");
+    }
+
+    #[test]
+    fn getsockopt_so_error_success_returns_zero() {
+        use crate::x86_64 as abi;
+        // getsockopt(SO_ERROR) の成功値 0 が EINVAL に化けていた修正(51607771)の回帰。
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        // socket(AF_INET=2, SOCK_STREAM=1, 0) -> fd 3。
+        set64(&mut env, Gpr(0), abi::SOCKET);
+        set64(&mut env, Gpr(7), 2);
+        set64(&mut env, Gpr(6), 1);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        // getsockopt(3, SOL_SOCKET=1, SO_ERROR=4, 0x100, 0x108) -> 0、値は 0。
+        env.backend
+            .mem
+            .write(VirtAddr(0x108), &4u32.to_le_bytes())
+            .unwrap();
+        set64(&mut env, Gpr(0), abi::GETSOCKOPT);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 1);
+        set64(&mut env, Gpr(2), 4);
+        set64(&mut env, Gpr(10), 0x100);
+        set64(&mut env, Gpr(8), 0x108);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        let mut buf = [0u8; 4];
+        env.backend
+            .mem
+            .read(VirtAddr(0x100), &mut buf, data_access())
+            .unwrap();
+        assert_eq!(buf, [0; 4]);
+    }
+
+    #[test]
     fn sendfile_file_to_stdout() {
         use crate::x86_64 as abi;
         let mut sys = Linux::x86_64();

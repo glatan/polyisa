@@ -32861,3 +32861,115 @@ fn run64_evex_xcr0_gating() {
         }
     }
 }
+
+#[test]
+fn run64_vmovdqu8_masked_store_byte_granular() {
+    // vmovdqu8 のマスク粒度修正(d37fbd8a)の回帰: バイト単位でマスクが効き、
+    // マスクの立たないバイトは merge されて不変でなければならない。
+    // 粒度の誤りはヒープ破壊(A2)の根因だった。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v4");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
+    // 書込み先は 0xaa で初期化、ソースは 0x10..0x1f。
+    env.backend
+        .mem
+        .write(VirtAddr(0x2100), &[0xaau8; 16])
+        .unwrap();
+    let src: [u8; 16] = core::array::from_fn(|i| 0x10 + i as u8);
+    env.backend.mem.write(VirtAddr(0x2200), &src).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
+        0x48, 0xc7, 0xc1, 0x00, 0x22, 0x00, 0x00, // mov rcx,0x2200
+        0xb8, 0x0f, 0x0f, 0x00, 0x00, // mov eax,0x0F0F
+        0xc5, 0xf8, 0x92, 0xc8, // kmovw k1,eax
+        0x62, 0xf1, 0x7f, 0x08, 0x6f, 0x01, // vmovdqu8 xmm0,[rcx]
+        0x62, 0xf1, 0x7f, 0x09, 0x7f, 0x03, // vmovdqu8 [rbx]{k1},xmm0
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v4"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    // マスク 0x0F0F: バイト 0-3 と 8-11 はソース値、他は 0xaa のまま。
+    let mut back = [0u8; 16];
+    env.backend
+        .mem
+        .read(VirtAddr(0x2100), &mut back, acc)
+        .unwrap();
+    for (i, b) in back.iter().enumerate() {
+        let masked = i < 4 || (8..12).contains(&i);
+        let want = if masked { 0x10 + i as u8 } else { 0xaa };
+        assert_eq!(*b, want, "byte{i}");
+    }
+}
+
+#[test]
+fn run64_vpbroadcast_gpr_form_masks_input_to_element() {
+    // ev_splat128 の入力正規化修正(23e81051)の回帰: GPR 形の
+    // vpbroadcastb/w は上位バイトにゴミが残っていても要素幅だけを
+    // 複製しなければならない。ゴミがレーン 1 以降に混入すると
+    // core::str::simd_contains の probe ベクタが壊れて memmem が
+    // false negative になっていた(デバッグビルドで潜伏)。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v4");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
+        0xb8, 0x41, 0xbe, 0xad, 0xde, // mov eax,0xDEADBE41 (al=0x41、上位にゴミ)
+        0x62, 0xf2, 0x7d, 0x08, 0x7a, 0xc0, // vpbroadcastb xmm0,eax
+        0xc5, 0xfa, 0x7f, 0x03, // vmovdqu [rbx],xmm0
+        0xb8, 0x41, 0x42, 0xad, 0xde, // mov eax,0xDEAD4241 (ax=0x4241、上位にゴミ)
+        0x62, 0xf2, 0x7d, 0x08, 0x7b, 0xc8, // vpbroadcastw xmm1,eax
+        0xc5, 0xfa, 0x7f, 0x4b, 0x10, // vmovdqu [rbx+0x10],xmm1
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v4"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut back = [0u8; 32];
+    env.backend
+        .mem
+        .read(VirtAddr(0x2100), &mut back, acc)
+        .unwrap();
+    // byte 複製: 16 バイトすべて 0x41。word 複製: 41 42 の繰り返し。
+    assert_eq!(&back[..16], &[0x41u8; 16][..], "vpbroadcastb");
+    for i in 0..8 {
+        assert_eq!(back[16 + i * 2], 0x41, "vpbroadcastw lane{i} lo");
+        assert_eq!(back[17 + i * 2], 0x42, "vpbroadcastw lane{i} hi");
+    }
+}

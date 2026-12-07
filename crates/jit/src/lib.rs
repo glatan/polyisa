@@ -4252,4 +4252,43 @@ mod chain_tests {
         assert!(same_exit(&gx, &wx), "{gx:?} vs {wx:?}");
         assert_same(&want, &got, &[]);
     }
+
+    /// 鍵が衝突する別 pc のブロックを hit 扱いしない(e20761a2 の回帰)。
+    /// pc を低位 8bit に畳む翻訳器で 0x100 と 0x1100 の鍵を衝突させ、
+    /// 0x1100 の実行が 0x100 のブロックではなく正しいブロックを実行することを見る。
+    #[test]
+    fn cache_hit_rejects_colliding_entry_pc() {
+        struct TxFold {
+            map: HashMap<u64, Recorded>,
+        }
+        impl Translate for TxFold {
+            fn key(&self, _b: &InterpBackend, pc: u64) -> u64 {
+                pc & 0xff
+            }
+            fn record(&self, _b: &mut InterpBackend, entry: u64) -> Option<Recorded> {
+                self.map.get(&entry).cloned()
+            }
+        }
+        // 0x100 は 0x9000 へ、0x1100 は 0xa000 へ跳ぶ。鍵はどちらも 0x00。
+        let tx = TxFold {
+            map: HashMap::from([
+                (0x100, blk_jmp(0x100, 0x9000, 0, 1, 1)),
+                (0x1100, blk_jmp(0x1100, 0xa000, 0, 1, 1)),
+            ]),
+        };
+        let mut jit = mc_jit();
+        let mut b = InterpBackend::new(64);
+        b.mem.map(VirtAddr(0x0), 1, Perms::RX).unwrap();
+        // 0x100 を実行し、鍵 0x00 に 0x100 のコンパイル済みブロックを載せる。
+        let (x1, _) = jit.exec_block(&mut b, &tx, 0x100).expect("record 0x100");
+        assert!(matches!(x1, BlockExit::Next(0x9000)), "{x1:?}");
+        // 0x1100 の実行は鍵 0x00 に hit するが entry が違うのでミス扱いになり、
+        // 0x1100 のブロックを記録・実行して 0xa000 へ抜けなければならない。
+        // entry 検証がないと 0x100 のブロックを再実行して 0x9000 へ跳ぶ。
+        let (x2, _) = jit.exec_block(&mut b, &tx, 0x1100).expect("record 0x1100");
+        assert!(
+            matches!(x2, BlockExit::Next(0xa000)),
+            "衝突した別 pc のブロックを実行した: {x2:?}"
+        );
+    }
 }
