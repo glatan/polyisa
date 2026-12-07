@@ -4291,4 +4291,64 @@ mod chain_tests {
             "衝突した別 pc のブロックを実行した: {x2:?}"
         );
     }
+
+    #[test]
+    fn secondary_cache_reuse_remarks_code_pages() {
+        // fdf5e4c3(入れ子死亡の根治)の回帰: mmap アリーナの VA 再利用で
+        // 同じバイト列のページに二次キャッシュがヒットし record を飛ばして
+        // 再利用するとき、ブロックのページにコードの印が付き直されなければ
+        // ならない。印が欠けると RW 相(パッチ中)の書き込みで世代が進まず、
+        // fast cache の陳腐な翻訳が生き残る。
+        //
+        // 実際の翻訳器は record の中でフェッチしたページに印を付け、鍵には
+        // 世代を畳む。mock でもその 2 点を再現する。
+        struct TxMark {
+            map: HashMap<u64, Recorded>,
+        }
+        impl Translate for TxMark {
+            fn key(&self, b: &InterpBackend, pc: u64) -> u64 {
+                pc ^ (b.mem.generation() << 32)
+            }
+            fn record(&self, b: &mut InterpBackend, entry: u64) -> Option<Recorded> {
+                let r = self.map.get(&entry).cloned()?;
+                b.mem.mark_code(VirtAddr(entry));
+                Some(r)
+            }
+            fn ckey(&self, _b: &InterpBackend, _pc: u64) -> Option<u64> {
+                Some(1)
+            }
+        }
+        let tx = TxMark {
+            map: HashMap::from([(0x1000, blk_jmp(0x1000, 0x9000, 0, 1, 1))]),
+        };
+        let mut jit = mc_jit();
+        let mut b = InterpBackend::new(64);
+        let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+        b.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+        // 1 度目の実行 — 記録され、ページに印が付き、二次キャッシュに登録される。
+        let (x1, _) = jit.exec_block(&mut b, &tx, 0x1000).expect("record 0x1000");
+        assert!(matches!(x1, BlockExit::Next(0x9000)), "{x1:?}");
+        // VA 再利用の再現: いったん外して写め直す。新しいフレームは無印で、
+        // 内容はゼロのまま(= 記録時と同じバイト列)。X を持つページの差し替え
+        // なので世代は進む。
+        b.mem.unmap(VirtAddr(0x1000), 1);
+        b.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+        // 2 度目の実行 — 世代が進んだので fast cache は外れ、内容ハッシュの
+        // 一致で二次キャッシュにヒットし record を飛ばして再利用する。
+        let (h0, _) = jit.sec_stats();
+        let (x2, _) = jit.exec_block(&mut b, &tx, 0x1000).expect("exec 0x1000");
+        assert!(matches!(x2, BlockExit::Next(0x9000)), "{x2:?}");
+        let (h1, _) = jit.sec_stats();
+        assert!(h1 > h0, "二次キャッシュのヒット経路であること");
+        // 印の有無は世代進行で検査する。内側 JIT のパッチ相の再現:
+        // RW に落とすと X が消えるので、書き込みで世代が進むかは印だけに
+        // かかる。
+        b.mem.protect(VirtAddr(0x1000), 1, Perms::RW).unwrap();
+        let g0 = b.mem.generation();
+        b.mem.write(VirtAddr(0x1000), &[0x90]).unwrap();
+        assert!(
+            b.mem.generation() > g0,
+            "再利用で印が付き直されていれば書き込みで世代が進む(fdf5e4c3)"
+        );
+    }
 }
