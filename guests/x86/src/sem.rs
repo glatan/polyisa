@@ -7480,10 +7480,10 @@ pub fn zreg_ref(r: u8, part: usize) -> StateRef<W128> {
     StateRef::<W128>::from_offset(off)
 }
 
-/// VEX/EVEX の xmm/ymm 宛書き込みでアーキテクチャが要求する上位クリア。
-/// AVX-512 環境では MAXVL=512 なので xmm/ymm への書き込みは bits 256-511
-/// (zmm_hi、part 2-3)もゼロにする。AVX-512 無効環境では part 2-3 を読む
-/// 命令が存在しないので無害。xmm/ymm を書く全パスで ymm_hi の書き込みと
+/// VEX/EVEX の xmm/ymm への書き込み時にアーキテクチャ上必要な上位ゼロクリア。
+/// AVX-512 環境では MAXVL=512 なので xmm/ymm への書き込みでは bits 256-511
+/// （zmm_hi、part 2-3）もゼロにする。AVX-512 無効環境では part 2-3 を読む
+/// 命令が存在しないため無害。xmm/ymm を書く全パスで ymm_hi の書き込みと
 /// セットで呼ぶ。
 pub fn clear_zmm_hi<B: Backend>(b: &mut B, r: u8) {
     let z = b.konst::<W128>(W128::from_u128(0));
@@ -13334,12 +13334,12 @@ fn bsf_set_zf<B: Backend>(b: &mut B, is_zero: B::B) {
     b.set(eflags_ref(), nv);
 }
 
-/// BSF/BSR のゼロ入力時の宛先選択。挙動パラメータ `bsf_zero_input` に従う:
-/// dest_zero は 0、dest_unchanged(既定)は入力前の宛先を保つ(実機 Intel 挙動)。
-/// F3 0F BC/BD(tzcnt/lzcnt エンコード)が機能非搭載 CPU で bsf/bsr として
+/// BSF/BSR のゼロ入力時の宛先選択。挙動パラメータ `bsf_zero_input` に従う：
+/// dest_zero は 0、dest_unchanged（既定）は入力前の宛先を保つ（実機 Intel の挙動）。
+/// F3 0F BC/BD（tzcnt/lzcnt エンコード）が機能非搭載 CPU で bsf/bsr として
 /// 実行される経路でもここに来る。コンパイラはこの後方互換性に依存して
-/// ctz/clz を「宛先に幅を事前ロードして rep-bsf 系を発行」と生成するため、
-/// unchanged でないと ctz(0) 等が壊れる。
+/// ctz/clz を「宛先にビット幅を事前ロードして rep bsf 系を発行」するため、
+/// dest_unchanged でないと ctz(0) 等の結果が不正になる。
 fn bsf_dst32<B: Backend>(b: &mut B, is_zero: B::B, acc: B::V<W32>, dst: Gpr) -> B::V<W32> {
     if b.param::<crate::BsfZeroInputParam>() == crate::BSF_ZERO_INPUT_DEST_ZERO {
         let zero = b.konst::<W32>(0);
@@ -13360,8 +13360,8 @@ fn bsf_dst64<B: Backend>(b: &mut B, is_zero: B::B, acc: B::V<W64>, dst: Gpr) -> 
     }
 }
 
-/// BSF r32, r/m32 reg-direct。最下位の1の位置を求める。src=0ならZF=1。
-/// 宛先は挙動パラメータ `bsf_zero_input` に従う(既定は不変=実機 Intel 挙動)。
+/// BSF r32, r/m32 reg-direct。最下位の 1 の位置を求める。src=0 なら ZF=1。
+/// 宛先は挙動パラメータ `bsf_zero_input` に従う（既定は不変＝実機 Intel の挙動）。
 pub fn bsf_r32<B: Backend>(b: &mut B, dst: Gpr, src: Gpr) -> Flow<B> {
     let y = read(b, src);
     let zero = b.konst::<W32>(0);

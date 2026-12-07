@@ -1205,9 +1205,9 @@ fn named_gate(mn: &str) -> Option<&'static [&'static str]> {
         | "blcmsk" | "blci" => &["tbm"],
         // XOP（VFRCZ・VPCMOV・パックシフト/ローテート）。
         "vpcmov" | "vfrczps" | "vfrczpd" | "vfrczss" | "vfrczsd" => &["xop"],
-        // XOP のパックシフト/ローテート/比較は厳密な列挙で引く。
-        // starts_with だと EVEX の vpshldw/vpshldvd 等(VBMI2 の
-        // ファネルシフト)が"vpshl"に前方一致して誤ゲートされる。
+        // XOP のパックシフト/ローテート/比較は厳密な列挙で判定する。
+        // starts_with では EVEX の vpshldw/vpshldvd 等（VBMI2 の
+        // ファネルシフト）が "vpshl" に前方一致して誤ってゲートされる。
         "vprotb" | "vprotw" | "vprotd" | "vprotq" | "vpshab" | "vpshaw" | "vpshad"
         | "vpshaq" | "vpshlb" | "vpshlw" | "vpshld" | "vpshlq" => &["xop"],
         _ if mn.starts_with("vpcom") => &["xop"],

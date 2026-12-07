@@ -2034,9 +2034,9 @@ pub fn build_maps(m: &mut Model) {
         0x77,
         vmx("vzeroall", &[], PfxSel::Plain, L1, true, "vzeroall", "alu"),
     ));
-    // KMOV(0F 90-93)。k レジスタと GPR/mem の間の幅付き移動。
+    // KMOV（0F 90-93）。k レジスタと GPR/mem の間の幅付き移動。
     // 幅のエンコーディングは不規則で、b は 66.W0、w は NP.W0、
-    // mem 形の d/q は 66.W1/NP.W1、reg 形(92/93)の d/q は F2.W0/W1。
+    // mem 形の d/q は 66.W1/NP.W1、reg 形（92/93）の d/q は F2.W0/W1。
     for (op, ops, syn, tm) in [
         (0x90u8, [RegX, RmX], "{op} {x}, {w}", "load"),
         (0x91, [RmX, RegX], "{op} {w}, {x}", "store"),
@@ -2060,7 +2060,7 @@ pub fn build_maps(m: &mut Model) {
             ]
         };
         for (sel, w, mn) in variants {
-            // reg 形(92/93)は mem 形とタイミングが違うので別名にする
+            // reg 形（92/93）は mem 形とタイミングが違うので別名にする
             // （同名で ops/syntax/timing の異なる項目は検証で弾かれる）。
             let d = match op {
                 0x90 => "_kq_wv",
@@ -2083,8 +2083,8 @@ pub fn build_maps(m: &mut Model) {
     }
     // データ移動のロード（10）/ストア（11）。整列なし形のみ
     // （VMOVAPS/VMOVAPD は B1b）。vvvv は未使用。
-    // k 論理演算(2項) — 0F マップ。vvvv が第1ソース。
-    // アセンブラ実測では L=1 でエンコードされる(c5 ec 41 等)。
+    // k 論理演算（2 項）— 0F マップ。vvvv が第 1 ソース。
+    // アセンブラ実測では L=1 でエンコードされる（c5 ec 41 等）。
     // L はベクタ長ではなく事実上オペコードの一部。
     for (op, mn) in [
         (0x41u8, "kand"),
@@ -2113,7 +2113,7 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(op, it));
         }
     }
-    // knot(単項) — dst=reg、src=rm。
+    // knot（単項）— dst=reg、src=rm。
     for (sel, w, width) in [
         (PfxSel::Plain, false, "w"),
         (PfxSel::P66, false, "b"),
@@ -2132,9 +2132,9 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(0x44, it));
     }
-    // ktest/kortest(0F 0x99/0x98) — 2項だが vvvv は使わず
-    // reg/rm のみ。L=0。幅は pp/W: w=(NP,W0) b=(66,W0)
-    // d=(66,W1) q=(NP,W1)。reg が src1(反転される側)。
+    // ktest/kortest（0F 0x99/0x98）— 2 項だが vvvv は使わず
+    // reg/rm のみ。L=0。幅は pp/W：w=(NP,W0) b=(66,W0)
+    // d=(66,W1) q=(NP,W1)。reg が src1（反転される側）。
     for (op, mn) in [(0x99u8, "ktest"), (0x98, "kortest")] {
         for (sel, w, width) in [
             (PfxSel::Plain, false, "w"),
@@ -2236,7 +2236,7 @@ pub fn build_maps(m: &mut Model) {
         );
         vla.when = Pred::Flag("avx512vl".to_string());
         m0f.push(MapItem::Insn(op, vla));
-        // VMOVDQU8/16(EVEX.F2.0F の 6F/7F)。byte/word 粒度のマスクを
+        // VMOVDQU8/16（EVEX.F2.0F の 6F/7F）。byte/word 粒度のマスクを
         // 持つ版。マスクなし全幅移動としては 32/64 と同じ。
         let mn8 = if op == 0x6F { "vmovdqu8_xv_wv" } else { "vmovdqu8_wv_xv" };
         m0f.push(MapItem::Insn(
@@ -2281,7 +2281,7 @@ pub fn build_maps(m: &mut Model) {
         // er=true の浮動小数点形はレジスタ形で L'L が丸め指定に転用
         // され VL 別エントリとエンコーディングが衝突する。丸め例外は
         // モデル化しないので、ll=0b111 の単一エントリで全長を受ける
-        // (VL 形の when ゲートは失われるが実用上の差は小さい)。
+        // （VL 形の when ゲートは失われるが実用上の差は小さい）。
         let llbits = if er { 0b111 } else { 0b100 };
         let mut it = ex(
             &format!("{mn}_xv_hv_wv"),
@@ -2298,7 +2298,7 @@ pub fn build_maps(m: &mut Model) {
         it.edisp = edisp;
         it.wsel = Some(w);
         m0f.push(MapItem::Insn(op, it));
-        // xmm/ymm 形(AVX512VL)。er/sae は 512 ビット形専用なので付けない。
+        // xmm/ymm 形（AVX512VL）。er/sae は 512 ビット形専用なので付けない。
         if !er {
             let mut iv = ex(
                 &format!("{mn}_xv_hv_wv_evexvl"),
@@ -2316,7 +2316,7 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(op, iv));
         }
     }
-    // EVEX byte/word 整数演算(AVX512BW・0F マップ)。VEX 形と同名で
+    // EVEX byte/word 整数演算（AVX512BW・0F マップ）。VEX 形と同名で
     // dispatch を共有し、d.evex で分岐する。W=0 固定で要素幅は
     // オペコードが持つ。マスク粒度は要素幅。
     for (op, mn) in [
@@ -2405,7 +2405,7 @@ pub fn build_maps(m: &mut Model) {
     }
     // VSQRTPS/PD の EVEX 形（FVM、単項で vvvv=1111b 必須）。
     // b=1 はメモリ形の m32bcst/m64bcst とレジスタ形の {er}。
-    // VMOVUPS/UPD/APS/APD の EVEX 形(0F.10/11 と 0F.28/29)。ups/aps は
+    // VMOVUPS/UPD/APS/APD の EVEX 形（0F.10/11 と 0F.28/29）。ups/aps は
     // NP、upd/apd は 66。アライメント検査はせず移動として扱う。
     for (sel, mn, w) in [
         (PfxSel::Plain, "vmovups", false),
@@ -2427,7 +2427,7 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(op, vl));
         }
     }
-    // VPSRLW/D/Q・VPSRAW/D・VPSLLW/D/Q の EVEX imm 形(66.0F 71/72/73)。
+    // VPSRLW/D/Q・VPSRAW/D・VPSLLW/D/Q の EVEX imm 形（66.0F 71/72/73）。
     // グループデコードで modrm.reg が /2 /4 /6 を選ぶ。
     for (b, grp, mn) in [
         (0x71u8, 2u8, "vpsrlw"),
@@ -2457,7 +2457,7 @@ pub fn build_maps(m: &mut Model) {
             m0f.push(MapItem::Insn(b, it));
         }
     }
-    // VPROR/VPROL の EVEX imm 形(66.0F 72 の /0 /1)。W で d/q。
+    // VPROR/VPROL の EVEX imm 形（66.0F 72 の /0 /1）。W で d/q を選ぶ。
     for (grp, mn) in [(0u8, "vpror"), (1u8, "vprol")] {
         for w in [false, true] {
             let wn = if w { "q" } else { "d" };
@@ -2481,7 +2481,7 @@ pub fn build_maps(m: &mut Model) {
             }
         }
     }
-    // VCVTDQ2PD の EVEX 形(F3.0F.W0 E6)。入力は半幅の packed dword。
+    // VCVTDQ2PD の EVEX 形（F3.0F.W0 E6）。入力は半幅の packed dword。
     {
         let mut it = ex(
             "vcvtdq2pd_xv_wv_evex",
@@ -2497,7 +2497,7 @@ pub fn build_maps(m: &mut Model) {
         it.wsel = Some(false);
         m0f.push(MapItem::Insn(0xE6, it));
     }
-    // VMOVD/VMOVQ の EVEX 形(66.0F.6E/7E)。xmm16-31 への転送は EVEX の
+    // VMOVD/VMOVQ の EVEX 形（66.0F.6E/7E）。xmm16-31 への転送は EVEX の
     // R' 拡張が必要で、glibc の EVEX パスが使う。vvvv は未使用。
     // 6E は xmm ← r/m、7E は r/m ← xmm。スカラなのでマスクなし。
     for (w, mn) in [(false, "vmovd"), (true, "vmovq")] {
@@ -2527,7 +2527,7 @@ pub fn build_maps(m: &mut Model) {
         st.no_mask = true;
         m0f.push(MapItem::Insn(0x7E, st));
     }
-    // VCVTUSI2SS/SD(F3/F2.0F.7B): unsigned 整数→浮動小数点のスカラー変換。
+    // VCVTUSI2SS/SD（F3/F2.0F.7B）：unsigned 整数→浮動小数点のスカラ変換。
     // W で整数幅を選ぶ。マスクと er は未対応。
     for (sel, mn) in [(PfxSel::PF3, "vcvtusi2ss"), (PfxSel::PF2, "vcvtusi2sd")] {
         let mut it = ex(
@@ -2542,7 +2542,7 @@ pub fn build_maps(m: &mut Model) {
         it.no_mask = true;
         m0f.push(MapItem::Insn(0x7B, it));
     }
-    // VCVTTSS2USI/SD2USI(F3/F2.0F.78): 浮動小数点→unsigned 整数で出力は GPR。
+    // VCVTTSS2USI/SD2USI（F3/F2.0F.78）：浮動小数点→unsigned 整数で出力は GPR。
     for (sel, mn) in [(PfxSel::PF3, "vcvttss2usi"), (PfxSel::PF2, "vcvttsd2usi")] {
         let mut it = ex(
             &format!("{mn}_gv_wv"),
@@ -2588,7 +2588,7 @@ pub fn build_maps(m: &mut Model) {
             vmx(&format!("{mn}_wv_hv_xv"), &[RmX, Vv, RegX], sel, Any, false, "{op} {w}, {h}, {x}", "store"),
         ));
     }
-    // VMOVSS/VMOVSD の EVEX 形(0F.10/11)。レジスタ形は 3 オペランド
+    // VMOVSS/VMOVSD の EVEX 形（0F.10/11）。レジスタ形は 3 オペランド
     // マージ、メモリ形は elem0 のみで上位ゼロ。どちらも writemask は
     // elem0 にのみ効く。スカラなので ll=0b111。
     for (sel, w, mn) in [(PfxSel::PF3, false, "vmovss"), (PfxSel::PF2, true, "vmovsd")] {
@@ -2806,9 +2806,9 @@ pub fn build_maps(m: &mut Model) {
             vax(&n, &[RegX, Vv, RmX], PfxSel::P66, L1, false, "{op} {x}, {h}, {w}", "alu"),
         ));
     }
-    // VPCMPEQB/W/D・VPCMPGTB/W/D の EVEX 形(66.0F)。modrm.reg は
+    // VPCMPEQB/W/D・VPCMPGTB/W/D の EVEX 形（66.0F）。modrm.reg は
     // マスクレジスタ書き込み先。0F3A の imm 形と違い述語は固定
-    // (eq 系は EQ、gt 系は NLE)。マスク不可。
+    // （eq 系は EQ、gt 系は NLE）。マスク不可。
     for (b, mn) in [
         (0x64u8, "vpcmpgtb"),
         (0x65, "vpcmpgtw"),
@@ -2829,7 +2829,7 @@ pub fn build_maps(m: &mut Model) {
             );
             it.wsel = Some(false);
             // edisp は付けない — full-mem タプルなので disp8 は
-            // ベクタ幅(16<<ll)でスケールするのが正しい。
+            // ベクタ幅（16<<ll）でスケールするのが正しい。
             if vl {
                 it.when = Pred::Flag("avx512vl".to_string());
             }
@@ -3046,8 +3046,8 @@ pub fn build_maps(m: &mut Model) {
             vmx(&format!("{mn}_xv_hv_wv_ib"), &[RegX, Vv, RmX, Imm(B8)], sel, l, false, "{op} {x}, {h}, {w}, {i}", "alu"),
         ));
     }
-    // VCMPPS/PD/SS/SD の EVEX 形(0F.C2)。結果は k レジスタで imm は
-    // 32 述語。ps/pd はパック、ss/sd はスカラ(要素 0 のみ)。
+    // VCMPPS/PD/SS/SD の EVEX 形（0F.C2）。結果は k レジスタで imm は
+    // 32 述語。ps/pd はパック、ss/sd はスカラ（要素 0 のみ）。
     for (sel, w, mn) in [
         (PfxSel::Plain, false, "vcmpps"),
         (PfxSel::P66, true, "vcmppd"),
@@ -4504,9 +4504,9 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // VBROADCASTI128（AVX2・メモリ形のみ・256 ビットのみ）。
-    // VPTESTMB/W(0F38.26)・VPTESTMD/Q(0F38.27)と N 版。
-    // test は pp=01(66)、testn は pp=10(F3)。k に要素ごとの
-    // (src1 AND src2)!=0 を書く。
+    // VPTESTMB/W（0F38.26）・VPTESTMD/Q（0F38.27）と N 版。
+    // test は pp=01（66）、testn は pp=10（F3）。k に要素ごとの
+    // (src1 AND src2) != 0 を書く。
     for (op, w, width) in [
         (0x26u8, false, "b"),
         (0x26, true, "w"),
@@ -4532,7 +4532,7 @@ fn build_map_0f38(m: &mut Model) {
             }
         }
     }
-    // VPCMPEQQ(66.0F38.29)・VPCMPGTQ(66.0F38.37)の EVEX 形。
+    // VPCMPEQQ（66.0F38.29）・VPCMPGTQ（66.0F38.37）の EVEX 形。
     // modrm.reg はマスクレジスタ書き込み先。
     for (op, mn) in [(0x29u8, "vpcmpeqq"), (0x37, "vpcmpgtq")] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
@@ -4553,9 +4553,9 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // VPMOVM2B/W(F3.0F38.28)と VPMOVM2D/Q(F3.0F38.38)。modrm.reg は
+    // VPMOVM2B/W（F3.0F38.28）と VPMOVM2D/Q（F3.0F38.38）。modrm.reg は
     // ベクタ書き込み先、modrm.rm はマスクレジスタソース。マスクビット i が
-    // 1 なら要素 i を全 1 にする。VPMOVB2M 等の逆方向(0x29/0x39)は
+    // 1 なら要素 i を全 1 にする。VPMOVB2M 等の逆方向（0x29/0x39）は
     // 要素の符号ビットをマスクに集める。
     for (op, w, mn) in [
         (0x28u8, false, "vpmovm2b"),
@@ -4585,7 +4585,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // VPMOVZX/SX の EVEX 形(66.0F38)。bw=30/20, bd=31/21, bq=32/22,
+    // VPMOVZX/SX の EVEX 形（66.0F38）。bw=30/20, bd=31/21, bq=32/22,
     // wd=33/23, wq=34/24, dq=35/25。入力は出力より狭い packed 整数。
     for (op, base_mn) in [
         (0x30u8, "vpmovzxbw"), (0x20, "vpmovsxbw"),
@@ -4612,7 +4612,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // VBROADCASTSS/SD(66.0F38.18/19)と VPBROADCASTB/W/D/Q(78/79/58/59)
+    // VBROADCASTSS/SD（66.0F38.18/19）と VPBROADCASTB/W/D/Q（78/79/58/59）
     // の EVEX xmm/mem ソース形。全レーンに複製する。
     for (op, w, mn) in [
         (0x18u8, false, "vbroadcastss"),
@@ -4634,9 +4634,9 @@ fn build_map_0f38(m: &mut Model) {
         it.wsel = Some(w);
         v.push(MapItem::Insn(op, it));
     }
-    // VPBROADCASTD/Q の EVEX GPR ソース形(66.0F38.7C)。レジスタ形では
-    // ソースが GPR になる(xmm ではない)点が VEX 形と違う。
-    // VPBROADCASTB/W(66.0F38.7A/7B)の GPR ソース形も同じ構造。
+    // VPBROADCASTD/Q の EVEX GPR ソース形（66.0F38.7C）。レジスタ形では
+    // ソースが GPR になる（xmm ではない）点が VEX 形と違う。
+    // VPBROADCASTB/W（66.0F38.7A/7B）の GPR ソース形も同じ構造。
     for (op, w, mn) in [
         (0x7Au8, false, "vpbroadcastb"),
         (0x7B, false, "vpbroadcastw"),
@@ -4868,8 +4868,8 @@ fn build_map_0f38(m: &mut Model) {
         ));
     }
     // W=1 は Q 要素の別ニーモニック（vpsrlvq/vpsllvq）。
-    // EVEX VPMOV truncate 系(0F38.30-35 F3) — 狭め変換。
-    // ll はソース幅をエンコードする(zmm src=0b100)。
+    // EVEX VPMOV truncate 系（0F38.30-35 F3）— 狭め変換。
+    // ll はソース幅をエンコードする（zmm src=0b100）。
     for (op, mn) in [
         (0x30u8, "vpmovwb"),
         (0x31, "vpmovdb"),
@@ -4896,7 +4896,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPSHLDV/VPSHRDV(0F38.70-73) — 可変ファネルシフト。
+    // EVEX VPSHLDV/VPSHRDV（0F38.70-73）— 可変ファネルシフト。
     for (op, w, mn, ed) in [
         (0x70u8, true, "vpshldvw", 2u8),
         (0x71, false, "vpshldvd", 4),
@@ -4925,7 +4925,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPBLENDM(0F38.66=b/w, 64=d/q) — マスクによる要素選択。
+    // EVEX VPBLENDM（0F38.66=b/w, 64=d/q）— マスクによる要素選択。
     for (op, w, mn, _ed) in [
         (0x66u8, false, "vpblendmb", 1u8),
         (0x66, true, "vpblendmw", 2),
@@ -4950,7 +4950,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPRORVD/VPRORVQ/VPROLVD/VPROLVQ(0F38.14/15) — 可変ローテート。
+    // EVEX VPRORVD/VPRORVQ/VPROLVD/VPROLVQ（0F38.14/15）— 可変ローテート。
     for (op, w, mn, ed) in [
         (0x14u8, false, "vprorvd", 4u8),
         (0x14, true, "vprorvq", 8),
@@ -4977,7 +4977,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPERMW/VPERMB(0F38.8D)。全幅 permute。
+    // EVEX VPERMW/VPERMB（0F38.8D）。全幅 permute。
     for (op, w, mn, _ed) in [(0x8Du8, true, "vpermw", 2u8), (0x8D, false, "vpermb", 1)] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
             let sfx = if vl { "_evexvl" } else { "_evex" };
@@ -4997,7 +4997,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPERMD/Q(0F38.36) — 単一テーブル全幅 permute(d/q 幅)。
+    // EVEX VPERMD/Q（0F38.36）— 単一テーブル全幅 permute（d/q 幅）。
     for (w, mn) in [(false, "vpermd"), (true, "vpermq")] {
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
             let sfx = if vl { "_evexvl" } else { "_evex" };
@@ -5019,7 +5019,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(0x36, it));
         }
     }
-    // EVEX VPERMI2/VPERMT2(0F38.75/7D) — 2ソーステーブル permute。
+    // EVEX VPERMI2/VPERMT2（0F38.75/7D）— 2 ソーステーブル permute。
     for (op, w, mn, _ed) in [
         (0x75u8, true, "vpermi2w", 2u8),
         (0x75, false, "vpermi2b", 1),
@@ -5053,7 +5053,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // EVEX VPSHUFB(0F38.00 W0)。VEX 形と同名で dispatch 共有。
+    // EVEX VPSHUFB（0F38.00 W0）。VEX 形と同名で dispatch 共有。
     for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
         let sfx = if vl { "_evexvl" } else { "_evex" };
         let mut it = ex(
@@ -5071,8 +5071,8 @@ fn build_map_0f38(m: &mut Model) {
         }
         v.push(MapItem::Insn(0x00, it));
     }
-    // EVEX 可変シフト(0F38 10/11/12 w 系は AVX512BW の EVEX 専用、
-    // d/q 系は VEX 形と同名で dispatch を共有)。
+    // EVEX 可変シフト（0F38 10/11/12 の w 系は AVX512BW の EVEX 専用、
+    // d/q 系は VEX 形と同名で dispatch を共有）。
     for (op, mn, w, _bw) in [
         (0x10u8, "vpsrlvw", true, true),
         (0x11, "vpsravw", true, true),
@@ -5094,7 +5094,7 @@ fn build_map_0f38(m: &mut Model) {
             );
             it.wsel = Some(w);
             it.bcast = !w;
-            // edisp は broadcast 対応(d 形)のみ — w 形は full-mem で
+            // edisp は broadcast 対応（d 形）のみ — w 形は full-mem で
             // ベクタ幅スケールが正しい。
             if !w {
                 it.edisp = 4;
@@ -5105,7 +5105,7 @@ fn build_map_0f38(m: &mut Model) {
             v.push(MapItem::Insn(op, it));
         }
     }
-    // d/q の q 形(vpsrlvq/vpsllvq) — W1。
+    // d/q の q 形（vpsrlvq/vpsllvq）— W1。
     for op in [0x45u8, 0x47] {
         let mn = if op == 0x45 { "vpsrlvq" } else { "vpsllvq" };
         for (ll, vl) in [(0b100u8, false), (0b011u8, true)] {
@@ -5375,7 +5375,7 @@ fn build_map_0f38(m: &mut Model) {
             it.when = Pred::Flag("avx512dq".to_string());
         }
         v.push(MapItem::Insn(op, it));
-        // xmm/ymm 形(AVX512VL)。
+        // xmm/ymm 形（AVX512VL）。
         let mut iv = ex(
             &format!("{mn}_xv_hv_wv_evexvl"),
             &[RegX, Vv, RmX],
@@ -5419,7 +5419,7 @@ fn build_map_0f38(m: &mut Model) {
             it.when = Pred::Flag("avx512dq".to_string());
         }
         v.push(MapItem::Insn(op, it));
-          // xmm/ymm 形(AVX512VL)。
+        // xmm/ymm 形（AVX512VL）。
         let mut iv = ex(
             &format!("{mn}_xv_wv_evexvl"),
             &[RegX, RmX],
@@ -6450,9 +6450,9 @@ fn build_map_0f3a(m: &mut Model) {
         items.push(MapItem::Insn(0x3D, it));
     }
     // VPMLDSABFLYDQ（EVEX.66.0F3A.W1 DC /r ib、mask/broadcast なし）。
-    // VPCMPB/W/D/Q と VPCMPUB/W/UQ の EVEX 形(66.0F3A)。modrm.reg は
-    // 書き込み先のマスクレジスタで、imm8[2:0] が述語(EQ/LT/LE/FALSE/
-    // NEQ/NLT/NLE/TRUE)。要素幅は W とプレフィックスで決まる。
+    // VPCMPB/W/D/Q と VPCMPUB/UW/UD/UQ の EVEX 形（66.0F3A）。modrm.reg は
+    // 書き込み先のマスクレジスタで、imm8[2:0] が述語（EQ/LT/LE/FALSE/
+    // NEQ/NLT/NLE/TRUE）。要素幅は W とプレフィックスで決まる。
     for (op, w, mn) in [
         (0x3Fu8, false, "vpcmpb"),
         (0x3F, true, "vpcmpw"),
@@ -6490,8 +6490,8 @@ fn build_map_0f3a(m: &mut Model) {
             items.push(MapItem::Insn(op, it));
         }
     }
-    // VEXTRACTI32X8/64X4(66.0F3A.3B、256 ビット片)と
-    // VEXTRACTI32X4/64X2(66.0F3A.39、128 ビット片)。要素幅で意味は
+    // VEXTRACTI32X8/64X4（66.0F3A.3B、256 ビット片）と
+    // VEXTRACTI32X4/64X2（66.0F3A.39、128 ビット片）。要素幅で意味は
     // 変わらない。マスクは未対応。
     for (op, w, mn) in [
         (0x3Bu8, false, "vextracti32x8"),
@@ -6517,8 +6517,8 @@ fn build_map_0f3a(m: &mut Model) {
             items.push(MapItem::Insn(op, it));
         }
     }
-    // VINSERTI32X4/64X2(66.0F3A.38、xmm 片)と
-    // VINSERTI32X8/64X4(66.0F3A.3A、ymm 片)。dst=reg・src1=vvvv・
+    // VINSERTI32X4/64X2（66.0F3A.38、xmm 片）と
+    // VINSERTI32X8/64X4（66.0F3A.3A、ymm 片）。dst=reg・src1=vvvv・
     // src2=rm。imm で挿入位置を選ぶ。
     for (op, w, mn) in [
         (0x38u8, false, "vinserti32x4"),
@@ -6587,7 +6587,7 @@ fn build_map_0f3a(m: &mut Model) {
         it.when = Pred::Flag("avx10_vpmldsabflydq".to_string());
         items.push(MapItem::Insn(0xDC, it));
     }
-    // VPSHLD/VPSHRD の imm 形(66.0F3A.70-73)。
+    // VPSHLD/VPSHRD の imm 形（66.0F3A.70-73）。
     // 70=shldw・71=shldd/q・72=shrdw・73=shrdd/q。W で d/q を選ぶ。
     for (op, w, mn) in [
         (0x70u8, true, "vpshldw"),
@@ -6614,8 +6614,8 @@ fn build_map_0f3a(m: &mut Model) {
             items.push(MapItem::Insn(op, it));
         }
     }
-    // k シフト(30-33)。幅は opcode ペアと W で決まる:
-    // 30/32 が b(W0)/w(W1)、31/33 が d(W0)/q(W1)。pp は 66 固定。
+    // k シフト（30-33）。幅は opcode ペアと W で決まる：
+    // 30/32 が b（W0）/w（W1）、31/33 が d（W0）/q（W1）。pp は 66 固定。
     for (op, right, pair) in [
         (0x30u8, true, false),
         (0x31, true, true),

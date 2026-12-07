@@ -476,10 +476,9 @@ pub fn xstate_size(mask: u64) -> u64 {
 /// XCOMP_SUPP は leaf D の uabi 成分と一致する）。
 #[must_use]
 pub fn xcomp_supp(features: &BTreeSet<String>) -> u64 {
-    // bit9 の PKRU は実機 Linux が xcomp_supp/xcr0 に立てる
-    // (このホストで実測 0x2e7)。emu は実機忠実に含める — x86ext の
-    // 固定期待値が 0xe7 なのはホスト側も fails する陳腐化した
-    // テスト側の問題であり、emu 側を合わせてはいけない。
+    // bit 9 の PKRU は実機 Linux が XCOMP_SUPP/XCR0 に設定するため
+    // （実測 0x2e7）、実機に忠実に含める。x86ext の固定期待値 0xe7 は
+    // 実機ホスト上でも失敗する古いテスト側の問題であり、実装側を合わせてはならない。
     let mut m = 0x203u64;
     if features.contains("avx") {
         m |= 0x4;
@@ -505,9 +504,8 @@ mod tests {
 
     #[test]
     fn xcomp_supp_base_includes_pkru_bit9() {
-        // 377263e5 の回帰: 実機 Linux は xcomp_supp/xcr0 に PKRU(bit9)を立てる
-        // (実測 0x2e7)。leaf D テストのマスク 0x1e00e7 には bit9 が含まれず
-        // 捕捉できない。
+        // 377263e5 の回帰: 実機 Linux は XCOMP_SUPP/XCR0 に PKRU（bit 9）を立てる
+        // （実測 0x2e7）。leaf D テストのマスク 0x1e00e7 では bit 9 を捕捉できない。
         assert!(xcomp_supp(&BTreeSet::new()) & 0x200 != 0);
     }
 }

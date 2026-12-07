@@ -401,7 +401,7 @@ impl Runner {
         }
         for (v, e) in vals.iter().zip(expected.iter()) {
             if !exp_match(v, e) {
-                // 失敗特定のため invoke 対象を添える(大きいので切る)。
+                // 失敗箇所を特定するため invoke 対象を添える（長いため切り詰める）。
                 let mut invoke = format!("{:?}", l.get(1));
                 invoke.truncate(180);
                 st.fail(format!(

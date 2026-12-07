@@ -2410,7 +2410,7 @@ fn decode_x86(
     let len_bits = (base * 8) as u32;
     let Some(insn) = decode_model_ex(word, len_bits, true, feats) else {
         // 診断用に pc から 16 バイトを読んで上位詰めで報告する。
-        // 長さ判定が短い命令(EVEX 等)でもエンコーディング全体が分かる。
+        // 長さ判定が短い命令（EVEX 等）でもエンコーディング全体が分かる。
         return Err(Outcome::Unimplemented {
             pc,
             word: dump_insn_bytes(mem, pc, off),
@@ -13069,8 +13069,8 @@ fn step_x86_legacy(
         Err(e) => {
             // decode が失敗したときだけ、それが命令フェッチの page fault かを
             // 確かめる。先頭バイトが Fetch 権限で読めないなら実行不能で、実機では
-            // instruction-fetch page fault (#PF) になる。decode_x86 はこれを
-            // Unimplemented に潰すので、ここで例外経路（Linux では SIGSEGV）へ流す。
+            // instruction-fetch page fault（#PF）になる。decode_x86 はこれを
+            // Unimplemented として返すため、ここで例外経路（Linux では SIGSEGV）へ流す。
             // 失敗時にだけ走るのでホットパスに読み出しは足さない。
             let mut probe = [0u8; 1];
             if env
@@ -22295,8 +22295,8 @@ fn max_block_insns() -> usize {
     })
 }
 
-/// 診断: POLYISA_DIVPROBE=<hex pc> で、その pc 実行時に fs ベースと
-/// GPR を stderr に出す(interp/jit 両経路で呼ばれる)。tcache divergence
+/// 診断：POLYISA_DIVPROBE=<hex pc> で、その pc 実行時に fs ベースと
+/// GPR を stderr に出す（interp/jit 両経路で呼ばれる）。tcache divergence
 /// の切り分け用。state バイト列から直接読むので &mut 不要。
 fn divprobe(env: &BareEnv, pc: u64) {
     use std::sync::OnceLock;
@@ -22315,14 +22315,14 @@ fn divprobe(env: &BareEnv, pc: u64) {
     };
     let at = sem::fs_base_ref().offset();
     let fs = u64::from_le_bytes(env.backend.state[at..at + 8].try_into().unwrap_or([0; 8]));
-    // 分岐命令での全 GPR を一行で吐き、interp/jit のレジスタ状態を包括比較する。
-    // 制御フロー target を高位ビット欠落で壊す reg 破壊を捕捉するのが目的。
+    // 分岐命令での全 GPR を 1 行で出力し、interp/jit のレジスタ状態を比較する。
+    // 制御フロー target の上位ビット欠落によるレジスタ破壊を捕捉するのが目的。
     let mut s = String::new();
     for r in 0..16u8 {
         s.push_str(&format!("r{r}={:#x} ", rd(r)));
     }
-    // 命令バイトも最大 15B 読んで逆アセンブルできるようにする(メモリは同一なので
-    // 一度分かればよい)。
+    // 命令バイトも最大 15B 読んで逆アセンブルできるようにする（メモリは同一なので
+    // 一度分かればよい）。
     let mut ib = [0u8; 15];
     let nb = env
         .backend
@@ -22855,8 +22855,8 @@ fn step_x86_jit(
             env.backend.set(sem::eip_ref(), pc as u32);
             env.pc = pc;
             if e.kind == ExceptionKind::Trap {
-                // 診断: 構造 syscall 選択 flush のために syscall 番号を
-                // 事前に捕らえる(終了後は rax は返り値に潰される)。
+                // 診断：構造 syscall 選択 flush のために syscall 番号を
+                // 事前に取得する（終了後は rax が返り値で上書きされる）。
                 let pre_rax = u64::from(env.backend.get(sem::Gpr(0).state()));
                 match sys.handle_trap(env, e.code as u32) {
                     TrapOutcome::Handled => {
@@ -22870,15 +22870,15 @@ fn step_x86_jit(
                         if std::env::var_os("POLYISA_JIT_FLUSH_ALL").is_some() {
                             jit.invalidate();
                         }
-                        // 診断: 構造 syscall(mmap/mprotect/munmap/brk/mremap/
-                        // madvise/shmat/shmdt)のときだけ捨てる。
+                        // 診断：構造 syscall（mmap/mprotect/munmap/brk/mremap/
+                        // madvise/shmat/shmdt）のときだけ破棄する。
                         if std::env::var_os("POLYISA_JIT_FLUSH_STRUCT").is_some()
                             && matches!(pre_rax, 9 | 10 | 11 | 12 | 25 | 28 | 30 | 31)
                         {
                             jit.invalidate();
                         }
-                        // 診断: POLYISA_JIT_FLUSH_LIST="12" 等で syscall 番号を
-                        // 指定して選択 flush(二分用)。
+                        // 診断：POLYISA_JIT_FLUSH_LIST="12" 等で syscall 番号を
+                        // 指定して選択 flush（二分探索用）。
                         {
                             use std::sync::OnceLock;
                             static LIST: OnceLock<Vec<u64>> = OnceLock::new();

@@ -21038,7 +21038,7 @@ fn bsf_zero_input_param() {
 
 #[test]
 fn tzcnt_zero_input() {
-    // tzcnt eax, ecx（ecx=0）。入力 0 のときの宛先はオペランド幅 32。
+    // tzcnt eax, ecx（ecx=0）。入力 0 のときの宛先はオペランド幅 32
     // （bsf との後方互換でコンパイラが rep bsf として発行する経路）。
     let prog: &[u8] = &[
         0xB9, 0x00, 0x00, 0x00, 0x00, // mov ecx,0
@@ -21049,7 +21049,7 @@ fn tzcnt_zero_input() {
         0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax,1
         0xCD, 0x80, // int 0x80
     ];
-    // v1(bmi1 なし)では rep-bsf として実行され、実機通り宛先は不変(0x1234)。
+    // v1（bmi1 なし）では rep-bsf として実行され、実機通り宛先は不変（0x1234）。
     let (out, _) = run32_p(prog, 10, &polyisa_guest_x86::DEFAULT_PARAMS);
     assert_eq!(out, Outcome::Exit(0x1234));
     // bmi1 搭載なら tzcnt 意味で幅 32 になる。
@@ -32864,9 +32864,9 @@ fn run64_evex_xcr0_gating() {
 
 #[test]
 fn run64_vmovdqu8_masked_store_byte_granular() {
-    // vmovdqu8 のマスク粒度修正(d37fbd8a)の回帰: バイト単位でマスクが効き、
+    // vmovdqu8 のマスク粒度修正（d37fbd8a）の回帰：バイト単位でマスクが効き、
     // マスクの立たないバイトは merge されて不変でなければならない。
-    // 粒度の誤りはヒープ破壊(A2)の根因だった。
+    // 粒度の誤りはヒープ破壊（A2）の根本原因だった。
     let feats = polyisa_guest_x86::model_feats("x86_64_v4");
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -32922,11 +32922,11 @@ fn run64_vmovdqu8_masked_store_byte_granular() {
 
 #[test]
 fn run64_vpbroadcast_gpr_form_masks_input_to_element() {
-    // ev_splat128 の入力正規化修正(23e81051)の回帰: GPR 形の
-    // vpbroadcastb/w は上位バイトにゴミが残っていても要素幅だけを
-    // 複製しなければならない。ゴミがレーン 1 以降に混入すると
-    // core::str::simd_contains の probe ベクタが壊れて memmem が
-    // false negative になっていた(デバッグビルドで潜伏)。
+    // ev_splat128 の入力正規化修正（23e81051）の回帰：GPR 形の
+    // vpbroadcastb/w は上位バイトに不要な値が残っていても要素幅だけを
+    // 複製しなければならない。不要な値がレーン 1 以降に混入すると
+    // core::str::simd_contains のプローブベクタが壊れて memmem が
+    // 偽陰性になっていた（デバッグビルドでは潜伏）。
     let feats = polyisa_guest_x86::model_feats("x86_64_v4");
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -32934,10 +32934,10 @@ fn run64_vpbroadcast_gpr_form_masks_input_to_element() {
     env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
     let prog: &[u8] = &[
         0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
-        0xb8, 0x41, 0xbe, 0xad, 0xde, // mov eax,0xDEADBE41 (al=0x41、上位にゴミ)
+        0xb8, 0x41, 0xbe, 0xad, 0xde, // mov eax,0xDEADBE41（al=0x41）
         0x62, 0xf2, 0x7d, 0x08, 0x7a, 0xc0, // vpbroadcastb xmm0,eax
         0xc5, 0xfa, 0x7f, 0x03, // vmovdqu [rbx],xmm0
-        0xb8, 0x41, 0x42, 0xad, 0xde, // mov eax,0xDEAD4241 (ax=0x4241、上位にゴミ)
+        0xb8, 0x41, 0x42, 0xad, 0xde, // mov eax,0xDEAD4241（ax=0x4241）
         0x62, 0xf2, 0x7d, 0x08, 0x7b, 0xc8, // vpbroadcastw xmm1,eax
         0xc5, 0xfa, 0x7f, 0x4b, 0x10, // vmovdqu [rbx+0x10],xmm1
         0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
@@ -32976,16 +32976,16 @@ fn run64_vpbroadcast_gpr_form_masks_input_to_element() {
 
 #[test]
 fn run64_vptestmb_accepts_writemask() {
-    // vptestm/nm の no_mask 除去(bc374066)の回帰: vptestmb は writemask を
-    // 取るのが正しく、{k} 付きで decode 死亡してはならない。結果は
+    // vptestm/nm の no_mask 除去（bc374066）の回帰：vptestmb は writemask を
+    // 取るのが正しく、{k} 付きでデコード失敗してはならない。結果は
     // writemask AND 済みで、マスク外のビットは 0。glibc memmem の
-    // EVEX パスが vptestmb k{k} を使い decode 死亡していた。
+    // EVEX パスが vptestmb k{k} を使いデコード失敗していた。
     let feats = polyisa_guest_x86::model_feats("x86_64_v4");
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
     env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
-    // xmm0 入力(0x2200)と xmm1 入力(0x2210)。バイト AND が非0ならビットが立つ。
+    // xmm0 入力（0x2200）と xmm1 入力（0x2210）。バイト AND が非 0 ならビットが立つ。
     let x0: [u8; 16] = [
         0xff, 0xff, 0xff, 0xff, 0xff, 0xf0, 0xaa, 0x55, 0xff, 0x01, 0x80, 0x00, 0xff, 0xff, 0xff,
         0xff,
@@ -33028,7 +33028,7 @@ fn run64_vptestmb_accepts_writemask() {
         kind: polyisa_mem::AccessKind::DataRead,
     };
     // writemask 0x0FF0 の内側ではビット 4,6,8,10 が立ち 0x0550。
-    // マスク外(0-3, 12-15)は入力が真でも 0 でなければならない。
+    // マスク外（0-3, 12-15）は入力が真でも 0 でなければならない。
     let mut back = [0u8; 2];
     env.backend
         .mem
@@ -33044,18 +33044,18 @@ fn run64_vptestmb_accepts_writemask() {
 
 #[test]
 fn run64_roundps_truncate_zero_sign_and_large_negative() {
-    // roundps/pd/ss/sd の隅ケース修正(4ddb2a33)の回帰: 整数経由の丸めは
-    // ±0 の符号を失う(結果は入力と同じ符号でなければならない)のと、
-    // 絶対値の計算が fsgnjx(a,kz) の XOR で誤っていた(abs には a,a が
-    // 必要)ため負の大値・無限大が壊れていた。truncate モードで検査する:
-    // lane0: -0.5 -> -0.0(符号保存) / lane1: -inf -> -inf /
-    // lane2: -3e9(int32 超の負の大値) -> 不変 / lane3: 2.7 -> 2.0。
+    // roundps/pd/ss/sd の隅ケース修正（4ddb2a33）の回帰：整数経由の丸めは
+    // ±0 の符号を失う（結果は入力と同じ符号でなければならない）点と、
+    // 絶対値の計算が fsgnjx(a,kz) の XOR で誤っていた（abs には a,a が
+    // 必要）点により、負の大きな値・無限大が不正になっていた。truncate モードで検査する：
+    // lane0: -0.5 -> -0.0（符号保存） / lane1: -inf -> -inf /
+    // lane2: -3e9（int32 超の負の大値） -> 不変 / lane3: 2.7 -> 2.0。
     let feats = polyisa_guest_x86::model_feats("x86_64_v3");
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
     env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
-    // 入力 4 レーン(f32 LE): -0.5 / -inf / -3e9 / 2.7。
+    // 入力 4 レーン（f32 LE）: -0.5 / -inf / -3e9 / 2.7。
     env.backend
         .mem
         .write(
@@ -33072,7 +33072,7 @@ fn run64_roundps_truncate_zero_sign_and_large_negative() {
         0x48, 0xc7, 0xc0, 0x00, 0x22, 0x00, 0x00, // mov rax,0x2200
         0x48, 0xc7, 0xc3, 0x00, 0x21, 0x00, 0x00, // mov rbx,0x2100
         0x0f, 0x10, 0x08, // movups xmm1,[rax]
-        0x66, 0x0f, 0x3a, 0x08, 0xc1, 0x03, // roundps xmm0,xmm1,3(truncate)
+        0x66, 0x0f, 0x3a, 0x08, 0xc1, 0x03, // roundps xmm0,xmm1,3（truncate）
         0x0f, 0x11, 0x03, // movups [rbx],xmm0
         0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
         0x48, 0x31, 0xff, // xor rdi,rdi
@@ -33104,8 +33104,8 @@ fn run64_roundps_truncate_zero_sign_and_large_negative() {
         .chunks(4)
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
-    assert_eq!(lanes[0], 0x8000_0000, "-0.5 trunc -> -0.0(符号保存)");
+    assert_eq!(lanes[0], 0x8000_0000, "-0.5 trunc -> -0.0（符号保存）");
     assert_eq!(lanes[1], 0xff80_0000, "-inf trunc -> -inf");
-    assert_eq!(lanes[2], 0xcf32_d05e, "-3e9 trunc -> 不変(int32 超)");
+    assert_eq!(lanes[2], 0xcf32_d05e, "-3e9 trunc -> 不変（int32 超）");
     assert_eq!(lanes[3], 0x4000_0000, "2.7 trunc -> 2.0");
 }
