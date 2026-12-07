@@ -1194,7 +1194,7 @@ pub fn sys_getrandom(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // 用途では問わないが、0 埋めでは hashmap seed 等が退化する）。
     let mut data = vec![0u8; len as usize];
     // 診断: POLYISA_RNG_SEED があれば /dev/urandom を使わず固定シードの
-    // xorshift で埋める。interp と jit でゲストの乱数利用(HashMap seed 等)を
+    // xorshift で埋める。interp と jit でゲストの乱数利用（HashMap シード等）を
     // 一致させ、write ストリームの diff から乱数由来のノイズを除くため。
     let det = std::env::var_os("POLYISA_RNG_SEED").is_some();
     if det {
@@ -2774,9 +2774,9 @@ pub fn sys_clock_gettime(
         let start = *mono.get_or_insert_with(std::time::Instant::now);
         let real = start.elapsed();
         // 診断: POLYISA_DETTIME があれば時刻を実時間ではなく呼び出し回数で
-        // 決定的に進める。interp(実時間で遅い)と jit(速い)で同じ時刻進行に
-        // なり、時刻依存の挙動(timedwait/スケジューリング)を両者で一致させる。
-        // 死亡が実行正確性ではなくタイミング依存かを切り分ける決定打。
+        // 決定的に進める。interp（低速）と jit（高速）で同じ時刻進行に
+        // なり、時刻依存の挙動（timedwait やスケジューリング）を両者で一致させる。
+        // 不具合が実行の正確性ではなくタイミング依存かを切り分けるために使う。
         let elapsed = if std::env::var_os("POLYISA_DETTIME").is_some() {
             use std::sync::atomic::{AtomicU64, Ordering};
             static NS: AtomicU64 = AtomicU64::new(0);

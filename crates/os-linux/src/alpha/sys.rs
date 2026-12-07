@@ -2673,8 +2673,8 @@ mod tests {
     #[test]
     fn callsys_getdents64_paginates() {
         let dir = std::env::temp_dir().join(format!("polyisa_alpha_dir_{}", std::process::id()));
-        // emu では guest pid が毎回同じため、前回実行の残りで EEXIST に
-        // なる。先に消してから作る。
+        // エミュレータでは guest pid が毎回同じため、前回実行の残りで EEXIST に
+        // なる。先に削除してから作成する。
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("a"), b"1").unwrap();

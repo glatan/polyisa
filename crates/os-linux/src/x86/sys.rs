@@ -139,9 +139,9 @@ pub struct Linux {
     std_is_stdin: [bool; 3],
     /// 標準 fd の閉鎖状態。初期 (stdio 接続) は false。close で true になる。
     std_closed: [bool; 3],
-    /// dup(1)/dup(2) で確保した表 fd の写し先。(表 fd, 元の std 番号)。
-    /// std io は表に乗らないので、写しは書き込みを write_stdio へ
-    /// 受け流す印だけを持つ。
+    /// `dup(1)`/`dup(2)` で確保した表 fd の複製先。（表 fd, 元の std 番号）。
+    /// stdio は fd 表に乗らないので、複製先は書き込みを `write_stdio` へ
+    /// 転送する対応関係だけを持つ。
     std_mirror: Vec<(u32, u8)>,
     /// ファイル作成マスク。umask で更新する。初期値は 022.
     umask: u32,
@@ -3827,9 +3827,9 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         return Some(TrapOutcome::Handled);
     }
     // 拡張しすぎは失敗扱い。ただし wasmtime 級のランタイムは wasm 線形
-    // メモリ用に 4GiB 超の仮想予約(prot_none + guard)を行う。ページは
-    // 遅延材料化なので仮想予約の実コストはほぼ無く、canonical ユーザー
-    // 空間に比べれば十分小さい範囲で許す。
+    // メモリ用に 4GiB 超の仮想予約（PROT_NONE + ガード）を行う。ページは
+    // 遅延確保のため仮想予約の実コストはほぼなく、カノニカルユーザー空間に
+    // 比べ十分小さい範囲で許容する。
     const MAX_MMAP: u64 = 32 * 1024 * 1024 * 1024;
     if len > MAX_MMAP {
         set64(env, Gpr(0), cx.neg(ENOMEM));
@@ -3850,7 +3850,7 @@ fn sys_mmap(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
     let mut backing_file: Option<std::sync::Arc<std::fs::File>> = None;
     // memfd 等の仮想 fd はホストファイルを持たない。内容は仮想
     // ストアから mmap 時にスナップショットとして読む（MAP_PRIVATE の
-    // 写し取り意味の近似。MAP_SHARED の書き戻しは効かない）。
+    // スナップショット相当の近似。MAP_SHARED の書き戻しは効かない）。
     let memfd_image: Option<Vec<u8>> = if file_backed && fd >= 0 {
         match sys.fd_target(fd as u32) {
             Some(t) => match &*t {
@@ -4227,12 +4227,12 @@ fn sys_umount2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOu
 }
 
 fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // flock(fd, op)。カーネル内のロック表で仲裁し、blocking 指定は
-    // ThreadWait::Lock で駐車して unlock 時の unblock_locks で起床する。
-    // owner は fcntl と同じプロセス(tgid)単位の規約で、Linux の flock が
-    // 持つ open file description 単位の意味(同一プロセスでも別 open なら
-    // 競合する)との差異がある — 同一プロセス内の fd 同士はここでは
-    // 競合しない。プロセス間競合(cargo の package cache 等)を主用途と
+    // flock(fd, op)。カーネル内のロック表で調停し、blocking 指定は
+    // ThreadWait::Lock で待機状態にして unlock 時の unblock_locks で起床する。
+    // owner は fcntl と同じプロセス（tgid）単位の規約で、Linux の flock が
+    // 持つ open file description 単位の意味（同一プロセスでも別 open なら
+    // 競合する）との差異がある — 同一プロセス内の fd 同士はここでは
+    // 競合しない。プロセス間競合（cargo の package cache 等）を主用途と
     // する近似。
     let fd = get64(env, cx.r_a) as u32;
     let op = get64(env, cx.r_b) as i32;
@@ -4249,7 +4249,7 @@ fn sys_flock(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutc
         return Some(TrapOutcome::Handled);
     }
     // flock は全体施錠なのでレンジは [0, MAX)。解放は close 時に
-    // close_fd が行う(fcntl と同じ表・同じ owner 規約)。
+    // close_fd が行う（fcntl と同じ表・同じ owner 規約）。
     let key = {
         let fds = sys.fds.borrow();
         let Some(file) = fds.file(fd) else {
@@ -8147,9 +8147,9 @@ fn sys_dup(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcom
         return Some(TrapOutcome::Handled);
     }
     if oldfd == 1 || oldfd == 2 {
-        // std io は fd 表に乗らないので、Reserved を置いて番号だけを
-        // 確保し、写しだという印を std_mirror に持つ。書き込みは
-        // sys_write が write_stdio へ受け流す。
+        // stdio は fd 表に乗らないので、Reserved を置いて番号だけを
+        // 確保し、複製先の対応を std_mirror に持つ。書き込みは
+        // sys_write が write_stdio へ転送する。
         let fd = sys.alloc_target(polyisa_kernel::FdTarget::Reserved);
         sys.std_mirror.push((fd, oldfd as u8));
         set64(env, Gpr(0), fd as u64);
@@ -8174,8 +8174,8 @@ fn sys_dup2(sys: &mut Linux, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutco
         set64(env, Gpr(0), newfd as u64);
         return Some(TrapOutcome::Handled);
     }
-    // dup(1)/dup(2) の写し(Reserved+mirror)からの dup2。救い出した
-    // 番号へ戻す定形は std_targets を外して素の stdio に復元する。
+    // dup(1)/dup(2) の複製先（Reserved + mirror）からの dup2。退避した
+    // 番号へ戻す定型は std_targets を外して素の stdio に復元する。
     if let Some((_, orig)) = sys.std_mirror.iter().find(|(f, _)| *f == oldfd).copied()
         && newfd < 3
         && u32::from(orig) == newfd
@@ -10469,8 +10469,8 @@ mod tests {
         let path_s = dir.join("f.txt").to_string_lossy().into_owned();
         let mut sys = Linux::default();
         let mut env = bare();
-        // openat の第4引数 mode(esi) — chmod 実装で mode が適用されるため
-        // 未設定(0)だと mode 000 で作成されて再 open が EACCES になる。
+        // openat の第 4 引数 mode（esi） — chmod 実装で mode が適用されるため
+        // 未設定（0）だと mode 000 で作成されて再 open が EACCES になる。
         env.backend.set(Gpr(6).state(), 0o644);
         env.backend
             .mem
@@ -13155,8 +13155,8 @@ mod tests {
 
     #[test]
     fn i386_prctl_set_get_name_roundtrip() {
-        // i386 prctl(d60bb145 期の 6637adf6/b89db5f5)の回帰: i386 の
-        // prctl 番号は 172(x86-64 の 157 ではない)。PR_SET_NAME/
+        // i386 prctl（d60bb145 期の 6637adf6/b89db5f5）の回帰: i386 の
+        // prctl 番号は 172（x86-64 の 157 ではない）。PR_SET_NAME/
         // PR_GET_NAME の往復で表の番号が正しいことを検査する。
         let mut sys = Linux::x86_32();
         let mut env = bare();
@@ -13188,7 +13188,7 @@ mod tests {
 
     #[test]
     fn i386_statx_fills_mode_and_size() {
-        // i386 statx テーブル追加(d60bb145)の回帰: nr 383 で statx が
+        // i386 statx テーブル追加（d60bb145）の回帰: nr 383 で statx が
         // 呼べ、stx_mode/stx_size が実値で埋まる。
         use crate::x86_32 as abi;
         let path =
@@ -14040,7 +14040,7 @@ mod tests {
     #[test]
     fn chmod_fchmod_update_stat_mode() {
         use crate::x86_64 as abi;
-        // chmod/fchmod 実装(53074b01)と stat の mode 実値報告(1965c3bf)の回帰。
+        // chmod/fchmod 実装（53074b01）と stat の mode 実値報告（1965c3bf）の回帰。
         // 旧実装は chmod が無害化スタブ、stat の mode は kind|0o700 の固定値だった。
         let dir = std::env::temp_dir().join(format!("polyisa-unit-chmod-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -14063,7 +14063,7 @@ mod tests {
         set64(&mut env, Gpr(6), 0o600);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // stat(path, 0x200) の st_mode(offset 24) & 0o777 は 0o600。
+        // stat(path, 0x200) の st_mode（offset 24）& 0o777 は 0o600。
         set64(&mut env, Gpr(0), abi::STAT);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0x200);
@@ -14105,10 +14105,10 @@ mod tests {
     #[test]
     fn flock_lock_ops_and_errors() {
         use crate::x86_64 as abi;
-        // flock 実装(a01d65fb)の回帰: LOCK_SH/EX/UN が成功し、不正な op は
-        // EINVAL、不正 fd は EBADF。仲裁は owner=プロセス規約(fcntl と共用)
+        // flock 実装（a01d65fb）の回帰: LOCK_SH/EX/UN が成功し、不正な op は
+        // EINVAL、不正 fd は EBADF。調停は owner=プロセス規約（fcntl と共用）
         // なので同一プロセスの fd 同士は競合しない — Linux の flock 意味
-        // (open file description 単位)とは違う意図的な近似。
+        // （open file description 単位）とは違う意図的な近似。
         let dir = std::env::temp_dir().join(format!("polyisa-unit-flock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
@@ -14131,7 +14131,7 @@ mod tests {
         set64(&mut env, Gpr(2), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 3);
-        // LOCK_SH -> LOCK_EX -> LOCK_UN(1/2/8)はいずれも成功。
+        // LOCK_SH -> LOCK_EX -> LOCK_UN（1/2/8）はいずれも成功。
         for op in [1u64, 2, 8] {
             set64(&mut env, Gpr(0), abi::FLOCK);
             set64(&mut env, Gpr(7), 3);
@@ -14139,7 +14139,7 @@ mod tests {
             assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
             assert_eq!(get64(&mut env, Gpr(0)), 0, "op={op}");
         }
-        // 操作ビットの組合せ不正(SH|EX=3)は EINVAL、未知ビット(0x40)も EINVAL。
+        // 操作ビットの組合せ不正（SH|EX=3）は EINVAL、未知ビット（0x40）も EINVAL。
         for op in [3u64, 0x40] {
             set64(&mut env, Gpr(0), abi::FLOCK);
             set64(&mut env, Gpr(7), 3);
@@ -14159,13 +14159,13 @@ mod tests {
     #[test]
     fn memfd_create_write_mmap_read() {
         use crate::x86_64 as abi;
-        // memfd の mmap(2e56d3e9)の回帰。元用途の wasmtime は MAP_PRIVATE で
+        // memfd の mmap（2e56d3e9）の回帰。元用途の wasmtime は MAP_PRIVATE で
         // 使う。内容は mmap 時のスナップショットで、後の書き込みは映らず、
-        // offset は効く(実装コメントの近似意味を固定する)。
+        // offset は効く（実装コメントの近似意味を固定する）。
         let mut sys = Linux::x86_64();
         let mut env = bare();
         env.backend.mem.write(VirtAddr(0x100), b"u\0").unwrap();
-        // ステージング: 先頭に "head"、ページ境界(0x1000)に "page1mk"。
+        // ステージング: 先頭に "head"、ページ境界（0x1000）に "page1mk"。
         env.backend.mem.write(VirtAddr(0x200), b"head").unwrap();
         env.backend
             .mem
@@ -14204,7 +14204,7 @@ mod tests {
         assert_eq!(&buf, b"head");
         // mmap 後に write(3, "zz", 2) で memfd を変更しても、スナップショット側は
         // 不変。pos は 0x1010 にあるので append され、写像内の同位置はゼロのまま
-        // でなければならない(不変性)。
+        // でなければならない（不変性）。
         env.backend.mem.write(VirtAddr(0x300), b"zz").unwrap();
         set64(&mut env, Gpr(0), abi::WRITE);
         set64(&mut env, Gpr(7), 3);
@@ -14240,7 +14240,7 @@ mod tests {
     #[test]
     fn flock_conflicts_across_processes_until_unlock() {
         use crate::x86_64 as abi;
-        // flock 実装(a01d65fb)の核心: プロセス間競合。親が LOCK_EX を保持する
+        // flock 実装（a01d65fb）の核心: プロセス間競合。親が LOCK_EX を保持する
         // 間、独立に開いた子プロセスの LOCK_EX|LOCK_NB は EAGAIN、親の解放後は
         // 取得できる。fork で継承した fd は同じ open file description なので、
         // 子側で同じ path を独立に openat して競合させる。
@@ -14292,7 +14292,7 @@ mod tests {
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         let cfd = get64(&mut env, Gpr(0));
         assert!(cfd >= 3, "child fd: {cfd}");
-        // 親が LOCK_EX 保持中: 子の LOCK_EX|LOCK_NB(6) は EAGAIN。
+        // 親が LOCK_EX 保持中: 子の LOCK_EX|LOCK_NB（6）は EAGAIN。
         set64(&mut env, Gpr(0), abi::FLOCK);
         set64(&mut env, Gpr(7), cfd);
         set64(&mut env, Gpr(6), 6);
@@ -14318,7 +14318,7 @@ mod tests {
     #[test]
     fn fcntl_dupfd_std_fd_installs_mirror() {
         use crate::x86_64 as abi;
-        // fcntl F_DUPFD/CLOEXEC の std fd 複製(46242aeb)の回帰: fd 1/2 の
+        // fcntl F_DUPFD/CLOEXEC の std fd 複製（46242aeb）の回帰: fd 1/2 の
         // 複製は std_mirror 経由で番号を確保し、minfd の下限を尊重する。
         // busybox ash のリダイレクト退避が使う経路。
         let mut sys = Linux::x86_64();
@@ -14342,7 +14342,7 @@ mod tests {
             "std_mirror: {:?}",
             sys.std_mirror
         );
-        // 10 が埋まった状態で fcntl(1, F_DUPFD=0, 10) -> 11(最下位の空き)。
+        // 10 が埋まった状態で fcntl(1, F_DUPFD=0, 10) -> 11（最下位の空き）。
         set64(&mut env, Gpr(0), abi::FCNTL);
         set64(&mut env, Gpr(7), 1);
         set64(&mut env, Gpr(6), 0);
@@ -14360,7 +14360,7 @@ mod tests {
     #[test]
     fn fcntl_dupfd_allocates_above_minfd_and_cloexec() {
         use crate::x86_64 as abi;
-        // fcntl F_DUPFD/CLOEXEC の fd>=3 分岐(b75d64ca)の回帰: arg 以上の最下位の
+        // fcntl F_DUPFD/CLOEXEC の fd>=3 分岐（b75d64ca）の回帰: arg 以上の最下位の
         // 空きに複製し、F_DUPFD_CLOEXEC では cloexec が立つ。
         // 無条件成功スタブだと jobserver が偽 fd を読んで early EOF になっていた。
         let dir = std::env::temp_dir().join(format!("polyisa-unit-fcntl-{}", std::process::id()));
@@ -14391,7 +14391,7 @@ mod tests {
         set64(&mut env, Gpr(6), 1);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // fcntl(3, F_DUPFD=0, 10) -> 10(空いていればそのまま)。
+        // fcntl(3, F_DUPFD=0, 10) -> 10（空いていればそのまま）。
         set64(&mut env, Gpr(0), abi::FCNTL);
         set64(&mut env, Gpr(7), 3);
         set64(&mut env, Gpr(6), 0);
@@ -14416,7 +14416,7 @@ mod tests {
         set64(&mut env, Gpr(6), 1);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 1);
-        // 10 が埋まった状態で fcntl(3, F_DUPFD, 10) -> 11(最下位の空き)。
+        // 10 が埋まった状態で fcntl(3, F_DUPFD, 10) -> 11（最下位の空き）。
         set64(&mut env, Gpr(0), abi::FCNTL);
         set64(&mut env, Gpr(7), 3);
         set64(&mut env, Gpr(6), 0);
@@ -14436,12 +14436,12 @@ mod tests {
     #[test]
     fn mmap_large_reservation_succeeds() {
         use crate::x86_64 as abi;
-        // mmap 上限引き上げ(b0ed0a18)の回帰: 1GiB 超の仮想予約が ENOMEM に
+        // mmap 上限引き上げ（b0ed0a18）の回帰: 1GiB 超の仮想予約が ENOMEM に
         // ならない。wasmtime 級のランタイムは wasm 線形メモリ用に 4GiB 超を
-        // prot_none で予約する。ページは遅延材料化なので実コストはほぼ無い。
+        // PROT_NONE で予約する。ページは遅延確保なので実コストはほぼ無い。
         let mut sys = Linux::x86_64();
         let mut env = bare();
-        // mmap(NULL, 2GiB, PROT_NONE=0, MAP_PRIVATE|MAP_ANONYMOUS=0x22, -1, 0)。
+        // mmap(NULL, 5GiB, PROT_NONE=0, MAP_PRIVATE|MAP_ANONYMOUS=0x22, -1, 0)。
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(7), 0);
         set64(&mut env, Gpr(6), 0x1_4000_0000); // 5GiB — 4GiB 超退行も捉える
@@ -14452,7 +14452,7 @@ mod tests {
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         let addr = get64(&mut env, Gpr(0));
         assert!(addr < u64::MAX - 4095, "5GiB mmap が errno: {addr:#x}");
-        // 上限 32GiB を超える予約は ENOMEM(12)。
+        // 上限 32GiB を超える予約は ENOMEM（12）。
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(7), 0);
         set64(&mut env, Gpr(6), 0x8_8000_0000);
@@ -14467,7 +14467,7 @@ mod tests {
     #[test]
     fn getsockopt_so_error_success_returns_zero() {
         use crate::x86_64 as abi;
-        // getsockopt(SO_ERROR) の成功値 0 が EINVAL に化けていた修正(51607771)の回帰。
+        // getsockopt(SO_ERROR) の成功値 0 が EINVAL に化けていた修正（51607771）の回帰。
         let mut sys = Linux::x86_64();
         let mut env = bare();
         // socket(AF_INET=2, SOCK_STREAM=1, 0) -> fd 3。
@@ -16112,7 +16112,7 @@ mod tests {
         set64(&mut env, Gpr(7), AT_FDCWD_U32 as u64);
         set64(&mut env, Gpr(6), 0x100);
         set64(&mut env, Gpr(2), 0o1101);
-        // 第4引数 mode(r10) — 未設定だと mode 000 で作成される。
+        // 第 4 引数 mode（r10） — 未設定だと mode 000 で作成される。
         set64(&mut env, Gpr(10), 0o644);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 3);

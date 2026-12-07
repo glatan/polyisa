@@ -630,8 +630,8 @@ fn paranoid_write_bump() -> bool {
     *V.get_or_init(|| std::env::var_os("POLYISA_MEM_PARANOID").is_some())
 }
 
-/// 診断: POLYISA_MEM_NOJITTLB で JIT 用 shadow TLB の充填を全て止め、
-/// 生成コードの fastmem を殺す(切り分け用)。
+/// 診断: POLYISA_MEM_NOJITTLB で JIT 用 shadow TLB の充填をすべて止め、
+/// 生成コードの fastmem を無効化する（切り分け用）。
 fn jit_tlb_disabled() -> bool {
     use std::sync::OnceLock;
     static V: OnceLock<bool> = OnceLock::new();
@@ -640,9 +640,9 @@ fn jit_tlb_disabled() -> bool {
 
 /// 診断: POLYISA_MEM_WLOG=<path> で全ての write 本体を
 /// `seq addr len hash` の行で書き出す。interp と jit で同じ系列を
-/// 吐かせて diff し、最初に食い違う write(= 誤実行の起点)を特定する。
-/// fast path を殺さないと jit は write_body を迂回するので、比較時は
-/// POLYISA_JIT_NOFASTMEM と併用すること。hash は buf の FNV-1a。
+/// 出力させて diff し、最初に食い違う write（誤実行の起点）を特定する。
+/// fast path を無効化しないと jit は write_body を迂回するため、比較時は
+/// POLYISA_JIT_NOFASTMEM と併用する。hash は buf の FNV-1a。
 fn wlog(addr: VirtAddr, buf: &[u8]) {
     use std::sync::{Mutex, OnceLock};
     struct Sink {
@@ -673,8 +673,8 @@ fn wlog(addr: VirtAddr, buf: &[u8]) {
     let mut g = mu.lock().unwrap();
     g.ctr += 1;
     let ctr = g.ctr;
-    // 値の先頭 16 バイトを hex で残す(len<=16 の write がほとんどで、
-    // divergence の実値を見るため)。大きい write は hash だけにする。
+    // 値の先頭 16 バイトを hex で残す（len<=16 の write がほとんどで、
+    // 不一致の実値を見るため）。大きい write は hash だけにする。
     if buf.len() <= 16 {
         let mut hexs = String::with_capacity(buf.len() * 2);
         for &bb in buf {
@@ -692,14 +692,14 @@ fn wlog(addr: VirtAddr, buf: &[u8]) {
     } else {
         let _ = writeln!(g.out, "{} {:#x} {} {:#x}", ctr, addr.0, buf.len(), h);
     }
-    // 大きなrunでも diff 可能性を保つため逐次 flush する(遅いが診断用)。
+    // 長時間実行でも差分比較できるよう逐次 flush する（低速だが診断用）。
     let _ = g.out.flush();
 }
 
-/// 診断: POLYISA_MEM_RLOG=<path> で全ての data read(fetch 以外)本体を
-/// `seq addr len hash [hex]` の行で書き出す。write stream が同一と分かった
-/// 以上、load/制御フローの誤りを捉える決定打。fastmem を殺さないと jit は
-/// read_body を迂回するので POLYISA_JIT_NOFASTMEM(+NOJITTLB)と併用する。
+/// 診断: POLYISA_MEM_RLOG=<path> で全ての data read（fetch 以外）本体を
+/// `seq addr len hash [hex]` の行で書き出す。書き込み列が一致する状況で
+/// ロードや制御フローの誤りを捉えるために使う。fastmem を無効化しないと jit は
+/// read_body を迂回するため POLYISA_JIT_NOFASTMEM（および POLYISA_MEM_NOJITTLB）と併用する。
 fn rlog(addr: VirtAddr, buf: &[u8]) {
     use std::sync::{Mutex, OnceLock};
     struct Sink {
@@ -751,7 +751,7 @@ fn rlog(addr: VirtAddr, buf: &[u8]) {
 }
 
 /// 診断: POLYISA_MEM_TLBCHK で TLB ヒットのフレーム同一性をページ表と
-/// 照合する(陳腐項目の捕捉用)。
+/// 照合する（古いエントリの捕捉用）。
 fn tlb_check() -> bool {
     use std::sync::OnceLock;
     static V: OnceLock<bool> = OnceLock::new();
@@ -1052,7 +1052,7 @@ impl AddressSpace {
         } else {
             self.read_body(addr, buf, acc)
         };
-        // 診断: data read(fetch 以外)の読んだ値を記録する。成功時のみ。
+        // 診断: データ読み取り（fetch 以外）の読取値を記録する（成功時のみ）。
         if r.is_ok() && !matches!(acc.kind, AccessKind::Fetch) {
             rlog(addr, buf);
         }
@@ -1079,8 +1079,8 @@ impl AddressSpace {
                 match &tlb[idx] {
                     Some(e) if e.tag == no && e.perms.contains(kind_perm) => {
                         TLB_HITS.fetch_add(1, Ordering::Relaxed);
-                        // 診断: 項目のフレームがページ表の現行フレームと
-                        // 同じ実体か照合する。違えば陳腐項目。
+                        // 診断: エントリのフレームがページ表の現行フレームと
+                        // 一致するか照合する。不一致なら無効化漏れの古いエントリ。
                         if tlb_check() {
                             let fresh = self
                                 .pages
@@ -1219,8 +1219,8 @@ impl AddressSpace {
             }
             entry.cow = false;
             // 借用が終わってから世代を進める。
-            // 診断: POLYISA_MEM_PARANOID は全書き込みで進める(陳腐化
-            // 仮説の決定打 — これで死ぬなら無効化欠落ではない)。
+            // 診断: POLYISA_MEM_PARANOID 指定時は全書き込みで世代を進める
+            // （無効化漏れが原因か切り分けるため。これで再現するなら無効化漏れではない）。
             if is_code || paranoid_write_bump() {
                 self.bump_generation();
             }
@@ -1639,7 +1639,7 @@ mod tests {
         let mut aspace = AddressSpace::new();
         aspace.map(VirtAddr(0x1000), 2, Perms::RW).unwrap();
         aspace.map(VirtAddr(0x4000), 1, Perms::RW).unwrap();
-        // 穴(0x3000)を跨ぐ範囲への RWX 化は途中失敗するが、
+        // 未写像領域（0x3000）を跨ぐ範囲への RWX 変更は途中失敗するが、
         // 適用済みページの許可変更は世代に反映されなければならない。
         let g0 = aspace.generation();
         let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);

@@ -126,11 +126,11 @@ fn sec_cap() -> usize {
     })
 }
 
-/// fast cache(blocks)の件数上限。世代の進まない長寿命プロセスでは
-/// invalidate が走らず機械語が溜まり続けるのを防ぐ暫定措置。超えたら
-/// invalidate と同じく全て落とす(連鎖はエポックで無害化されるので
-/// 正しさには影響しないが、再翻訳のコストは増える)。
-/// 0(既定)なら上限なし。
+/// fast cache（blocks）の件数上限。世代の進まない長寿命プロセスで
+/// invalidate が走らず機械語が蓄積し続けるのを防ぐ暫定措置。上限を超えたら
+/// invalidate と同様にすべて破棄する（ブロック連結はエポックで無効化されるため
+/// 正当性には影響しないが、再翻訳のコストは増える）。
+/// 0（既定）なら上限なし。
 fn block_cap() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
@@ -141,11 +141,10 @@ fn block_cap() -> usize {
     })
 }
 
-/// キャッシュ済み翻訳の再利用で `record` を飛ばすとき、その副作用
-/// （ブロックのバイト列を含むページをコードと印す）を再現する。
-/// 印は世代進行の条件なので、再利用で印が欠けるとブロックへの
-/// 書き込み（内側 JIT のパッチ等）で世代が進まず、fast cache の
-/// 陳腐な翻訳が生き残る。
+/// キャッシュ済み翻訳の再利用で `record` を省略するとき、その副作用
+/// （ブロックのバイト列を含むページにコード印を付ける）を再現する。
+/// この印は世代進行の条件であり、欠落するとブロックへの書き込み
+/// （内側 JIT のパッチ等）で世代が進まず、fast cache に古い翻訳が残存する。
 fn remark_code(mem: &mut polyisa_mem::AddressSpace, start: u64, end: u64) {
     if end <= start {
         return;
@@ -307,8 +306,8 @@ struct Sec {
 
 /// `blocks` の値型: 機械語・verify 用の記録・guest 命令数・entry pc。
 /// secondary cache とは `Rc` で機械語と記録を共有する。
-/// キャッシュ鍵は pc/generation 等を XOR で畳んだ lossy な値なので、
-/// 別 pc のブロックが衝突しうる。hit 時に entry pc を照合して衝突を排除する。
+/// キャッシュ鍵は pc と generation 等を XOR で畳み込んだ値であり、
+/// 別 pc のブロックと衝突しうる。ヒット時に entry pc を照合して衝突を排除する。
 type BlockCell = (
     std::rc::Rc<backend::Compiled>,
     Option<std::rc::Rc<polyisa_ir::Recorded>>,
@@ -920,8 +919,8 @@ impl Jit {
                 self.blocks.insert(key, (c, keep, insns, pc));
                 let cap = block_cap();
                 if cap != 0 && self.blocks.len() >= cap {
-                    // 上限を超えたので fast cache ごと全て落とす。連鎖は
-                    // エポックで無害化される。挿入したばかりの機械語は
+                    // 上限を超えたので fast cache ごと全て破棄する。ブロック連結は
+                    // エポックで無効化される。挿入したばかりの機械語は
                     // Rc の clone を手元に持つのでこの実行には使える。
                     self.invalidate();
                 }
@@ -1407,7 +1406,7 @@ fn nochain_enabled() -> bool {
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOCHAIN").is_some())
 }
 
-/// 診断: POLYISA_JIT_NOSEC で二次キャッシュを止める(陳腐化切り分け用)。
+/// 診断: POLYISA_JIT_NOSEC で二次キャッシュを無効化する（古いキャッシュ残存の切り分け用）。
 fn nosec_enabled() -> bool {
     static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ONCE.get_or_init(|| std::env::var_os("POLYISA_JIT_NOSEC").is_some())
@@ -4253,7 +4252,7 @@ mod chain_tests {
         assert_same(&want, &got, &[]);
     }
 
-    /// 鍵が衝突する別 pc のブロックを hit 扱いしない(e20761a2 の回帰)。
+    /// 鍵が衝突する別 pc のブロックをヒット扱いしない（e20761a2 の回帰）。
     /// pc を低位 8bit に畳む翻訳器で 0x100 と 0x1100 の鍵を衝突させ、
     /// 0x1100 の実行が 0x100 のブロックではなく正しいブロックを実行することを見る。
     #[test]
@@ -4282,7 +4281,7 @@ mod chain_tests {
         // 0x100 を実行し、鍵 0x00 に 0x100 のコンパイル済みブロックを載せる。
         let (x1, _) = jit.exec_block(&mut b, &tx, 0x100).expect("record 0x100");
         assert!(matches!(x1, BlockExit::Next(0x9000)), "{x1:?}");
-        // 0x1100 の実行は鍵 0x00 に hit するが entry が違うのでミス扱いになり、
+        // 0x1100 の実行は鍵 0x00 にヒットするが entry が違うのでミス扱いになり、
         // 0x1100 のブロックを記録・実行して 0xa000 へ抜けなければならない。
         // entry 検証がないと 0x100 のブロックを再実行して 0x9000 へ跳ぶ。
         let (x2, _) = jit.exec_block(&mut b, &tx, 0x1100).expect("record 0x1100");
@@ -4294,11 +4293,11 @@ mod chain_tests {
 
     #[test]
     fn secondary_cache_reuse_remarks_code_pages() {
-        // fdf5e4c3(入れ子死亡の根治)の回帰: mmap アリーナの VA 再利用で
+        // fdf5e4c3（入れ子実行時の異常終了対策）の回帰: mmap アリーナの VA 再利用で
         // 同じバイト列のページに二次キャッシュがヒットし record を飛ばして
         // 再利用するとき、ブロックのページにコードの印が付き直されなければ
-        // ならない。印が欠けると RW 相(パッチ中)の書き込みで世代が進まず、
-        // fast cache の陳腐な翻訳が生き残る。
+        // ならない。印が欠けると RW 相（パッチ中）の書き込みで世代が進まず、
+        // fast cache の古い翻訳が残存する。
         //
         // 実際の翻訳器は record の中でフェッチしたページに印を付け、鍵には
         // 世代を畳む。mock でもその 2 点を再現する。
@@ -4328,8 +4327,8 @@ mod chain_tests {
         // 1 度目の実行 — 記録され、ページに印が付き、二次キャッシュに登録される。
         let (x1, _) = jit.exec_block(&mut b, &tx, 0x1000).expect("record 0x1000");
         assert!(matches!(x1, BlockExit::Next(0x9000)), "{x1:?}");
-        // VA 再利用の再現: いったん外して写め直す。新しいフレームは無印で、
-        // 内容はゼロのまま(= 記録時と同じバイト列)。X を持つページの差し替え
+        // VA 再利用の再現: いったん外して写像し直す。新しいフレームは無印で、
+        // 内容はゼロのまま（記録時と同じバイト列）。X を持つページの差し替え
         // なので世代は進む。
         b.mem.unmap(VirtAddr(0x1000), 1);
         b.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
@@ -4348,7 +4347,7 @@ mod chain_tests {
         b.mem.write(VirtAddr(0x1000), &[0x90]).unwrap();
         assert!(
             b.mem.generation() > g0,
-            "再利用で印が付き直されていれば書き込みで世代が進む(fdf5e4c3)"
+            "再利用で印が付き直されていれば書き込みで世代が進む（fdf5e4c3）"
         );
     }
 }

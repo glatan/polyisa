@@ -122,8 +122,8 @@ pub fn symlink(_old: &str, _new: &str) -> std::io::Result<()> {
     ))
 }
 
-/// パスの許可ビットを変える（chmod）。ゲストの chmod 系実装が使う。
-/// 非 Unix ホストでは成功だけ返す。
+/// 指定されたオプションと許可ビット（`mode`）でファイルを開く。
+/// 非 Unix ホストでは `mode` を無視して開く。
 #[cfg(unix)]
 pub fn open_with_mode(
     path: &str,
@@ -170,6 +170,8 @@ pub fn open_with_mode(
     opts.open(path)
 }
 
+/// パスの許可ビットを変える（chmod）。ゲストの chmod 系実装が使う。
+/// 非 Unix ホストでは成功だけ返す。
 #[cfg(unix)]
 pub fn chmod(path: &str, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
