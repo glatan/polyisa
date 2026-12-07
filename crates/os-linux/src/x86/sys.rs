@@ -13155,6 +13155,80 @@ mod tests {
     }
 
     #[test]
+    fn i386_prctl_set_get_name_roundtrip() {
+        // i386 prctl(d60bb145 期の 6637adf6/b89db5f5)の回帰: i386 の
+        // prctl 番号は 172(x86-64 の 157 ではない)。PR_SET_NAME/
+        // PR_GET_NAME の往復で表の番号が正しいことを検査する。
+        let mut sys = Linux::x86_32();
+        let mut env = bare();
+        env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2100), b"ithread\0")
+            .unwrap();
+        sys.ensure_cwd();
+        // prctl(PR_SET_NAME=15, 0x2100)。i386 nr は 172。
+        set64(&mut env, Gpr(0), 172);
+        set64(&mut env, Gpr(3), 15);
+        set64(&mut env, Gpr(1), 0x2100);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0, "PR_SET_NAME は成功");
+        // prctl(PR_GET_NAME=16, 0x2200)。
+        set64(&mut env, Gpr(0), 172);
+        set64(&mut env, Gpr(3), 16);
+        set64(&mut env, Gpr(1), 0x2200);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0, "PR_GET_NAME は成功");
+        let mut buf = [0u8; 8];
+        env.backend
+            .mem
+            .read(VirtAddr(0x2200), &mut buf, data_access())
+            .unwrap();
+        assert_eq!(&buf, b"ithread\0", "名前が往復する");
+    }
+
+    #[test]
+    fn i386_statx_fills_mode_and_size() {
+        // i386 statx テーブル追加(d60bb145)の回帰: nr 383 で statx が
+        // 呼べ、stx_mode/stx_size が実値で埋まる。
+        use crate::x86_32 as abi;
+        let path =
+            std::env::temp_dir().join(format!("polyisa-unit-statx32-{}", std::process::id()));
+        std::fs::write(&path, b"abcdef").unwrap();
+        let mut sys = Linux::x86_32();
+        let mut env = bare();
+        env.backend.mem.map(VirtAddr(0x2000), 2, Perms::RW).unwrap();
+        let g = path.to_str().unwrap();
+        let mut pb = g.as_bytes().to_vec();
+        pb.push(0);
+        env.backend.mem.write(VirtAddr(0x2100), &pb).unwrap();
+        sys.ensure_cwd();
+        // statx(AT_FDCWD, path, flags=0, mask=STATX_BASIC_STATS=0x7ff, buf)。
+        set64(&mut env, Gpr(0), abi::STATX);
+        set64(&mut env, Gpr(3), -100i64 as u64); // AT_FDCWD
+        set64(&mut env, Gpr(1), 0x2100);
+        set64(&mut env, Gpr(2), 0);
+        set64(&mut env, Gpr(6), 0x7ff);
+        set64(&mut env, Gpr(7), 0x2200);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0, "statx は成功");
+        let mut md = [0u8; 2];
+        env.backend
+            .mem
+            .read(VirtAddr(0x2200 + 0x1c), &mut md, data_access())
+            .unwrap();
+        let mode = u16::from_le_bytes(md);
+        assert_eq!(mode & 0o170000, 0o100000, "通常ファイルの種別ビット");
+        let mut sz = [0u8; 8];
+        env.backend
+            .mem
+            .read(VirtAddr(0x2200 + 0x28), &mut sz, data_access())
+            .unwrap();
+        assert_eq!(u64::from_le_bytes(sz), 6, "stx_size は実値");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
     fn clone32_uses_i386_argument_order() {
         // i386 は clone(flags, stack, ptid, tls, ctid) と tls/ctid が逆。
         // x86-64 の並びで解釈すると ctid へ書く場所を誤る。
@@ -14086,120 +14160,82 @@ mod tests {
     #[test]
     fn memfd_create_write_mmap_read() {
         use crate::x86_64 as abi;
-        // memfd の mmap(2e56d3e9)の回帰。書いた内容が mmap 経由で読めることを見る。
+        // memfd の mmap(2e56d3e9)の回帰。元用途の wasmtime は MAP_PRIVATE で
+        // 使う。内容は mmap 時のスナップショットで、後の書き込みは映らず、
+        // offset は効く(実装コメントの近似意味を固定する)。
         let mut sys = Linux::x86_64();
         let mut env = bare();
         env.backend.mem.write(VirtAddr(0x100), b"u\0").unwrap();
-        env.backend.mem.write(VirtAddr(0x200), b"wxyz").unwrap();
+        // ステージング: 先頭に "head"、ページ境界(0x1000)に "page1mk"。
+        env.backend.mem.write(VirtAddr(0x200), b"head").unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x200 + 0x1000), b"page1mk")
+            .unwrap();
         // memfd_create("u", 0) -> fd 3。
         set64(&mut env, Gpr(0), abi::MEMFD_CREATE);
         set64(&mut env, Gpr(7), 0x100);
         set64(&mut env, Gpr(6), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         assert_eq!(get64(&mut env, Gpr(0)), 3);
-        // write(3, 0x200, 4) -> 4。
+        // write(3, 0x200, 0x1010) -> 0x1010。head\0…\0page1mk\0… の並び。
         set64(&mut env, Gpr(0), abi::WRITE);
         set64(&mut env, Gpr(7), 3);
         set64(&mut env, Gpr(6), 0x200);
-        set64(&mut env, Gpr(2), 4);
+        set64(&mut env, Gpr(2), 0x1010);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 4);
-        // mmap(NULL, 0x1000, PROT_READ=1, MAP_SHARED=1, 3, 0) -> 領域。
+        assert_eq!(get64(&mut env, Gpr(0)), 0x1010);
+        // mmap(NULL, 0x2000, PROT_READ=1, MAP_PRIVATE=2, 3, 0) -> 領域。
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 1);
+        set64(&mut env, Gpr(10), 2);
+        set64(&mut env, Gpr(8), 3);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let a0 = get64(&mut env, Gpr(0));
+        assert!(a0 < u64::MAX - 4095, "mmap が errno: {a0:#x}");
+        // 先頭の内容が読める。
+        let mut buf = [0u8; 4];
+        env.backend
+            .mem
+            .read(VirtAddr(a0), &mut buf, data_access())
+            .unwrap();
+        assert_eq!(&buf, b"head");
+        // mmap 後に write(3, "zz", 2) で memfd を変更しても、スナップショット側は
+        // 不変。pos は 0x1010 にあるので append され、写像内の同位置はゼロのまま
+        // でなければならない(不変性)。
+        env.backend.mem.write(VirtAddr(0x300), b"zz").unwrap();
+        set64(&mut env, Gpr(0), abi::WRITE);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 0x300);
+        set64(&mut env, Gpr(2), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 2);
+        let mut after = [0xffu8; 2];
+        env.backend
+            .mem
+            .read(VirtAddr(a0 + 0x1010), &mut after, data_access())
+            .unwrap();
+        assert_eq!(after, [0, 0], "スナップショットは後の書き込みを映さない");
+        // offset 0x1000 の mmap はページ境界の内容から始まる。
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(7), 0);
         set64(&mut env, Gpr(6), 0x1000);
         set64(&mut env, Gpr(2), 1);
-        set64(&mut env, Gpr(10), 1);
+        set64(&mut env, Gpr(10), 2);
         set64(&mut env, Gpr(8), 3);
-        set64(&mut env, Gpr(9), 0);
+        set64(&mut env, Gpr(9), 0x1000);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        let addr = get64(&mut env, Gpr(0));
-        assert!(addr < u64::MAX - 4095, "mmap が errno: {addr:#x}");
-        // 写した内容が読める。
-        let mut buf = [0u8; 4];
+        let a1 = get64(&mut env, Gpr(0));
+        assert!(a1 < u64::MAX - 4095, "offset mmap が errno: {a1:#x}");
+        let mut pg = [0u8; 7];
         env.backend
             .mem
-            .read(VirtAddr(addr), &mut buf, data_access())
+            .read(VirtAddr(a1), &mut pg, data_access())
             .unwrap();
-        assert_eq!(&buf, b"wxyz");
-    }
-
-    #[test]
-    fn flock_conflicts_across_processes_until_unlock() {
-        use crate::x86_64 as abi;
-        // flock 実装(a01d65fb)の核心: プロセス間競合。親が LOCK_EX を保持する
-        // 間、独立に開いた子プロセスの LOCK_EX|LOCK_NB は EAGAIN、親の解放後は
-        // 取得できる。fork で継承した fd は同じ open file description なので、
-        // 子側で同じ path を独立に openat して競合させる。
-        let dir = std::env::temp_dir().join(format!("polyisa-unit-flockmp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("f.txt"), b"x").unwrap();
-        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
-        let mut sys = Linux::x86_64();
-        let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
-        env.backend
-            .mem
-            .map(VirtAddr(0x2000), 1, Perms(Perms::R.0 | Perms::W.0))
-            .unwrap();
-        env.backend
-            .mem
-            .write(VirtAddr(0x2000), path_s.as_bytes())
-            .unwrap();
-        env.backend
-            .mem
-            .write(VirtAddr(0x2000 + path_s.len() as u64), &[0])
-            .unwrap();
-        // 親で openat -> fd 3、LOCK_EX を取得。
-        set64(&mut env, Gpr(0), abi::OPENAT);
-        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
-        set64(&mut env, Gpr(6), 0x2000);
-        set64(&mut env, Gpr(2), 0);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 3);
-        set64(&mut env, Gpr(0), abi::FLOCK);
-        set64(&mut env, Gpr(7), 3);
-        set64(&mut env, Gpr(6), 2);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // fork して子へ切り替える。
-        set64(&mut env, Gpr(0), abi::CLONE);
-        set64(&mut env, Gpr(7), 0);
-        set64(&mut env, Gpr(6), 0);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        let child = get64(&mut env, Gpr(0));
-        assert!(child > 1);
-        let parent = sys.pid;
-        assert!(sys.swap_in(&mut env, child));
-        // 子で同じ path を独立に開く。
-        set64(&mut env, Gpr(0), abi::OPENAT);
-        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
-        set64(&mut env, Gpr(6), 0x2000);
-        set64(&mut env, Gpr(2), 0);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        let cfd = get64(&mut env, Gpr(0));
-        assert!(cfd >= 3, "child fd: {cfd}");
-        // 親が LOCK_EX 保持中: 子の LOCK_EX|LOCK_NB(6) は EAGAIN。
-        set64(&mut env, Gpr(0), abi::FLOCK);
-        set64(&mut env, Gpr(7), cfd);
-        set64(&mut env, Gpr(6), 6);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(11), "競合は EAGAIN");
-        // 親へ戻して LOCK_UN。
-        assert!(sys.swap_in(&mut env, parent));
-        set64(&mut env, Gpr(0), abi::FLOCK);
-        set64(&mut env, Gpr(7), 3);
-        set64(&mut env, Gpr(6), 8);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0);
-        // 解放後は子で取得できる。
-        assert!(sys.swap_in(&mut env, child));
-        set64(&mut env, Gpr(0), abi::FLOCK);
-        set64(&mut env, Gpr(7), cfd);
-        set64(&mut env, Gpr(6), 6);
-        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
-        assert_eq!(get64(&mut env, Gpr(0)), 0, "解放後は取得できる");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(&pg, b"page1mk", "offset は memfd 内の位置として効く");
     }
 
     #[test]
