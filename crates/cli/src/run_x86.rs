@@ -13023,6 +13023,7 @@ fn step_x86_inner(
     let is64 = mode == 64;
     let pc = eip_of(env) as u64;
     trace_insn(pc);
+    divprobe(env, pc);
     if flag_hist() {
         if hist.len() == 32 {
             hist.pop_front();
@@ -13063,7 +13064,33 @@ fn step_x86_legacy(
             core::sync::atomic::Ordering::Relaxed,
         );
     }
-    let d = d?;
+    let d = match d {
+        Ok(d) => d,
+        Err(e) => {
+            // decode が失敗したときだけ、それが命令フェッチの page fault かを
+            // 確かめる。先頭バイトが Fetch 権限で読めないなら実行不能で、実機では
+            // instruction-fetch page fault (#PF) になる。decode_x86 はこれを
+            // Unimplemented に潰すので、ここで例外経路（Linux では SIGSEGV）へ流す。
+            // 失敗時にだけ走るのでホットパスに読み出しは足さない。
+            let mut probe = [0u8; 1];
+            if env
+                .backend
+                .mem
+                .read(VirtAddr(pc), &mut probe, acc_fetch())
+                .is_err()
+            {
+                let r: Result<(), InterpExit> =
+                    Err(InterpExit::Exception(polyisa_sem::GuestException {
+                        kind: ExceptionKind::PageFault,
+                        code: 0,
+                        addr: Some(pc),
+                        in_delay_slot: false,
+                    }));
+                return x86_post_step(env, sys, pc as u32, 0, 0, r, hist);
+            }
+            return Err(e);
+        }
+    };
     let DecodedX86 {
         insn,
         word,
@@ -22268,6 +22295,41 @@ fn max_block_insns() -> usize {
     })
 }
 
+/// 診断: POLYISA_DIVPROBE=<hex pc> で、その pc 実行時に fs ベースと
+/// GPR を stderr に出す(interp/jit 両経路で呼ばれる)。tcache divergence
+/// の切り分け用。state バイト列から直接読むので &mut 不要。
+fn divprobe(env: &BareEnv, pc: u64) {
+    use std::sync::OnceLock;
+    static TGT: OnceLock<Option<u64>> = OnceLock::new();
+    let tgt = *TGT.get_or_init(|| {
+        std::env::var("POLYISA_DIVPROBE")
+            .ok()
+            .and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+    });
+    if Some(pc) != tgt {
+        return;
+    }
+    let rd = |r: u8| {
+        let at = sem::Gpr(r).state().offset();
+        u64::from_le_bytes(env.backend.state[at..at + 8].try_into().unwrap_or([0; 8]))
+    };
+    let at = sem::fs_base_ref().offset();
+    let fs = u64::from_le_bytes(env.backend.state[at..at + 8].try_into().unwrap_or([0; 8]));
+    let (rax, rdx, r8) = (rd(0), rd(2), rd(8));
+    let mut b2 = [0u8; 2];
+    let cnt = env
+        .backend
+        .mem
+        .read(
+            VirtAddr(r8.wrapping_add(rax.wrapping_mul(2))),
+            &mut b2,
+            acc_fetch(),
+        )
+        .map(|()| u16::from_le_bytes(b2))
+        .unwrap_or(u16::MAX);
+    eprintln!("divprobe pc={pc:#x} fs={fs:#x} rax={rax:#x} rdx={rdx:#x} r8={r8:#x} cnt={cnt:#x}");
+}
+
 /// 命令トレース（POLYISA_INSN_TRACE=path）。pc を u64 LE で連続して書く。
 /// legacy インタプリタと JIT（MAX_INSNS=1）で同じ系列を吐かせ、
 /// divergence の最初点を diff で特定する診断基盤。
@@ -22772,6 +22834,7 @@ fn step_x86_jit(
     // block が実際に実行された場合だけここで trace する。fallback は
     // step_x86 側で trace されるので二重にはならない。
     trace_insn(pc);
+    divprobe(env, pc);
     let r = match exit {
         polyisa_jit::BlockExit::Next(next) => {
             env.backend.set(sem::eip_ref(), next as u32);
