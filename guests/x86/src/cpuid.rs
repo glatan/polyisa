@@ -498,3 +498,16 @@ pub fn xcomp_supp(features: &BTreeSet<String>) -> u64 {
     }
     m
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xcomp_supp_base_includes_pkru_bit9() {
+        // 377263e5 の回帰: 実機 Linux は xcomp_supp/xcr0 に PKRU(bit9)を立てる
+        // (実測 0x2e7)。leaf D テストのマスク 0x1e00e7 には bit9 が含まれず
+        // 捕捉できない。
+        assert!(xcomp_supp(&BTreeSet::new()) & 0x200 != 0);
+    }
+}

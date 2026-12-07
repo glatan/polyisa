@@ -14125,9 +14125,129 @@ mod tests {
     }
 
     #[test]
+    fn flock_conflicts_across_processes_until_unlock() {
+        use crate::x86_64 as abi;
+        // flock 実装(a01d65fb)の核心: プロセス間競合。親が LOCK_EX を保持する
+        // 間、独立に開いた子プロセスの LOCK_EX|LOCK_NB は EAGAIN、親の解放後は
+        // 取得できる。fork で継承した fd は同じ open file description なので、
+        // 子側で同じ path を独立に openat して競合させる。
+        let dir = std::env::temp_dir().join(format!("polyisa-unit-flockmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let path_s = dir.join("f.txt").to_string_lossy().into_owned();
+        let mut sys = Linux::x86_64();
+        let mut env = BareEnv::new(core::mem::size_of::<polyisa_guest_x86::CpuState>());
+        env.backend
+            .mem
+            .map(VirtAddr(0x2000), 1, Perms(Perms::R.0 | Perms::W.0))
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000), path_s.as_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000 + path_s.len() as u64), &[0])
+            .unwrap();
+        // 親で openat -> fd 3、LOCK_EX を取得。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 3);
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 2);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // fork して子へ切り替える。
+        set64(&mut env, Gpr(0), abi::CLONE);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let child = get64(&mut env, Gpr(0));
+        assert!(child > 1);
+        let parent = sys.pid;
+        assert!(sys.swap_in(&mut env, child));
+        // 子で同じ path を独立に開く。
+        set64(&mut env, Gpr(0), abi::OPENAT);
+        set64(&mut env, Gpr(7), 0xffff_ffff_ffff_ff9c);
+        set64(&mut env, Gpr(6), 0x2000);
+        set64(&mut env, Gpr(2), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        let cfd = get64(&mut env, Gpr(0));
+        assert!(cfd >= 3, "child fd: {cfd}");
+        // 親が LOCK_EX 保持中: 子の LOCK_EX|LOCK_NB(6) は EAGAIN。
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), cfd);
+        set64(&mut env, Gpr(6), 6);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(11), "競合は EAGAIN");
+        // 親へ戻して LOCK_UN。
+        assert!(sys.swap_in(&mut env, parent));
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), 3);
+        set64(&mut env, Gpr(6), 8);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+        // 解放後は子で取得できる。
+        assert!(sys.swap_in(&mut env, child));
+        set64(&mut env, Gpr(0), abi::FLOCK);
+        set64(&mut env, Gpr(7), cfd);
+        set64(&mut env, Gpr(6), 6);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0, "解放後は取得できる");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fcntl_dupfd_std_fd_installs_mirror() {
+        use crate::x86_64 as abi;
+        // fcntl F_DUPFD/CLOEXEC の std fd 複製(46242aeb)の回帰: fd 1/2 の
+        // 複製は std_mirror 経由で番号を確保し、minfd の下限を尊重する。
+        // busybox ash のリダイレクト退避が使う経路。
+        let mut sys = Linux::x86_64();
+        let mut env = bare();
+        // fcntl(1, F_DUPFD_CLOEXEC=1030, 10) -> 10、cloexec 付き。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 1);
+        set64(&mut env, Gpr(6), 1030);
+        set64(&mut env, Gpr(2), 10);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 10);
+        // F_GETFD(10) -> FD_CLOEXEC。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 10);
+        set64(&mut env, Gpr(6), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 1);
+        // std_mirror に (10, 1) が入る。
+        assert!(
+            sys.std_mirror.iter().any(|&(n, src)| n == 10 && src == 1),
+            "std_mirror: {:?}",
+            sys.std_mirror
+        );
+        // 10 が埋まった状態で fcntl(1, F_DUPFD=0, 10) -> 11(最下位の空き)。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 1);
+        set64(&mut env, Gpr(6), 0);
+        set64(&mut env, Gpr(2), 10);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 11);
+        // F_DUPFD では cloexec は付かない。
+        set64(&mut env, Gpr(0), abi::FCNTL);
+        set64(&mut env, Gpr(7), 11);
+        set64(&mut env, Gpr(6), 1);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), 0);
+    }
+
+    #[test]
     fn fcntl_dupfd_allocates_above_minfd_and_cloexec() {
         use crate::x86_64 as abi;
-        // fcntl F_DUPFD/CLOEXEC 実装(46242aeb)の回帰: arg 以上の最下位の
+        // fcntl F_DUPFD/CLOEXEC の fd>=3 分岐(b75d64ca)の回帰: arg 以上の最下位の
         // 空きに複製し、F_DUPFD_CLOEXEC では cloexec が立つ。
         // 無条件成功スタブだと jobserver が偽 fd を読んで early EOF になっていた。
         let dir = std::env::temp_dir().join(format!("polyisa-unit-fcntl-{}", std::process::id()));
@@ -14211,14 +14331,24 @@ mod tests {
         // mmap(NULL, 2GiB, PROT_NONE=0, MAP_PRIVATE|MAP_ANONYMOUS=0x22, -1, 0)。
         set64(&mut env, Gpr(0), abi::MMAP);
         set64(&mut env, Gpr(7), 0);
-        set64(&mut env, Gpr(6), 0x8000_0000);
+        set64(&mut env, Gpr(6), 0x1_4000_0000); // 5GiB — 4GiB 超退行も捉える
         set64(&mut env, Gpr(2), 0);
         set64(&mut env, Gpr(10), 0x22);
         set64(&mut env, Gpr(8), u64::MAX);
         set64(&mut env, Gpr(9), 0);
         assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
         let addr = get64(&mut env, Gpr(0));
-        assert!(addr < u64::MAX - 4095, "2GiB mmap が errno: {addr:#x}");
+        assert!(addr < u64::MAX - 4095, "5GiB mmap が errno: {addr:#x}");
+        // 上限 32GiB を超える予約は ENOMEM(12)。
+        set64(&mut env, Gpr(0), abi::MMAP);
+        set64(&mut env, Gpr(7), 0);
+        set64(&mut env, Gpr(6), 0x8_8000_0000);
+        set64(&mut env, Gpr(2), 0);
+        set64(&mut env, Gpr(10), 0x22);
+        set64(&mut env, Gpr(8), u64::MAX);
+        set64(&mut env, Gpr(9), 0);
+        assert!(matches!(sys.handle_trap(&mut env, 0), TrapOutcome::Handled));
+        assert_eq!(get64(&mut env, Gpr(0)), neg_errno64(12));
     }
 
     #[test]
