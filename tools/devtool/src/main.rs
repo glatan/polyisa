@@ -14,6 +14,7 @@ mod json;
 mod matrix;
 mod refs;
 mod selftest;
+mod specreqs;
 mod specs;
 mod status;
 mod testdata;
@@ -29,6 +30,9 @@ const USAGE: &str = "\
   hooks:install         pre-commit フックを .git/hooks/pre-commit に配置する
   status [--dump]       docs/status.md を生成する（--dump で詳細を target/status/ へ出力）
   coverage              命令×テスト層の静的カバレッジを target/status/ へ出力する
+  specreqs              仕様要件台帳を検査し traceability.md を再生成する
+  specreqs:report [xml] JUnit XML から実行結果レポートの骨格を target/specreqs/ へ出力する
+  specreqs:census       x86map を走査し encoding ごとの decode 有無を出力する
   isagen:dump <isa>     指定 ISA の isagen 生成コードを target/isagen/<isa>/ へ出力する
   test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）
   selftest:compare      ネイティブ基準結果とエミュレーション実行結果を比較する
@@ -51,6 +55,9 @@ fn main() {
         "hooks:install" => cmd_hooks_install(),
         "status" => cmd_status(args.next().as_deref()),
         "coverage" => cmd_coverage(),
+        "specreqs" => cmd_specreqs(),
+        "specreqs:report" => cmd_specreqs_report(args.next()),
+        "specreqs:census" => cmd_specreqs_census(),
         "test:plan" => cmd_test_plan(args.next().as_deref()),
         "isagen:dump" => cmd_isagen_dump(args.next()),
         "selftest:compare" => selftest::cmd_compare(&args.collect::<Vec<_>>()),
@@ -168,6 +175,60 @@ fn cmd_coverage() -> i32 {
     }
 }
 
+fn cmd_specreqs() -> i32 {
+    let root = workspace_root();
+    match specreqs::run_specreqs(&root) {
+        Ok((paths, warnings)) => {
+            for warning in warnings {
+                eprintln!("specreqs: 警告: {warning}");
+            }
+            for path in paths {
+                println!("{}", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("specreqs: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_specreqs_report(input: Option<String>) -> i32 {
+    let root = workspace_root();
+    match specreqs::run_report(&root, input.as_deref()) {
+        Ok((paths, warnings)) => {
+            for warning in warnings {
+                eprintln!("specreqs:report: 警告: {warning}");
+            }
+            for path in paths {
+                println!("{}", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("specreqs:report: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_specreqs_census() -> i32 {
+    let root = workspace_root();
+    match specreqs::run_census(&root) {
+        Ok(paths) => {
+            for path in paths {
+                println!("{}", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("specreqs:census: {e}");
+            1
+        }
+    }
+}
+
 /// `task test:full` / `task test:layer` の前段。重いテストバイナリが
 /// 必要とするツールとデータを `polyisa_testkit::reqs` の表で調べ、
 /// 揃わないバイナリを「未実行」として stderr に出す。`--filter` を
@@ -247,6 +308,10 @@ fn cmd_check() -> i32 {
     }
     if let Err(e) = status::check_status_fresh(&root) {
         eprintln!("check: 実装状況:\n  {e}");
+        failed = true;
+    }
+    if let Err(e) = specreqs::check_specreqs_fresh(&root) {
+        eprintln!("check: 仕様要件台帳:\n  {e}");
         failed = true;
     }
     if failed {

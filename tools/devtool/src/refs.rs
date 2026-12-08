@@ -117,13 +117,22 @@ pub(crate) fn check_refs_full(root: &Path) -> Result<(), String> {
     }
 }
 
-/// 台帳の項目。`R,F,T,X` の用途列だけを見る。
-struct RegisterEntry {
-    uses: Vec<String>,
+/// 台帳の項目。specreqs の検査でも版と用途を参照する。
+pub(crate) struct RegisterEntry {
+    pub(crate) issuer: String,
+    pub(crate) rev: String,
+    pub(crate) uses: Vec<String>,
 }
 
-/// 台帳の表を読む。`用途` の列だけを使う。
-fn parse_register(text: &str) -> BTreeMap<String, RegisterEntry> {
+/// 台帳ファイルを読む。
+pub(crate) fn load_register(root: &Path) -> Result<BTreeMap<String, RegisterEntry>, String> {
+    let text =
+        std::fs::read_to_string(root.join("docs/references.md")).map_err(|e| e.to_string())?;
+    Ok(parse_register(&text))
+}
+
+/// 台帳の表を読む。`版` と `用途` の列だけを使う。
+pub(crate) fn parse_register(text: &str) -> BTreeMap<String, RegisterEntry> {
     let mut table = BTreeMap::new();
     for line in text.lines().map(str::trim) {
         if !line.starts_with("| ") {
@@ -139,7 +148,7 @@ fn parse_register(text: &str) -> BTreeMap<String, RegisterEntry> {
         if cols.len() < 9 {
             continue;
         }
-        let (id, uses) = (cols[1], cols[7]);
+        let (id, issuer, rev, uses) = (cols[1], cols[3], cols[4], cols[7]);
         if !is_register_id(id) {
             continue;
         }
@@ -149,7 +158,14 @@ fn parse_register(text: &str) -> BTreeMap<String, RegisterEntry> {
             .filter(|u| !u.is_empty() && *u != "—")
             .map(str::to_string)
             .collect();
-        table.insert(id.to_string(), RegisterEntry { uses });
+        table.insert(
+            id.to_string(),
+            RegisterEntry {
+                issuer: issuer.to_string(),
+                rev: rev.to_string(),
+                uses,
+            },
+        );
     }
     table
 }

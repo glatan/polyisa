@@ -1,0 +1,53 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! 仕様要件台帳の検査・生成コマンド。
+
+mod census;
+mod covers;
+mod junit;
+mod ledger;
+mod report;
+mod trace;
+
+use std::path::{Path, PathBuf};
+
+use ledger::Ledger;
+
+pub(crate) fn run_specreqs(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let (ledger, hits, warnings) = load_with_covers(root, "x86")?;
+    let path = trace::write_traceability(&ledger, &hits)?;
+    Ok((vec![path], warnings))
+}
+
+pub(crate) fn check_specreqs_fresh(root: &Path) -> Result<(), String> {
+    let (ledger, hits, _) = load_with_covers(root, "x86")?;
+    trace::check_traceability_fresh(&ledger, &hits)
+}
+
+pub(crate) fn run_census(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let (ledger, warnings) = ledger::load_validated(root, "x86")?;
+    for warning in warnings {
+        eprintln!("specreqs:census: 警告: {warning}");
+    }
+    census::write_census(root, &ledger)
+}
+
+pub(crate) fn run_report(
+    root: &Path,
+    input: Option<&str>,
+) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    report::write_report(root, input)
+}
+
+fn load_with_covers(
+    root: &Path,
+    isa: &str,
+) -> Result<(Ledger, Vec<covers::CoverHit>, Vec<String>), String> {
+    let (ledger, warnings) = ledger::load_validated(root, isa)?;
+    let (hits, errors) = covers::scan(root, &ledger);
+    if errors.is_empty() {
+        Ok((ledger, hits, warnings))
+    } else {
+        Err(errors.join("\n  "))
+    }
+}

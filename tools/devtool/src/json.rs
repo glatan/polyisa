@@ -39,6 +39,84 @@ impl Json {
             _ => None,
         }
     }
+
+    /// 数値として取り出す。数値でなければ None。
+    pub(crate) fn as_num(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// オブジェクトのキー一覧を返す。オブジェクトでなければ None。
+    pub(crate) fn keys(&self) -> Option<Vec<&str>> {
+        match self {
+            Json::Obj(kv) => Some(kv.iter().map(|(k, _)| k.as_str()).collect()),
+            _ => None,
+        }
+    }
+}
+
+/// JSON を 1 行の整形式に書く。オブジェクトのキー順は保持する。
+pub(crate) fn write_line(v: &Json) -> String {
+    let mut out = String::new();
+    write_value(v, &mut out);
+    out
+}
+
+fn write_value(v: &Json, out: &mut String) {
+    match v {
+        Json::Null => out.push_str("null"),
+        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Json::Num(n) => {
+            if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                out.push_str(&format!("{}", *n as i64));
+            } else {
+                out.push_str(&format!("{n}"));
+            }
+        }
+        Json::Str(s) => write_string(s, out),
+        Json::Arr(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                write_value(item, out);
+            }
+            out.push(']');
+        }
+        Json::Obj(kv) => {
+            out.push('{');
+            for (i, (k, value)) in kv.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                write_string(k, out);
+                out.push(':');
+                write_value(value, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn write_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 /// テキストを JSON として読む。エラーは位置付きの簡易メッセージ。
@@ -272,6 +350,9 @@ impl<'a> Parser<'a> {
         let n: f64 = s
             .parse()
             .map_err(|_| format!("{start}: 数値の読み取り失敗"))?;
+        if !n.is_finite() {
+            return Err(format!("{start}: 有限の数値ではない"));
+        }
         Ok(Json::Num(n))
     }
 }
@@ -351,6 +432,18 @@ mod tests {
         assert!(parse("tru").is_err());
         assert!(parse("{}x").is_err());
         assert!(parse("\"unclosed").is_err());
+    }
+
+    #[test]
+    fn writer_roundtrip() {
+        let v = Json::Obj(vec![
+            ("s".into(), Json::Str("a\n\"b\"🦀".into())),
+            ("n".into(), Json::Num(64.0)),
+            ("a".into(), Json::Arr(vec![Json::Bool(true), Json::Null])),
+        ]);
+        let line = write_line(&v);
+        assert_eq!(parse(&line).unwrap(), v);
+        assert!(!line.contains('\n'));
     }
 
     #[test]
