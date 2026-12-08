@@ -30,5 +30,5 @@ PA-RISC 1.1・2.0 と MAX-1/MAX-2 のうちユーザーモード実行に必要�
 
 ## 検証手段
 
-- **OS なし・単体**：`bare_parisc`
+- **OS なし・単体**：`bare_parisc`（`bare_parisc/` 配下に分割）
 - **ABI・プログラム**：`heavy_abi_parisc`（`syscall.tbl` 照合）、`heavy_program_parisc`

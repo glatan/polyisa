@@ -27,6 +27,6 @@ SPARC V7・V8・V9 および VIS のうち、ユーザーモード実行に必�
 
 ## 検証手段
 
-- **OS なし・単体**：`bare_sparc`
+- **OS なし・単体**：`bare_sparc`（`bare_sparc/` 配下に分割）
 - **デコーダオラクル**：`heavy_oracle_sparc`（llvm-mc 差分）
 - **ABI・プログラム**：`heavy_abi_sparc`、`heavy_program_sparc`（sparc32/sparc64 配布物コマンド群）

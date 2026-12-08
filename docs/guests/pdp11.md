@@ -12,7 +12,7 @@ PDP-11/03（LSI-11）および PDP-11/20 系から J-11・T-11 までの 21 モ�
 
 ## 実装の構造と特記事項
 
-16 ビット固定長命令語と語内指定子（mode 3 ビット＋reg 3 ビット）の拡張語消費を `guests/pdp11/src/specifier.rs` が担う。分離 I/D 空間は `mem` 層を拡張せず、ゲスト側の `mmu::xlate`（モード×I/D×8 ページの APR 集合）で仮想アドレスから単一物理 `AddressSpace` へ変換する構成を採っている。FP11・FIS は `softfloat::decfp`、CIS は `decimal` を使用する。
+16 ビット固定長命令語と語内指定子（mode 3 ビット＋reg 3 ビット）の拡張語消費を `guests/pdp11/src/specifier.rs` が担い、命令意味論は `guests/pdp11/src/sem.rs` および `sem/` 配下（現行は `InterpBackend` 上）に実装している。分離 I/D 空間は `mem` 層を拡張せず、ゲスト側の `mmu::xlate`（モード×I/D×8 ページの APR 集合）で仮想アドレスから単一物理 `AddressSpace` へ変換する構成を採っている。FP11・FIS は `softfloat::decfp`、CIS は `decimal` を使用する。
 
 ## 既知の簡略化と未対応範囲
 

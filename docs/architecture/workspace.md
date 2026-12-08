@@ -132,7 +132,7 @@ OS 層          loader → bits, mem
 - **Rust エディション**：2024
 - **MSRV（`rust-version`）**：1.100.0（安定版の機能のみを使用。nightly 機能は使わない）
 - **書式・lint**：`rustfmt` 既定設定、`clippy::all = "warn"`（`task check` で `-D warnings`）、`unsafe_code = "deny"`
-- **モジュール配置**：`crates/` と `guests/` では `mod.rs` を使わず、`foo.rs` と同名の `foo/` ディレクトリ配下にサブモジュールを置く。複数ファイルへ分割した統合テストは `tests/<名前>/main.rs` を入口とし、同ディレクトリ配下に分割する
+- **モジュール配置**：ワークスペース全体（`crates/`・`guests/`・`tools/`）で `mod.rs` を使わず、`foo.rs` と同名の `foo/` ディレクトリ配下にサブモジュールを置く。複数ファイルへ分割した統合テストは `tests/<名前>/main.rs` を入口とし、同ディレクトリ配下に分割する。
 
 ## `unsafe` とエラーの扱い
 
