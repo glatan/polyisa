@@ -34,9 +34,11 @@ pub(crate) fn run_census(root: &Path) -> Result<Vec<PathBuf>, String> {
 
 pub(crate) fn run_report(
     root: &Path,
-    input: Option<&str>,
+    junit_input: Option<&str>,
+    sst_input: Option<&str>,
 ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
-    report::write_report(root, input)
+    let (ledger, hits, warnings) = load_with_covers(root, "x86")?;
+    report::write_report(root, junit_input, sst_input, &ledger, &hits, warnings)
 }
 
 fn load_with_covers(

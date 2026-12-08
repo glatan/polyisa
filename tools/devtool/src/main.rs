@@ -31,7 +31,7 @@ const USAGE: &str = "\
   status [--dump]       docs/status.md を生成する（--dump で詳細を target/status/ へ出力）
   coverage              命令×テスト層の静的カバレッジを target/status/ へ出力する
   specreqs              仕様要件台帳を検査し traceability.md を再生成する
-  specreqs:report [xml] JUnit XML から実行結果レポートの骨格を target/specreqs/ へ出力する
+  specreqs:report [xml] [--sst jsonl] JUnit/SST 実行結果を要件へ連結し target/specreqs/ へ出力する
   specreqs:census       x86map を走査し encoding ごとの decode 有無を出力する
   isagen:dump <isa>     指定 ISA の isagen 生成コードを target/isagen/<isa>/ へ出力する
   test:plan [--filter]  不足ツール・データを報告する（--filter で nextest フィルタ式を出力）
@@ -56,7 +56,7 @@ fn main() {
         "status" => cmd_status(args.next().as_deref()),
         "coverage" => cmd_coverage(),
         "specreqs" => cmd_specreqs(),
-        "specreqs:report" => cmd_specreqs_report(args.next()),
+        "specreqs:report" => cmd_specreqs_report(args.collect()),
         "specreqs:census" => cmd_specreqs_census(),
         "test:plan" => cmd_test_plan(args.next().as_deref()),
         "isagen:dump" => cmd_isagen_dump(args.next()),
@@ -194,9 +194,48 @@ fn cmd_specreqs() -> i32 {
     }
 }
 
-fn cmd_specreqs_report(input: Option<String>) -> i32 {
+fn cmd_specreqs_report(args: Vec<String>) -> i32 {
+    let mut positional = Vec::new();
+    let mut junit = None;
+    let mut sst = None;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--sst" {
+            let Some(path) = iter.next() else {
+                eprintln!("specreqs:report: --sst にはパスが必要");
+                return 2;
+            };
+            sst = Some(path);
+        } else if let Some(path) = arg.strip_prefix("--sst=") {
+            sst = Some(path.to_string());
+        } else if arg == "--junit" {
+            let Some(path) = iter.next() else {
+                eprintln!("specreqs:report: --junit にはパスが必要");
+                return 2;
+            };
+            junit = Some(path);
+        } else if let Some(path) = arg.strip_prefix("--junit=") {
+            junit = Some(path.to_string());
+        } else if arg.starts_with('-') {
+            eprintln!("specreqs:report: 不明な引数 {arg}");
+            return 2;
+        } else {
+            positional.push(arg);
+        }
+    }
+    if positional.len() > 2 {
+        eprintln!("specreqs:report: 位置引数は [xml] [sst.jsonl] まで");
+        return 2;
+    }
+    if junit.is_none() {
+        junit = positional.first().cloned();
+    }
+    if sst.is_none() {
+        sst = positional.get(1).cloned();
+    }
+
     let root = workspace_root();
-    match specreqs::run_report(&root, input.as_deref()) {
+    match specreqs::run_report(&root, junit.as_deref(), sst.as_deref()) {
         Ok((paths, warnings)) => {
             for warning in warnings {
                 eprintln!("specreqs:report: 警告: {warning}");

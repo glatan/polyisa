@@ -107,7 +107,7 @@ fn add_raxrbx_width64() {}
 
 - `cargo run -p polyisa-devtool -- specreqs`: JSONL と Covers 注記を検査し、`traceability.md` を再生成する。
 - `cargo run -p polyisa-devtool -- specreqs:census`: x86map のモデルを CPU モデル×モードで走査し、`target/specreqs/x86/census.jsonl` と未収録差分を出力し、`encodings.jsonl` の `decode` 欄を更新する。
-- `cargo run -p polyisa-devtool -- specreqs:report [junit.xml]`: nextest の JUnit XML を読み、正準テスト ID と状態を `target/specreqs/x86/junit-cases.jsonl` に写す。phase 1 は骨格で、要件への証拠統合は後続段階とする。引数を省略すると `target/nextest/full/junit.xml` を読む。
+- `cargo run -p polyisa-devtool -- specreqs:report [junit.xml] [--sst sst.jsonl]`: nextest の JUnit XML と SST の JSONL を読み、Covers 注記・suite-map 経由で要件へ連結し、セルごとの検証状態と failing-linked を `target/specreqs/x86/` に出力する。引数を省略すると JUnit は `target/nextest/full/junit.xml`、SST は `POLYISA_SST_REPORT`・`target/specreqs/x86/sst-report.jsonl`・`target/sst-report.jsonl` の順に探す。SST は `full=true` の全件実行だけを証拠として受理する。生成物は人向けの `report.md`、機械可読な `report.jsonl`、失敗連結だけの `failing-linked.jsonl`、JUnit 正規化結果の `junit-cases.jsonl` である。
 - `cargo run -p polyisa-devtool -- check`: 上記に加え、`traceability.md` が再生成結果と一致するかを検査する。
 
 現在の census は x86map に現れる項目をモデル宣言の機能閉包で評価する静的な近似であり、生成デコーダの個別バイト列受理をそのまま実行したものではない。特に接頭辞の相互作用は encoding key の判別子として出力し、適用ケースごとの decode 有無は `when` 述語と表への到達条件から計算する。
