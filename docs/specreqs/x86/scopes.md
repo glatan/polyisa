@@ -245,7 +245,14 @@ F7h /3 である。発見と処置は次のとおり。
 
 作業指示どおり Vol.1（apm_24592_r325.pdf）ではなく GP 命令の正本である Vol.3 Rev 3.39 を使った。確認箇所は Intel が Vol.2B の RCL/RCR/ROL/ROR（4-533〜4-537）、SAL/SAR/SHL/SHR（4-603〜4-607）、SHLD（4-640〜4-642）、SHRD（4-643〜4-645）、Vol.2D の Table A-2（A-7）・Table A-3（A-11/A-12）・Table A-6（A-18）。AMD が v3 の RCL（302/303）・RCR（304/305）・ROL（318/319）・ROR（320/321）・SAL/SHL（325/326）・SAR（328/329）・SHR（344/345）・SHLD（340/341）・SHRD（346/347）、Table A-1（528）・Table A-3（531/532）・Table A-4（533/534）・Table A-6（536/537）である。テキスト抽出は pymupdf で行い、Intel Table A-2/A-3/A-6、AMD Table A-1/A-3/A-4/A-6 はページ画像として直接読んだ。AMD の one-byte map と secondary map が low nibble 0-7h/8-Fh で分割されることを確認し、C0-D3 は Table A-1、SHLD は Table A-3、SHRD は Table A-4 にあることを個別に確かめた。
 
-両社の記述の食い違いが 1 件ある。group2 の reg=110 について、Intel Table A-6（A-18、画像確認）は空欄だが、AMD Table A-6（537、画像確認）は SHL/SAL を載せ、注 5 で「tools が一般に対応しない冗長エンコーディング」とする。§15.5 に従い実装で裁かず、/6 は要件化を保留して調査項目とする。SILENT の記録を持つ要件はない。SHLD/SHRD で count が被演算子幅を超える場合は両社とも結果・フラグが undefined とするため、mandatory 要件は count<=width の入力域に限定し、undefined 挙動は適合要件にしていない。
+両社の記述の食い違いが 1 件ある。group2 の reg=110 について、Intel Table A-6（A-18、画像確認）は空欄だが、AMD Table A-6（537、画像確認）は SHL/SAL を載せ、注 5 で「tools が一般に対応しない冗長エンコーディング」とする。§15.5 に従い実装で裁かず、/6 は要件化を保留して調査項目とする。SHLD/SHRD で count が被演算子幅を超える場合は両社とも結果・フラグが undefined とするため、mandatory 要件は count<=width の入力域に限定し、undefined 挙動は適合要件にしていない。
+
+silent の記録を持つ要件は 4 件ある（2026-12-09 のレビュー修正で格下げ）。確認手順は末尾の保守記録を参照。
+
+- REQ-X86-0149（SHL/SAL のフラグ）: AMD は CF が最後に追い出されたビットを保持すると一般に述べるが、count が被演算子幅以上のとき CF が undefined だという Intel 側の但し書きに対応する記述を持たない。
+- REQ-X86-0150（SHR のフラグ）: 同様。
+- REQ-X86-0156（SHLD のフラグ）: AMD は count 1 で符号が変わる場合に OF=1 とするが、符号が変わらない場合に OF をクリアするとは明示しない。
+- REQ-X86-0157（SHRD のフラグ）: 同様。
 
 - チェックリスト: 非 encoding 領域の確認。
 
@@ -270,3 +277,14 @@ F7h /3 である。発見と処置は次のとおり。
 
 - scope:m1-alu-logic の REQ-X86-0094/0095 は、レビュー指摘どおり given の「AND 結果 r」をそれぞれ「OR 結果 r」「XOR 結果 r」に修正した。then 句と出典は変わらない。
 - REQ-X86-0099 は group3（F6/F7）/1 TEST の AMD/Intel 食い違いを要件化するか検討した際の保留候補に充当され、結論が保留となったため欠番となった。append-only 規律に従い再利用しない。
+
+### scope:m1-shift-rotate のレビュー指摘修正（2026-12-09）
+
+`.local/review-m1s2.md` の指摘 6 件（high 1・medium 2・low 3）について、指摘を鵜呑みにせず仕様本文を開いて再確認し、次のとおり修正した。テキスト抽出は pymupdf で行い、pdf-page は PDF 先頭を 0 とするインデックスで、各ページのヘッダ/フッタの印刷ページ番号と突き合わせた。
+
+- F1（REQ-X86-0144/0145）: Intel Vol.2B print 4-535（pdf 1823）の operation 式は、8 ビットで `(COUNT AND 1FH) MOD 9`、16 ビットで `MOD 17` と剰余を明示する。台帳の「割った回数」は商と読める誤りだったため、「割った余りを回転数とし」に修正した。REQ-X86-0137 の「環長による正規化」も「剰余正規化」と明確化した。c が環長の倍数のとき剰余 0 で回転列は空になり CF は元の値を保つが、正規化前の回転列で読んでも同じ値に収束するため、REQ-X86-0154/0155 の CF 要件とは矛盾しないことを確認した。
+- F2（REQ-X86-0148/0152/0153/0154/0155）: 実物では pdf 1823 が print 4-535（OF 定義の散文と RCL operation）、pdf 1824 が print 4-536（RCR/ROL/ROR operation）、pdf 1825 が print 4-537（Flags Affected）であり、従来の `page: 4-535, pdf-page: 1825` は印刷ページと PDF ページを組み違えたハイブリッドだった。要件ごとに内容のある頁へ分けた。REQ-X86-0148 は Flags Affected の print 4-537/pdf 1825、REQ-X86-0152/0153（ROL/ROR）は operation の print 4-536/pdf 1824 と Flags Affected、REQ-X86-0154（RCL）は operation の print 4-535/pdf 1823 と Flags Affected、REQ-X86-0155（RCR）は OF 定義散文の print 4-535/pdf 1823・RCR operation の print 4-536/pdf 1824・Flags Affected の 3 件とした。なお RCR operation 擬似コードの OF 式は散文（上位 2 ビットの XOR）と食い違って見えるが、要件は散文側を採用しており、本修正では扱わない。
+- F3（REQ-X86-0137/0144/0145）: 剰余式は print 4-534（pdf 1822）にはなく print 4-535（pdf 1823）にあることを確認し、print 4-535/pdf 1823 を併記した。print 4-534 はカウントマスクと回転構造の記述を持つので残した。
+- F4（REQ-X86-0149/0150）: AMD Vol.3 Rev 3.39 の SAL/SHL（print 325/326、pdf 362/363）と SHR（print 344/345、pdf 381/382）を開き、さらに PDF 全文を `greater than or equal`・`greater than the operand size`・`last bit shifted`・`undefined for` で検索した。count が被演算子幅以上のとき CF が undefined だという記述は SAL/SHL/SHR 項に存在しない（同種の記述は SHLD/SHRD 項の「結果が undefined」のみで、CF への言及ではない）。Appendix F Table F-1（print 687、pdf 721）は SHL/SAL count・SHR count の CF を Mod（結果に応じて変更）とし、少なくとも count 全般で undefined とはしていないが、c>=w の境界についての明示でもない。Appendix B の shift/rotate count 規則（print 587、pdf 622）にも該当記述はない。よって AMD は silent に格下げした。実機で CF がどうなるかは本文だけでは判然としないため、実機観測の調査項目とする。
+- F5（REQ-X86-0156/0157）: AMD SHLD（print 340/341、pdf 377/378）と SHRD（print 346/347、pdf 383/384）を再確認した。count 1 で符号が変わる場合に OF=1、count>1 で undefined とはあるが、符号が変わらない場合に OF をクリアする記述はない（Intel print 4-641/pdf 1929・print 4-644/pdf 1932 には明示がある）。よって AMD は silent に格下げした。実機観測の調査項目とする。
+- F6（REQ-X86-0200/0202）: 両社の命令項で imm8 が第 3 被演算子（`0F A4 /r ib`・`0F AC /r ib`）であることを確認し、C0/C1 即値形と同じく「ModRM/SIB/変位の後の imm8 をカウントとして消費する」旨を追記した。
