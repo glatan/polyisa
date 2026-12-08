@@ -353,6 +353,7 @@ dependencies = [
  "polyisa-mem",
  "polyisa-os-linux",
  "polyisa-sem",
+ "polyisa-testkit",
  "polyisa-timing",
 ]
 

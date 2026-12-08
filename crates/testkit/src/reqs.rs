@@ -100,6 +100,10 @@ pub const TEST_REQUIREMENTS: &[TestBinary] = &[
         needs: &[Req::Data(".testdata/sst-80286")],
     },
     TestBinary {
+        binary: "heavy_conformance_sst80386",
+        needs: &[Req::Data(".testdata/sst-80386")],
+    },
+    TestBinary {
         binary: "heavy_conformance_testfloat",
         needs: &[Req::Data(".testdata/testfloat")],
     },
@@ -129,6 +133,18 @@ pub const TEST_REQUIREMENTS: &[TestBinary] = &[
     },
     TestBinary {
         binary: "heavy_diff_sde_avx10",
+        needs: &[Req::Tool("sde64"), Req::Tool("clang")],
+    },
+    TestBinary {
+        binary: "heavy_diff_sde_sse",
+        needs: &[Req::Tool("sde64"), Req::Tool("clang")],
+    },
+    TestBinary {
+        binary: "heavy_diff_sde_apx",
+        needs: &[Req::Tool("sde64"), Req::Tool("clang")],
+    },
+    TestBinary {
+        binary: "heavy_diff_sde_apx_neg",
         needs: &[Req::Tool("sde64"), Req::Tool("clang")],
     },
     TestBinary {
