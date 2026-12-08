@@ -8,6 +8,7 @@ use polyisa_guest_x86::sem::Gpr;
 use polyisa_mem::{Perms, VirtAddr};
 use polyisa_sem::Backend as _;
 
+// Covers: REQ-X86-0208 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_div_exit_quotient() {
     // F7 F1 の fetch と div ディスパッチを run 経由で検証する。
@@ -37,6 +38,7 @@ fn run_div_exit_quotient() {
     assert_eq!(out, Outcome::Exit(3));
 }
 
+// Covers: REQ-X86-0205 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_imul_rm64() {
     // run 経由で 48 F7 EF (IMUL RDI) を回す。ls -l 0x4a479e 対応。
@@ -71,6 +73,8 @@ fn run_imul_rm64() {
     .unwrap();
 }
 
+// Covers: REQ-X86-0207 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0214 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_imul_r64_imm_sib() {
     // 48 69 0C 24 40 42 0F 00 = imulq $0xf4240, (%rsp), %rcx。2*1000000=2000000。
@@ -101,6 +105,7 @@ fn run_imul_r64_imm_sib() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 0);
 }
 
+// Covers: REQ-X86-0208 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_div_dl() {
     // F6 F2 = div dl。AX=0x107、DL=5 なら商 0x34、剰余 3。上位とフラグと DL は残る。lzcat 0x48b6ef。
@@ -125,6 +130,7 @@ fn run_div_dl() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 1);
 }
 
+// Covers: REQ-X86-0207 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_imul_eax_rip_imm32() {
     // 69 05 F6 0F 00 00 05 00 00 00 = imul eax, [rip+0xff6], 5。3*5=15。上位は消える。nslookup 0x42bb05。
@@ -301,6 +307,7 @@ fn run_imul_r32_imm_mem8() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 0);
 }
 
+// Covers: REQ-X86-0207 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_imul_r64_imm_sibd() {
     // 48 69 44 24 08 01 00 01 00 = imulq $0x10001, 0x8(%rsp), %rax。3*0x10001=0x30003。
@@ -356,6 +363,7 @@ fn run_imul_r64_imm8_rip() {
     assert_eq!(out, Outcome::Exit(0x70));
 }
 
+// Covers: REQ-X86-0210 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_cdqe_sign_extend() {
     // run 経由で REX.W 98 (CDQE) を回す。
@@ -380,6 +388,7 @@ fn run_cdqe_sign_extend() {
     assert_eq!(v, 0xFFFF_FFFF_8000_0000);
 }
 
+// Covers: REQ-X86-0211 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_cdq_sign_extend() {
     // run 経由で 99 (CDQ) を回す。od 0x5acde6 対応。
@@ -403,6 +412,7 @@ fn run_cdq_sign_extend() {
     assert_eq!(env.backend.get(Gpr(2).state()), 0xFFFF_FFFF);
 }
 
+// Covers: REQ-X86-0211 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_cqo_sign_extend() {
     // run 経由で REX.W 99 (CQO) を回す。
@@ -430,6 +440,7 @@ fn run_cqo_sign_extend() {
     assert_eq!(v, 0xFFFF_FFFF_FFFF_FFFF);
 }
 
+// Covers: REQ-X86-0208 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_div_rm32_mem8_quotient_remainder() {
     // DIV EAX,[RDI+4] (F7 77 04) を32ビットで回す。
@@ -508,6 +519,7 @@ fn run_div_rm32_sibd_quotient_remainder() {
     assert_eq!(env.backend.get(Gpr(2).state()), 2);
 }
 
+// Covers: REQ-X86-0206 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_imul_r_sibd() {
     // run 経由で 41 0F AF 6C 24 14 (IMUL EBP,[R12+0x14]) を回す。hexdump 0x5c8ca2 対応。
@@ -538,6 +550,8 @@ fn run_imul_r_sibd() {
     assert_eq!(out, Outcome::Exit(42));
 }
 
+// Covers: REQ-X86-0206 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0207 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_imul_three_and_two() {
     // 69: imul eax,ebx,7 → 35。6B: imul eax,ebx,3 → 15。0F AF: eax*=ebx → 75。
@@ -554,6 +568,8 @@ fn run_imul_three_and_two() {
     assert_eq!(out, Outcome::Exit(75));
 }
 
+// Covers: REQ-X86-0204 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0212 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_mul_cl_r8() {
     // F6 E1 = mul cl。AL=20*CL=30 -> AX=600。上位非零で CF=OF=1。
@@ -581,6 +597,8 @@ fn run_mul_cl_r8() {
     );
 }
 
+// Covers: REQ-X86-0205 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0213 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_imul_cl_r8() {
     // F6 E9 = imul cl。AL=-2 * CL=3 -> AX=-6=0xFFFA。上位は符号拡張で CF=OF=0。
@@ -607,6 +625,8 @@ fn run_imul_cl_r8() {
     );
 }
 
+// Covers: REQ-X86-0204 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0212 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_mul_ecx_map() {
     // F7 E1 = mul ecx。0x10000*0x10000 -> EDX=1,EAX=0、CF=OF=1。
@@ -634,6 +654,8 @@ fn run_mul_ecx_map() {
     );
 }
 
+// Covers: REQ-X86-0204 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0212 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_mul_rcx_map() {
     // 48 F7 E1 = mul rcx。2^32*2^32 -> RDX=1,RAX=0、CF=OF=1。
@@ -661,6 +683,8 @@ fn run_mul_rcx_map() {
     );
 }
 
+// Covers: REQ-X86-0205 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0213 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_imul_rcx_neg() {
     // 48 F7 E9 = imul rcx。RAX=-2*3=-6。上位=全1 は符号拡張一致で CF=OF=0。
@@ -698,6 +722,7 @@ fn run_imul_rcx_neg() {
     );
 }
 
+// Covers: REQ-X86-0208 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_div_cl_map() {
     // F6 F1 = div cl。AX=17/5 -> AL=3, AH=2。
@@ -720,6 +745,7 @@ fn run_div_cl_map() {
     assert_eq!(env.backend.get(Gpr(0).state()) & 0xFFFF, 0x0203);
 }
 
+// Covers: REQ-X86-0218 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_div_cl_zero() {
     // F6 F1 で CL=0 は #DE。現段階では例外退出＝Unimplemented。
@@ -747,6 +773,7 @@ fn run_div_cl_zero() {
     );
 }
 
+// Covers: REQ-X86-0209 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_idiv_ecx_neg() {
     // F7 F9 = idiv ecx。EDX:EAX=-17 / 5 -> EAX=-3, EDX=-2。
@@ -771,6 +798,7 @@ fn run_idiv_ecx_neg() {
     assert_eq!(env.backend.get(Gpr(2).state()), 0xFFFF_FFFE);
 }
 
+// Covers: REQ-X86-0219 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:32
 #[test]
 fn run_idiv_ecx_overflow() {
     // F7 F9 で INT_MIN / -1 は商あふれ #DE。
@@ -796,5 +824,107 @@ fn run_idiv_ecx_overflow() {
             pc: 0x1000,
             word: 0xF9F7
         }
+    );
+}
+
+// Covers: REQ-X86-0218 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0220 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_div_zero_leaves_dividend_unwritten() {
+    // F7 F1 で ECX=0 は #DE。商・剰余は書かれず EAX/EDX は実行前の値を保つ。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.step(|b| {
+        polyisa_guest_x86::sem::write64(b, Gpr(0), 0x1111_2222);
+        polyisa_guest_x86::sem::write64(b, Gpr(1), 0);
+        polyisa_guest_x86::sem::write64(b, Gpr(2), 0x3333_4444);
+        Ok(())
+    })
+    .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xF7, 0xF1])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(
+        out,
+        Outcome::Unimplemented {
+            pc: 0x1000,
+            word: 0xF1F7
+        }
+    );
+    assert_eq!(env.backend.get(Gpr(0).state()), 0x1111_2222);
+    assert_eq!(env.backend.get(Gpr(2).state()), 0x3333_4444);
+}
+
+// Covers: REQ-X86-0219 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0220 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+#[test]
+fn run_idiv64_overflow_leaves_dividend_unwritten() {
+    // 48 F7 F9 で RDX:RAX=INT64_MIN / -1 は商あふれ #DE。RAX/RDX は実行前の値を保つ。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.step(|b| {
+        polyisa_guest_x86::sem::write64(b, Gpr(0), 0x8000_0000_0000_0000);
+        polyisa_guest_x86::sem::write64(b, Gpr(1), 0xFFFF_FFFF_FFFF_FFFF);
+        polyisa_guest_x86::sem::write64(b, Gpr(2), 0xFFFF_FFFF_FFFF_FFFF);
+        Ok(())
+    })
+    .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x48, 0xF7, 0xF9])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(
+        out,
+        Outcome::Unimplemented {
+            pc: 0x1000,
+            word: 0xF9F748
+        }
+    );
+    env.step(|b| {
+        assert_eq!(
+            polyisa_guest_x86::sem::read64(b, Gpr(0)),
+            0x8000_0000_0000_0000
+        );
+        assert_eq!(
+            polyisa_guest_x86::sem::read64(b, Gpr(2)),
+            0xFFFF_FFFF_FFFF_FFFF
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+// Covers: REQ-X86-0216 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0217 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_cwde_cdq_preserve_flags() {
+    // 98/99 はどのフラグも変えない。CF/OF/SF/ZF/AF/PF を立てた状態で実行し、
+    // 両命令の後で全ビットが残ることを確かめる。Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(Gpr(0).state(), 0xFFFF_FFFF);
+    env.backend
+        .set(polyisa_guest_x86::sem::eflags_ref(), 0x8D5u32);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x98, 0x99])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 2, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 0x8D5,
+        0x8D5,
+        "CF/OF/SF/ZF/AF/PF は保存される"
     );
 }

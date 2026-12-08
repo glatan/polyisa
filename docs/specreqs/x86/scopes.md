@@ -273,6 +273,44 @@ silent の記録を持つ要件は 4 件ある（2026-12-09 のレビュー修�
 - Intel Table A-3 は low nibble 0-7h と 8-Fh で頁が分かれ、SHLD は A-11、SHRD は A-12。AMD も SHLD が print 532、SHRD が print 534 の続き頁にある。初稿のページ付けで混ぜないよう loc を個別に固定した。
 - RCL/RCR は 8/16 ビット幅でマスク後カウントを環長 9/17 で正規化する。32/64 ではマスク後の上限が幅+1 未満なので同じ式で表せることを Intel operation で確認し、AMD の環回転記述と矛盾しないと判断した。
 
+## scope:m1-muldiv
+
+- 宣言: x86-64 ユーザーモードの MUL・IMUL・DIV・IDIV と符号拡張命令 CBW/CWDE/CDQE・CWD/CDQ/CQO の legacy forms。対象は group3（F6/F7）の /4・/5・/6・/7 の 8 形式、0F AF（IMUL Gv,Ev）、6B（IMUL Gv,Ev,Ib）・69（IMUL Gv,Ev,Iz）、98・99 の計 13 形式で、幅は group3 が 8/16/32/64、0F AF・6B・69 が 16/32/64、98/99 が 16/32/64。LOCK・メモリアクセス例外・特権遷移は対象外とする。抽出日は 2026-12-09。
+
+- 資料: 両社併記の確認には次を使った。
+
+- Intel: `.refs/x86/sdm-combined-093.pdf`（v093、5,364 頁）。
+  SHA-256 `a4a62e6a7ba11a76c7753a195b825087306812aac39b930973f9168ee599f321`。
+  Intel のアーキテクチャ確認に当たる。
+- AMD: `.refs/x86/apm_v3_r339.pdf`（Vol.3 Rev 3.39、725 頁）。
+  SHA-256 `b598514b19f204d973040d9867a7ffc48c949009a8b3dc86b20c9188e721ee45`。
+  AMD のアーキテクチャ確認に当たる。
+
+作業指示どおり Vol.2（apm_24593_r346.pdf）は System Programming 巻なので使わず、GP 命令の正本である Vol.3 Rev 3.39 を使った。確認箇所は Intel が Vol.2A の CBW/CWDE/CDQE（3-138）・CWD/CDQ/CQO（3-257）・DIV（3-264〜3-266）・IDIV（3-448〜3-450）・IMUL（3-451〜3-453）、Vol.2B の MUL（4-140/4-141）、Vol.2D の Table A-2（A-8）・Table A-3（A-12）・Table A-6（A-18）。AMD が v3 の CBW/CWDE/CDQE（146）・CWD/CDQ/CQO（147）・DIV（180/181）・IDIV（184/185）・IMUL（186/187）・MUL（264）、Table A-2（529）・Table A-4（534）・Table A-6（537）である。テキスト抽出は pymupdf で行い、Intel Table A-2 の A-8・Table A-3 の A-12・Table A-6、AMD Table A-2・Table A-4・Table A-6 と、AMD の MUL/IMUL/DIV の rFLAGS 表はページ画像として直接読んだ。両社とも one-byte マップが low nibble 0-7h/8-Fh でページ分割されることを確認し、6B/69/98/99 は low nibble 8-B なので Intel A-8・AMD 529 に、0F AF は secondary map の 8-Fh 頁（Intel A-12・AMD 534）にあることを個別に確かめた。AMD Appendix F Table F-1（print 686、pdf 720）は DIV/IDIV 全 U・IMUL CF/OF=Mod の裏付けとして参照したが、要件の loc は命令項に限った。
+
+両社の記述に観測可能な食い違いは見つからなかった。表現の差が 2 件ある。第一に、あふれ時に立たないフラグについて Intel は DIV/IDIV の両方で CF と述べるが、AMD の IDIV 項は OF と述べる。DIV/IDIV は全フラグが undefined なので観測可能な差を生まず、食い違いではなく表現の揺れとしてここに記録する。第二に、AMD の IMUL 項の CF/OF 規則は「double-width の結果が half-width の destination に表現できないときセット」と一項/二項/三項を区別せずに述べる。一項形の destination は倍幅なので文言どおりでは適用できないが、結果の整数値が一つ分の幅に収まるかという読みでは Intel の基準（一項形は上位半分の有意ビット、二項/三項形は切り詰めで失われる値）と一致するため、この読みで positive とした。厳密には AMD の文言は一項形を明示しないので、異なる読みがあり得ることはここに記録する。
+
+silent の記録を持つ要件は 1 件ある。REQ-X86-0220（#DE 時に商・剰余を書かない）は、Intel の operation 擬似コードが #DE 分岐と書き込みの ELSE 分岐を分ける形で明示するが、AMD は除算のフォールト時に結果レジスタを書かないという記述を DIV/IDIV 項に持たない。確認手順は DIV/IDIV 項（print 180/181・184/185）の全文と、PDF 全文の `not written`・`unchanged`・`fault` の検索で、該当記述が見つからなかったため silent とした。
+
+- チェックリスト: 非 encoding 領域の確認。
+
+- LOCK の適用可否: 対象外宣言どおり要件化しない。Intel の MUL/DIV/IDIV/CBW/CWD 項と AMD の各項には LOCK 使用時 #UD の記述があるが（AMD の CBW/CWD 項は Exceptions: None）、LOCK 全体がスコープ外なので行を作らない。なお Intel MUL 項の 64-Bit Mode Exceptions には #UD の行がなく protected/real 系にだけある点は表の揺れとして記録する。
+- メモリアクセス例外（#GP/#PF/#SS/#AC）: 対象外。
+- CPUID 列挙・feature-gate: これらの形式は全モデルで存在し、ゲートはない。二項/三項 IMUL と group2 同様に 80186 以降の歴代互換の記述はあるが、64 ビットモードの適用条件を変えない。CDQE/CQO は 64 ビットモードでのみ意味を持つことを両社の命令項で確認した。
+- 割り込み・特権遷移: 対象外。#DE はユーザーモードでも観測可能なアーキテクチャ上の例外であり要件化した。
+- タイミング: 抽出対象外の方針どおり行を作らない。
+- group3 /1: scope:m1-alu-logic で記録した AMD/Intel の表の食い違い（AMD は /0-/1 合并セルに TEST、Intel は /1 空欄）はこのスライスの /4-/7 には関係しない。/4-/7 は両社の表で一致することを画像で確認した。
+- 二項/三項 IMUL の符号なし利用: Intel は下半分が符号なしでも同じになるため二項/三項形は符号なしにも使えるが CF/OF では上位半分の非零を判定できないと述べる。利用上の注記であって観測可能な遷移要件ではないため行を作らない。
+- 0F AF に 8 ビット形がないこと、6B/69 の imm 幅（ib/iw/id と REX.W 時の符号拡張）は両社の命令項と opcode 表で確認した。iz 形の imm32 符号拡張は直交要件 REQ-X86-0053 が再利用できる。
+
+- 監査: 実装側センサス（`target/specreqs/x86/census.jsonl`）との突合では、転記した 13 形式のうち group3（F6/F7）の 8 形式と 98/99 は x86map で decode=present、0F AF・6B・69 の 3 形式は 80186 系のモデル条件（x86map の `i186` 指定）により decode=conditional となった。conditional は 64 ビットモードで常に利用可能というスコープの適用条件と矛盾しない（80186 以降の全モデルで存在）。encodings にあって ISADL にない形式はない。inverse-diff 側では F6/F7 /1（AMD/Intel 食い違いの保留位置）と APX の ctestscc 系が unmatched lead として残るが、いずれもこのスコープの分母外である。implementation status は既定 map 経路を対象に判定した。map 経路の MUL/IMUL/DIV/IDIV の意味論は 8088/286/386 の実機採取に合わせた近似を含むが、これらは仕様上 undefined またはモデル固有の領域であり、64 ビットモードの mandatory 要件の範囲では仕様どおりである。
+
+- レビュー: 抽出時レビューとして operation/flag/exception の全 17 件（100%。REQ-X86-0204〜0220）を両社の本文で確認した。decode-form は 13 形式すべてを両社の opcode 表で照合し、F6 /4・F7 /6・0F AF・6B・98 の 5 件（38.5%）はページ画像で掲載位置を再確認した。重点確認は商/剰余の向き（商が AL/AX/EAX/RAX、剰余が AH/DX/EDX/RDX）、暗黙被演算子の構造（8 ビットは AX が被除数）、一項 IMUL と二項/三項 IMUL の CF/OF 規則の差、DIV/IDIV の全フラグ undefined、#DE の二条件、AMD の low nibble 分割と rFLAGS 表の列対応である。発見と処置は次のとおり。
+
+- Intel DIV/IDIV 項の「remainder is always less than the divisor in magnitude」と 0 への切り詰めから、IDIV の剰余の符号は被除数に従う。AMD は剰余の符号が被除数と同じと明示する。剰余と商の対応を逆に書かないことを AMD の表（DIV print 180、IDIV print 184）で再確認した。
+- AMD IMUL 項は CF/OF=Mod・SF/ZF/AF/PF=U を rFLAGS 表で示す（print 187、画像確認）。MUL も同じ配置（print 264、画像確認）。DIV/IDIV は 6 フラグすべて U（print 181、画像確認）。
+- Intel の IMUL operation 擬似コードでは CF/OF の判定が SignExtend(切り詰め結果) と全幅積の比較であり、一項形では「上位半分の有意ビット」と同じ条件になることを確認した。二項/三項形は切り詰めで失われる値の有無になる。
+
 ### 既存スコープの保守記録（2026-12-09）
 
 - scope:m1-alu-logic の REQ-X86-0094/0095 は、レビュー指摘どおり given の「AND 結果 r」をそれぞれ「OR 結果 r」「XOR 結果 r」に修正した。then 句と出典は変わらない。
