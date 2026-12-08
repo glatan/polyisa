@@ -1268,3 +1268,103 @@ fn run64_cmpccxadd_width() {
         0x1234_5678_9abc_def0
     );
 }
+
+// Covers: REQ-X86-0144 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0154 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_rcl_rm32_by1_through_cf() {
+    // D1 D0 = rcl eax,1。eax=0x80000000、CF=0 -> eax=0、CF=1。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(Gpr(0).state(), 0x8000_0000u32);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xD1, 0xD0])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(env.backend.get(Gpr(0).state()), 0);
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 1);
+}
+
+// Covers: REQ-X86-0145 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0155 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_rcr_rm32_by1_through_cf() {
+    // D1 D8 = rcr eax,1。eax=1、CF=0 -> eax=0、CF=1。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(Gpr(0).state(), 1);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xD1, 0xD8])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(env.backend.get(Gpr(0).state()), 0);
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 1);
+}
+
+// Covers: REQ-X86-0151 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_sar_rm32_by1_flags() {
+    // D1 F8 = sar eax,1。0x80000000 -> 0xC0000000、CF=0、OF=0、SF=PF=1。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(Gpr(0).state(), 0x8000_0000u32);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x800);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xD1, 0xF8])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(env.backend.get(Gpr(0).state()), 0xC000_0000u32);
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 0x8C5,
+        0x84
+    );
+}
+
+// Covers: REQ-X86-0156 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0157 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_shxd_one_bit_flags_sign_change() {
+    // SHLD eax,ebx,1: 0x40000000 -> 0x80000000、CF=0、OF=1。
+    // SHRD eax,ebx,1: 1 -> 0x80000000、CF=1、OF=1。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    for (op, input, source, value, flags) in [
+        (0xA4u8, 0x4000_0000u32, 0u32, 0x8000_0000u32, 0x800u32),
+        (0xACu8, 1u32, 1u32, 0x8000_0000u32, 0x801u32),
+    ] {
+        let mut env = bare_x86_env();
+        let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+        env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+        env.backend.set(Gpr(0).state(), input);
+        env.backend.set(Gpr(3).state(), source);
+        env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0);
+        env.backend
+            .mem
+            .write(VirtAddr(0x1000), &[0x0F, op, 0xD8, 0x01])
+            .unwrap();
+        let mut sys = X64Exit;
+        let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+        assert_eq!(out, Outcome::StepLimit { pc: 0x1004 });
+        assert_eq!(env.backend.get(Gpr(0).state()), value);
+        assert_eq!(
+            env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 0x801,
+            flags
+        );
+    }
+}

@@ -229,3 +229,44 @@ F7h /3 である。発見と処置は次のとおり。
   RFLAGS に影響しない」とあり、NOT 命令項の「rFLAGS Affected: None」と併せて
   positive 確認とした。Intel 側も命令項の「Flags Affected: None」と Vol.1
   Appendix A の空欄で一致する。
+
+## scope:m1-shift-rotate
+
+- 宣言: x86-64 ユーザーモードの SHL/SAL・SHR・SAR・ROL・ROR・RCL・RCR・SHLD・SHRD legacy forms。対象は group2（C0/C1/D0/D1/D2/D3）の /0・/1・/2・/3・/4・/5・/7 の 42 形式と、0F A4/A5/AC/AD の 4 形式で、幅は group2 が 8/16/32/64、SHLD/SHRD が 16/32/64。LOCK・メモリアクセス例外・特権遷移は対象外とする。抽出日は 2026-12-09。
+
+- 資料: 両社併記の確認には次を使った。
+
+- Intel: `.refs/x86/sdm-combined-093.pdf`（v093、5,364 頁）。
+  SHA-256 `a4a62e6a7ba11a76c7753a195b825087306812aac39b930973f9168ee599f321`。
+  Intel のアーキテクチャ確認に当たる。
+- AMD: `.refs/x86/apm_v3_r339.pdf`（Vol.3 Rev 3.39、725 頁）。
+  SHA-256 `b598514b19f204d973040d9867a7ffc48c949009a8b3dc86b20c9188e721ee45`。
+  AMD のアーキテクチャ確認に当たる。
+
+作業指示どおり Vol.1（apm_24592_r325.pdf）ではなく GP 命令の正本である Vol.3 Rev 3.39 を使った。確認箇所は Intel が Vol.2B の RCL/RCR/ROL/ROR（4-533〜4-537）、SAL/SAR/SHL/SHR（4-603〜4-607）、SHLD（4-640〜4-642）、SHRD（4-643〜4-645）、Vol.2D の Table A-2（A-7）・Table A-3（A-11/A-12）・Table A-6（A-18）。AMD が v3 の RCL（302/303）・RCR（304/305）・ROL（318/319）・ROR（320/321）・SAL/SHL（325/326）・SAR（328/329）・SHR（344/345）・SHLD（340/341）・SHRD（346/347）、Table A-1（528）・Table A-3（531/532）・Table A-4（533/534）・Table A-6（536/537）である。テキスト抽出は pymupdf で行い、Intel Table A-2/A-3/A-6、AMD Table A-1/A-3/A-4/A-6 はページ画像として直接読んだ。AMD の one-byte map と secondary map が low nibble 0-7h/8-Fh で分割されることを確認し、C0-D3 は Table A-1、SHLD は Table A-3、SHRD は Table A-4 にあることを個別に確かめた。
+
+両社の記述の食い違いが 1 件ある。group2 の reg=110 について、Intel Table A-6（A-18、画像確認）は空欄だが、AMD Table A-6（537、画像確認）は SHL/SAL を載せ、注 5 で「tools が一般に対応しない冗長エンコーディング」とする。§15.5 に従い実装で裁かず、/6 は要件化を保留して調査項目とする。SILENT の記録を持つ要件はない。SHLD/SHRD で count が被演算子幅を超える場合は両社とも結果・フラグが undefined とするため、mandatory 要件は count<=width の入力域に限定し、undefined 挙動は適合要件にしていない。
+
+- チェックリスト: 非 encoding 領域の確認。
+
+- LOCK の適用可否: 対象外宣言どおり要件化しない。LOCK 使用時 #UD の記述は命令項にあるが、LOCK 全体がスコープ外なので行を作らない。
+- メモリアクセス例外（#GP/#PF/#SS/#AC）: 対象外。
+- CPUID 列挙・feature-gate: x86-64 ユーザーモードのこれらの形式は全モデルで存在し、ゲートはない。C0/C1 の即値形が 80186 以降であることは歴代互換の記述だが、64 ビットモードの適用条件を変えない。
+- 割り込み・特権遷移: 対象外。
+- タイミング: 抽出対象外の方針どおり行を作らない。
+- SAL/SHL: 両社とも D0-D3/C0/C1 の /4 を同一 opcode の別名とする。/6 は上記の食い違いにより保留。
+- カウント 0: group2 と SHLD/SHRD のいずれもフラグ無変更であることを両社の命令項で確認した。
+- OF: シフト・回転とも 1 ビット操作でのみ定義される。SHR は元の最上位ビット、SAR は 0、SHL/SAL と左回転は結果最上位と CF の XOR、右回転は結果上位 2 ビットの XOR、SHLD/SHRD は符号変化であることを確認した。
+
+- 監査: 実装側センサス（`target/specreqs/x86/census.jsonl`）との突合では、転記した 46 形式のうち D0-D3 系は decode=present、C0/C1 と 0F A4/A5/AC/AD はモデル・モード全域では conditional となった。conditional は i8088 系など x86-64 適用外ケースを含む全モデル集計によるもので、x86-64 ケースでは decode がある。encodings にあって ISADL にない形式はない。inverse-diff 側では group2 /6 が x86map に shl としてあるが、上記の食い違い調査項目であり、このスコープの分母には入れていない。implementation status は既定 map 経路を対象に判定した。legacy sem の SAR r/m32 imm8 は count=1 の OF を SHR 式で扱う簡略化が残るが、診断用 fallback であり既定経路の status には使わない。
+
+- レビュー: 抽出時レビューとして operation/flag の全 21 件（100%。REQ-X86-0137〜0157）を両社の本文で確認した。decode-form は 46 形式すべてを opcode 表で照合し、少なくとも C0 /4・D1 /0・D3 /7・0F A4・0F AD の 5 件（10.9%）はページ画像で掲載位置を再確認した。重点確認は count mask、count 0、SAR/SHR の OF 差、RCL/RCR の CF 経由、SHLD/SHRD の二入力構造、SAL=SHL、AMD low nibble 分割である。発見と処置は次のとおり。
+
+- AMD Table A-6 は /6 にも SHL/SAL を置くが Intel は空欄。要件化せず調査項目とした。
+- Intel Table A-3 は low nibble 0-7h と 8-Fh で頁が分かれ、SHLD は A-11、SHRD は A-12。AMD も SHLD が print 532、SHRD が print 534 の続き頁にある。初稿のページ付けで混ぜないよう loc を個別に固定した。
+- RCL/RCR は 8/16 ビット幅でマスク後カウントを環長 9/17 で正規化する。32/64 ではマスク後の上限が幅+1 未満なので同じ式で表せることを Intel operation で確認し、AMD の環回転記述と矛盾しないと判断した。
+
+### 既存スコープの保守記録（2026-12-09）
+
+- scope:m1-alu-logic の REQ-X86-0094/0095 は、レビュー指摘どおり given の「AND 結果 r」をそれぞれ「OR 結果 r」「XOR 結果 r」に修正した。then 句と出典は変わらない。
+- REQ-X86-0099 は group3（F6/F7）/1 TEST の AMD/Intel 食い違いを要件化するか検討した際の保留候補に充当され、結論が保留となったため欠番となった。append-only 規律に従い再利用しない。

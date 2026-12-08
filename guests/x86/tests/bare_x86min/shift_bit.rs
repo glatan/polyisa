@@ -7,6 +7,11 @@ use polyisa_guest_x86::sem::{self, Gpr};
 use polyisa_mem::VirtAddr;
 use polyisa_sem::Backend as _;
 
+// Covers: REQ-X86-0139 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0140 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0148 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0149 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0150 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn flags_shift() {
     let mut env = env();
@@ -131,6 +136,7 @@ fn bt_m32_imm_sibd_sets_cf() {
     assert_eq!(env.backend.get(sem::eflags_ref()) & 0x1, 0x1);
 }
 
+// Covers: REQ-X86-0146 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn shld_r64_cl_shifts() {
     // SHLD RAX,R9,CL: RAX=0x1、R9=0x8000000000000000、CL=1 -> RAX=0x3.
@@ -147,6 +153,7 @@ fn shld_r64_cl_shifts() {
     assert_eq!(env.backend.get(Gpr(0).state()), 3);
 }
 
+// Covers: REQ-X86-0147 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn shrd_r64_cl_shifts() {
     // SHRD RAX,R8,CL: RAX=2、R8=1、CL=1 -> RAX=0x8000000000000001.
@@ -209,6 +216,8 @@ fn sar_rm64_imm8_arith() {
     assert_eq!(env.backend.get(Gpr(1).state()), 0xFFFF_FFFF);
 }
 
+// Covers: REQ-X86-0137 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0141 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn sar_rm_cl_basic_and_mask() {
     // SAR EDX,CL: EDX=0xF0, CL=2 -> 0x3C。
@@ -224,6 +233,8 @@ fn sar_rm_cl_basic_and_mask() {
     assert_eq!(env.backend.get(Gpr(2).state()), 0x78);
 }
 
+// Covers: REQ-X86-0137 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0141 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn sar_rm64_cl_basic_and_mask() {
     // SAR RDX,CL (64-bit): RDX=0xF0, CL=2 -> 0x3C。
@@ -255,6 +266,8 @@ fn sar_rm64_cl_basic_and_mask() {
     assert_eq!(env.backend.get(Gpr(2).state()), 0x78);
 }
 
+// Covers: REQ-X86-0143 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0153 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn ror_rm32_basic() {
     // ROR EAX,8: 0x12345678 -> 0x78123456.
@@ -262,8 +275,11 @@ fn ror_rm32_basic() {
     env.backend.set(Gpr(0).state(), 0x1234_5678);
     env.step(|b| sem::ror_rm32_imm8(b, Gpr(0), 8)).unwrap();
     assert_eq!(eax(&mut env), 0x7812_3456);
+    assert_eq!(env.backend.get(sem::eflags_ref()) & 1, 0);
 }
 
+// Covers: REQ-X86-0142 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0152 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn rol_rm32_by1_basic() {
     // ROL EDX,1 (D1 C2): 0x80000001 -> 0x00000003、CF=1.
@@ -316,6 +332,7 @@ fn shr_rm16_imm8_shifts_ax() {
     assert_eq!(flags & 0x40, 0x40);
 }
 
+// Covers: REQ-X86-0139 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
 #[test]
 fn shl_rm32_cl_basic() {
     // SHL EAX,CL: EAX=1, CL=3 -> 8.
@@ -452,4 +469,31 @@ fn bt_r64_rm_sets_cf_bit32() {
     .unwrap();
     env.step(|b| sem::bt_r64_rm(b, Gpr(14), Gpr(2))).unwrap();
     assert_eq!(env.backend.get(sem::eflags_ref()) & 0x1, 0);
+}
+
+// Covers: REQ-X86-0138 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32,64
+// Covers: REQ-X86-0146 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32,64
+#[test]
+fn shld_count_mask_32_and_64() {
+    let mut env = env();
+    // 32 ビットでは CL=33 が 1 になる。dst=1、src=0x80000000 -> 3。
+    env.backend.set(Gpr(0).state(), 1);
+    env.backend.set(Gpr(3).state(), 0x8000_0000u32);
+    env.backend.set(Gpr(1).state(), 33);
+    env.step(|b| sem::shld_r32_cl(b, Gpr(0), Gpr(3))).unwrap();
+    assert_eq!(env.backend.get(Gpr(0).state()), 3);
+    // 64 ビットでは CL=65 が 1 になる。
+    env.step(|b| {
+        sem::write64(b, Gpr(0), 1);
+        sem::write64(b, Gpr(3), 0x8000_0000_0000_0000);
+        sem::write64(b, Gpr(1), 65);
+        Ok(())
+    })
+    .unwrap();
+    env.step(|b| sem::shld_r64_cl(b, Gpr(0), Gpr(3))).unwrap();
+    env.step(|b| {
+        assert_eq!(sem::read64(b, Gpr(0)), 3);
+        Ok(())
+    })
+    .unwrap();
 }

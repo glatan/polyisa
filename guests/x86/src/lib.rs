@@ -35,6 +35,8 @@ mod decode_alu_tests;
 #[cfg(test)]
 mod decode_ext_tests;
 #[cfg(test)]
+mod decode_shift_tests;
+#[cfg(test)]
 mod decode_simd_tests;
 #[cfg(test)]
 mod decode_spot_tests;
