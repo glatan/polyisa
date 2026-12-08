@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, W16, W64, W128};
 
-use super::super::state::{fcw_ref, fsw_ref};
-use super::status_tag::x87_exception_flag;
+use super::state::{fcw_ref, fsw_ref};
+use super::x87_ext_status_tag::x87_exception_flag;
 /// backend 上の false 定数。
 pub(crate) fn bool_false<B: Backend>(b: &mut B) -> B::B {
     let z16 = b.konst::<W16>(0);

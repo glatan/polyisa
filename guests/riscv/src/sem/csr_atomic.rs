@@ -7,7 +7,8 @@ use polyisa_sem::{Backend, Cmp, Flow, GuestException, StateArray, StateRef, W8, 
 
 use super::super::CpuState;
 use super::rv32i_m::load_addr_rv32;
-use super::rv64i_m::{Gpr, const_w64, load_addr, read, write, write_w};
+use super::rv64i_m::{load_addr, write_w};
+use super::state::{Gpr, const_w64, read, write};
 
 const LR_ACC: Access = Access {
     endian: Endian::Le,

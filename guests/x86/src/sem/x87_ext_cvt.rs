@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, W16, W32, W64};
 
-use super::super::state::fcw_ref;
-use super::round_norm::{bit_and, bit_not, bit_or};
+use super::state::fcw_ref;
+use super::x87_ext_round_norm::{bit_and, bit_not, bit_or};
 /// binary32 のビットを 80 ビットへ伸ばし、TOP を 1 減らしてから ST(0) へ書く。
 pub(crate) fn f32_to_ext<B: Backend>(b: &mut B, bits: B::V<W32>) -> (B::V<W64>, B::V<W16>) {
     let s31 = b.konst::<W32>(31);

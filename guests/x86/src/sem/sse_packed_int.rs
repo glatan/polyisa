@@ -4,7 +4,7 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W32, W64, W128};
 
-use super::super::state::{
+use super::state::{
     DATA_READ, Gpr, Xmm, eff_addr, eff_addr32, read64, sib_addr_scaled, write, write64, xmm_ref,
 };
 /// PXOR xmm1, xmm2。128ビット XOR する。

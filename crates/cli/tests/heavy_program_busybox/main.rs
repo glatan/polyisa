@@ -1,11 +1,11 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! S4-1 の枠。台帳の BIN-DISTRO（BusyBox 1.35.0、静的、x86_64、musl）の
-//! `busybox --list` を読み、`df` を対象から外す。
+//! 台帳の BIN-DISTRO（BusyBox 1.35.0、静的、x86_64、musl）を用いた結合テストである。
 //!
-//! ゲストは空の環境変数で起動する。ホスト側の起動も環境変数を空にする。
-//! アプレットの終了コードと標準出力は、このテストでは見ない。
-//! バイナリはリポジトリに含めない。ファイルが無いときは失敗する。
+//! BusyBox アプレットを x86_64 ゲスト上で実行し、終了コードや標準出力を
+//! ホスト側 BusyBox と比較する（`core_proc_net`・`text_stream`・`fs_ops`・
+//! `archive_mime`、`--list` のうち `df` は対象外）。
+//! バイナリはリポジトリに含めず、未配置時は失敗する。
 
 mod archive_mime;
 mod core_proc_net;

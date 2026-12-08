@@ -5,7 +5,8 @@
 use polyisa_sem::{Backend, Cmp, Flow, W32, W64};
 
 use super::bitmanip::{rol32, ror32, ror64, shl64, shr64};
-use super::rv64i_m::{Gpr, const_w64, read, write, write_w};
+use super::rv64i_m::write_w;
+use super::state::{Gpr, const_w64, read, write};
 
 fn ror32_const<B: Backend>(b: &mut B, x: B::V<W32>, n: u32) -> B::V<W32> {
     let k = b.konst::<W32>(n);

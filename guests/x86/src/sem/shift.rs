@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W8, W16, W32, W64};
 
-use super::super::flags::{FLAG_CF, FLAG_OF, FLAG_OSZPC, pick, szp_bits};
-use super::super::state::{
+use super::flags::{FLAG_CF, FLAG_OF, FLAG_OSZPC, pick, szp_bits};
+use super::state::{
     DATA_READ, DATA_WRITE, Gpr, eff_addr, eff_addr32, eflags_ref, read, read8, read16, read64,
     write, write8, write16, write64,
 };

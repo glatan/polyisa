@@ -7,6 +7,7 @@ use polyisa_sem::{Backend, Flow, W8, W16, W32, W64};
 use super::fp_sd::*;
 use super::rv32i_m::*;
 use super::rv64i_m::*;
+use super::state::*;
 
 // C（圧縮）。各命令は対応する32ビット命令への展開である。
 // Ref: SPEC-RISCV-UNPRIV (20250508) §C.

@@ -4,6 +4,8 @@
 //!
 //! CpuState・バンドル復号・実行ループ・整数/マルチメディア/述語演算・
 //! メモリ/ALAT/アトミック・分岐/フレーム・RSE・浮動小数点をサブモジュールで検証する。
+//! 出典は SPEC-IA64-SDM Rev 2.3（2010-05）である。
+//! Ref: SPEC-IA64-SDM (Rev 2.3).
 
 mod branch_frame;
 mod bundle_decode;

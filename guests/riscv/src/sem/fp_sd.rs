@@ -7,7 +7,8 @@ use polyisa_sem::{Backend, Cmp, F32, F64, Flow, StateRef, W32, W64};
 use super::super::CpuState;
 use super::csr_atomic::accrue_fp;
 use super::rv32i_m::load_addr_rv32;
-use super::rv64i_m::{DATA_READ, DATA_WRITE, Gpr, load_addr, read, write};
+use super::rv64i_m::load_addr;
+use super::state::{DATA_READ, DATA_WRITE, Gpr, read, write};
 
 /// 浮動小数点レジスタ番号。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

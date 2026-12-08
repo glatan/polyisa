@@ -4,7 +4,7 @@
 
 use polyisa_sem::{Backend, Flow, W32, W64, W128};
 
-use super::super::state::{
+use super::state::{
     DATA_READ, DATA_WRITE, Gpr, Xmm, eff_addr, eff_addr32, read64, sib_addr_scaled,
     sib_addr_scaled_abs, write, write64, xmm_ref,
 };

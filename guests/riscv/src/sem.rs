@@ -18,6 +18,7 @@ mod fp_half;
 mod fp_sd;
 mod rv32i_m;
 mod rv64i_m;
+mod state;
 
 pub use bitmanip::*;
 pub use compressed::*;
@@ -27,3 +28,4 @@ pub use fp_half::*;
 pub use fp_sd::*;
 pub use rv32i_m::*;
 pub use rv64i_m::*;
+pub use state::*;

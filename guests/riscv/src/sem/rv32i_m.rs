@@ -5,6 +5,7 @@
 use polyisa_sem::{Backend, Cmp, Flow, W8, W16, W32, W64};
 
 use super::rv64i_m::*;
+use super::state::*;
 
 // RV32（XLEN=32）の整数演算。GPR は下位 32 ビットに符号拡張した値を置き、
 // 分岐・ジャンプの飛び先とロードストアのアドレスは 32 ビットで包む。

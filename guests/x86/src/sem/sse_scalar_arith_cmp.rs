@@ -4,7 +4,7 @@
 
 use polyisa_sem::{Backend, Flow, W32, W64, W128};
 
-use super::super::state::{
+use super::state::{
     DATA_READ, Gpr, Xmm, eff_addr, eff_addr32, eflags_ref, read64, sib_addr_scaled, xmm_ref,
 };
 /// ADDSD xmm1, xmm2 (F2 0F 58 /r reg-direct)。下位64の倍精度加算。上位64は dst のまま。

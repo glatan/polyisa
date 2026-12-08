@@ -4,12 +4,12 @@
 
 use polyisa_sem::{Backend, Cmp, W16, W64, W128};
 
-use super::super::state::fcw_ref;
-use super::round_norm::{
+use super::state::fcw_ref;
+use super::x87_ext_round_norm::{
     bit_and, bit_not, bit_or, bit_select, x87_apply_precision, x87_normalize_denormal_operand,
     x87_overflow_masked_response, x87_precision_drop, x87_round_shift64_tail, x87_round_up,
 };
-use super::status_tag::{
+use super::x87_ext_status_tag::{
     x87_exception_flag, x87_nan_select2, x87_unmasked_exception, x87_unsupported_format,
 };
 /// 正規化済み 80 ビット同士の乗算。FCW.RC に従って丸め、ゼロと無限大を特別扱いする。

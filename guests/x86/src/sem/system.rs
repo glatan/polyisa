@@ -5,7 +5,7 @@
 use polyisa_sem::{Backend, Cmp, ExceptionKind, Flow, GuestException, W32, W64};
 
 use super::state::{Gpr, cpuid_ref, read, write, xcr0_ref};
-use super::x87_ext::bit_and;
+use super::x87_ext_round_norm::bit_and;
 
 /// NOP。何もしない。
 pub fn nop<B: Backend>(_b: &mut B) -> Flow<B> {

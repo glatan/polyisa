@@ -4,7 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W8, W16, W32, W64};
 
-use super::rv64i_m::{Gpr, const_w64, read, write, write_w};
+use super::rv64i_m::write_w;
+use super::state::{Gpr, const_w64, read, write};
 
 // Zba/Zbb/Zbc/Zbs。RV64 形の意味論。RV32 形は対応する符号化と
 // 32 ビット包み込みを別途そろえる。

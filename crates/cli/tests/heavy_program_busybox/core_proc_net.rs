@@ -52,7 +52,7 @@ fn list_excludes_only_df() {
 
 /// exec の回帰: sh が exec で像を置き換えたあと正常に終了する。
 /// exec で汎用レジスタをクリアしないと、静的バイナリは rdx を
-/// rtld_fini として登録して exit 時に死ぬ(M6 分析で再現)。
+/// rtld_fini として登録して exit 時に死ぬ（M6 分析で再現）。
 #[test]
 fn exec_chain_exits_cleanly() {
     let path = busybox();

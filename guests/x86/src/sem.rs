@@ -6,38 +6,64 @@
 //! Ref: SPEC-X86-INTEL-SDM (v093).
 
 mod alu_add;
-mod alu_logic;
+mod alu_and;
+mod alu_or;
 mod alu_sub;
+mod alu_xor_not;
+mod bit_test_scan;
 mod cmov;
-mod cmp_test;
+mod cmp_byte_word;
+mod cmp_dword_qword;
 mod control_flow;
-mod data_mov;
 mod flags;
+mod mov_byte_word;
+mod mov_dword_qword;
 mod mov_ext;
+mod mov_lea_xchg;
 mod mul_div;
-mod shift_bit;
-mod sse;
+mod rotate_double;
+mod shift;
+mod sse_packed_int;
+mod sse_packed_mov_shuf;
+mod sse_scalar_arith_cmp;
+mod sse_scalar_mov_cvt;
 mod stack_string;
 mod state;
 mod system;
+mod test_ops;
 mod x87;
-mod x87_ext;
+mod x87_ext_add;
+mod x87_ext_cvt;
+mod x87_ext_mul_div;
+mod x87_ext_round_norm;
+mod x87_ext_status_tag;
 
 pub use alu_add::*;
-pub use alu_logic::*;
+pub use alu_and::*;
+pub use alu_or::*;
 pub use alu_sub::*;
+pub use alu_xor_not::*;
+pub use bit_test_scan::*;
 pub use cmov::*;
-pub use cmp_test::*;
+pub use cmp_byte_word::*;
+pub use cmp_dword_qword::*;
 pub use control_flow::*;
-pub use data_mov::*;
 pub use flags::*;
+pub use mov_byte_word::*;
+pub use mov_dword_qword::*;
 pub use mov_ext::*;
+pub use mov_lea_xchg::*;
 pub use mul_div::*;
-pub use shift_bit::*;
-pub use sse::*;
+pub use rotate_double::*;
+pub use shift::*;
+pub use sse_packed_int::*;
+pub use sse_packed_mov_shuf::*;
+pub use sse_scalar_arith_cmp::*;
+pub use sse_scalar_mov_cvt::*;
 pub use stack_string::*;
 pub use state::*;
 pub use system::*;
+pub use test_ops::*;
 pub use x87::*;
 
 pub(crate) use flags::{
@@ -51,13 +77,8 @@ pub(crate) use x87::{
     pop_st, push_ext, push_f32, push_f64, push_i32, push_i64, read_st, read_st_source, write_st,
     write_st_data,
 };
-pub(crate) use x87_ext::{
-    add_ext, add_ext_nan, bit_and, bit_not, bit_or, bit_select, bool_false, clz64, cmp_f80,
-    div_ext, f32_denormal, f32_to_ext, f64_denormal, f64_to_ext, f80_to_f64, f80_to_i64_occ,
-    i64_to_ext, isqrt128_floor, mul_ext, x87_apply_precision, x87_arith_result_commit,
-    x87_cmp_invalid, x87_commit_after_fault, x87_compare_commit, x87_encode_normalized,
-    x87_exception_flag, x87_ext_to_ieee_bits, x87_ie_masked, x87_nan_select2,
-    x87_normalize_denormal_operand, x87_overflow_masked_response, x87_read_tag,
-    x87_round_shift64_tail, x87_stack_fault, x87_tag_from_value, x87_unmasked_exception,
-    x87_unsupported_format, x87_write_tag,
-};
+pub(crate) use x87_ext_add::*;
+pub(crate) use x87_ext_cvt::*;
+pub(crate) use x87_ext_mul_div::*;
+pub(crate) use x87_ext_round_norm::*;
+pub(crate) use x87_ext_status_tag::*;

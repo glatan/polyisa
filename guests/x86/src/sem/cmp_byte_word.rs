@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Flow, W16, W32, W64};
 
-use super::super::flags::update_sub_flags;
-use super::super::state::{
+use super::flags::update_sub_flags;
+use super::state::{
     DATA_READ, Gpr, eff_addr, eff_addr32, read, read8, read16, read64, sib_addr_scaled,
 };
 /// CMP AL,imm8。AL と imm8 を比較し 6 旗を更新する (dst 不変).

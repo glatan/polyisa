@@ -13,7 +13,7 @@ use super::state::{
     read64, sib_addr_scaled, sib_addr_scaled_abs, write, write8, write16, write64,
 };
 
-/// ADD r/m16,imm16 (66 81 /0 mod=11)。下位16ビットのみ書き換え、上位は保持. 6 旗を更新する。
+/// ADD r/m16,imm16（66 81 /0 mod=11）。下位16ビットのみ書き換え、上位は保持。6 フラグを更新する。
 pub fn add_rm16_imm<B: Backend>(b: &mut B, dst: Gpr, imm: u16) -> Flow<B> {
     let y = b.konst::<W16>(imm);
     let x = read16(b, dst);

@@ -4,10 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W8, W16, W32, W64};
 
-use super::super::flags::{
-    FLAG_CF, FLAG_OF, FLAG_OSZPC, FLAG_PF, FLAG_SF, FLAG_ZF, pick, szp_bits,
-};
-use super::super::state::{
+use super::flags::{FLAG_CF, FLAG_OF, FLAG_OSZPC, FLAG_PF, FLAG_SF, FLAG_ZF, pick, szp_bits};
+use super::state::{
     Gpr, clear_hi, eflags_ref, read, read8, read16, read64, write, write16, write64,
 };
 /// BSWAP r32。下位32ビットのバイト順を反転する。旗は変えない。

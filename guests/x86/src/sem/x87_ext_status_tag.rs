@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, W16, W64};
 
-use super::super::state::{fcw_ref, fsw_ref, ftw_ref};
-use super::round_norm::{bit_and, bit_not, bit_or, bool_or_select_impl};
+use super::state::{fcw_ref, fsw_ref, ftw_ref};
+use super::x87_ext_round_norm::{bit_and, bit_not, bit_or, bool_or_select_impl};
 /// ST(0) と ST(i) の比較。戻り値は ZF、PF、CF。NaN は unordered。
 pub(crate) fn cmp_f80<B: Backend>(
     b: &mut B,

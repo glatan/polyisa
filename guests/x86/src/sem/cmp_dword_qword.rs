@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Flow, W32, W64};
 
-use super::super::flags::update_sub_flags;
-use super::super::state::{
+use super::flags::update_sub_flags;
+use super::state::{
     DATA_READ, Gpr, eff_addr, eff_addr32, read, read64, sib_addr_scaled, sib_addr_scaled_abs,
 };
 /// CMP EAX, imm32。EAX は変えず 6 旗を更新する。

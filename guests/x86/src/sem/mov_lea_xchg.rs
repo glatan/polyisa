@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W32, W64};
 
-use super::super::flags::{read_zf, update_sub_flags};
-use super::super::state::{
+use super::flags::{read_zf, update_sub_flags};
+use super::state::{
     DATA_READ, DATA_WRITE, Gpr, clear_hi, eff_addr, eff_addr32, read, read8, read64,
     sib_addr_scaled, sib_addr_scaled_abs, write, write8, write64,
 };

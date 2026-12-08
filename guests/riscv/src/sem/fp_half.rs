@@ -6,7 +6,8 @@ use polyisa_sem::{Backend, Cmp, F16, F32, F64, Flow, W16, W32, W64};
 
 use super::csr_atomic::accrue_fp;
 use super::fp_sd::{Fpr, read_f_checked, read_fd, write_cmp, write_f, write_fd};
-use super::rv64i_m::{DATA_READ, DATA_WRITE, Gpr, load_addr, read, write};
+use super::rv64i_m::load_addr;
+use super::state::{DATA_READ, DATA_WRITE, Gpr, read, write};
 
 fn bool01<B: Backend>(b: &mut B, c: B::B) -> B::V<W32> {
     let one = b.konst::<W32>(1);

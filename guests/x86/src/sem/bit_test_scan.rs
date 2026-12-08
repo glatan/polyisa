@@ -4,8 +4,8 @@
 
 use polyisa_sem::{Backend, Cmp, Flow, W32, W64};
 
-use super::super::flags::FLAG_CF;
-use super::super::state::{
+use super::flags::FLAG_CF;
+use super::state::{
     DATA_READ, Gpr, eff_addr, eff_addr32, eflags_ref, read, read64, sib_addr_scaled, write, write64,
 };
 /// BT r32, imm8 (0F BA /4 ib reg-direct)。指定ビットを CF に入れる。

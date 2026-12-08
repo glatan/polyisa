@@ -9,11 +9,16 @@ use super::state::{
     DATA_READ, DATA_WRITE, Gpr, eff_addr, eff_addr32, eflags_ref, fcw_ref, fsw_ref, read64,
     sib_addr_scaled, st_exp_ref, st_sig_ref, top_ref,
 };
-use super::x87_ext::{
-    add_ext, add_ext_nan, bit_and, bit_not, bit_or, bool_false, cmp_f80, f32_denormal, f32_to_ext,
-    f64_denormal, f64_to_ext, f80_to_f64, f80_to_i64, i64_to_ext, mul_ext, x87_arith_result_commit,
-    x87_cmp_invalid, x87_commit_after_fault, x87_compare_commit, x87_exception_flag, x87_ie_masked,
-    x87_read_tag, x87_stack_fault, x87_tag_from_value, x87_write_tag,
+use super::x87_ext_add::{add_ext, add_ext_nan};
+use super::x87_ext_cvt::{
+    f32_denormal, f32_to_ext, f64_denormal, f64_to_ext, f80_to_f64, f80_to_i64, i64_to_ext,
+};
+use super::x87_ext_mul_div::mul_ext;
+use super::x87_ext_round_norm::{bit_and, bit_not, bit_or, bool_false};
+use super::x87_ext_status_tag::{
+    cmp_f80, x87_arith_result_commit, x87_cmp_invalid, x87_commit_after_fault, x87_compare_commit,
+    x87_exception_flag, x87_ie_masked, x87_read_tag, x87_stack_fault, x87_tag_from_value,
+    x87_write_tag,
 };
 
 /// FNSTCW m16 [base] (D9 /7 mod=00)。x87 制御ワードを書く。
