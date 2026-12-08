@@ -6,7 +6,7 @@
 
 ### 単一記述の原則とオーバーヘッドの受容
 
-命令意味論は `guests/<isa>/src/sem.rs` に置き、`polyisa_sem::Backend` を型引数に取るジェネリック関数として一度だけ書く。インタプリタは `InterpBackend`（具体値で即時実行）で、JIT は `IrBackend`（IR 命令として記録）で同じ関数を呼び出す。両者が同一の意味論を共有するため、インタプリタが JIT のオラクルになる。
+命令意味論は `guests/<isa>/src/sem.rs`（大規模 ISA では `sem/`・`sem_ea/` 配下のサブモジュールに分割）に置き、`polyisa_sem::Backend` を型引数に取るジェネリック関数として一度だけ書く。インタプリタは `InterpBackend`（具体値で即時実行）で、JIT は `IrBackend`（IR 命令として記録）で同じ関数を呼び出す。両者が同一の意味論を共有するため、インタプリタが JIT のオラクルになる。
 
 ジェネリックバックエンド経由の整数加算は、直接 `wrapping_add` を回す実装と比べて約 40〜50% の上乗せが生じる（`W64::to_u128`/`from_u128` 変換とトレイト呼び出しの固定費による。`crates/engine/tests/bench_generic_direct.rs` の release 20 万回計測で直接版約 36〜43 µs に対しジェネリック版約 55〜61 µs）。単一命令全体に占める比率は小さく、浮動小数点命令では `softfloat` 側が支配的である。高速化は JIT 層で担う方針のため、この上乗せを受け入れてトレイト形状を維持している。
 
@@ -37,7 +37,7 @@
 `engine` が `guests/*` に依存しない構成の下で実行ループを共通化するため、ループは二層に分かれている。
 
 1. **`engine::run`**：繰り返し、ステップ予算の管理、観測点（`Observer`）とブレークポイント（`Breakpoints`）の呼び出し、終了理由の `Outcome`（`Exit`・`Unimplemented`・`StepLimit`・`Deadlock`・`Breakpoint`）への集約を担う。`StepRunner` がこれを `VcpuRunner` に適合させる。
-2. **ISA ごとの `step` 実装（`crates/cli/src/run_<isa>.rs` 等）**：命令フェッチ、デコード、意味論呼び出し、トラップ処理を行う。
+2. **ISA ごとの `step` 実装（`crates/cli/src/run_<isa>.rs`、分割対象では `run_<isa>/` 配下）**：命令フェッチ、デコード、意味論呼び出し、トラップ処理を行う。
 
 トラップの境界は `engine::run::TrapHandler`（`handle_trap` → `TrapOutcome`）が定める。ただし RISC-V のみ `cli` 独自の `EcallHandler` 変換層が残っており、統一は未完了である（[GAP-0024](../known-issues.md)）。
 
@@ -57,7 +57,7 @@
 
 `ir` クレートは `Backend` を実装した `IrBackend` でブロック単位の SSA IR を記録し、定数畳み込み・コピー伝播・共通部分式削除・CPU 状態へのデッドストア削除といったブロック内最適化と、テスト用の IR 解釈実行器を提供する。
 
-`jit` クレートはブロックごとの実行回数を数え、閾値（`POLYISA_JIT_THRESHOLD`、既定は 4。以前は 16）に達するまでは IR 解釈キャッシュ（`ircache`）で実行し、到達時に IR 最適化・x86-64 機械語生成を行って高速キャッシュ（`blocks`）へ移す。現行のホストバックエンドは **x86-64（System V ABI、Unix 系）のみ** であり、必要な x86-64 命令エンコードは `crates/jit/src/x64.rs` に手書きしている。
+`jit` クレートはブロックごとの実行回数を数え、閾値（`POLYISA_JIT_THRESHOLD`、既定は 4。以前は 16）に達するまでは IR 解釈キャッシュ（`ircache`）で実行し、到達時に IR 最適化・x86-64 機械語生成を行って高速キャッシュ（`blocks`）へ移す。現行のホストバックエンドは **x86-64（System V ABI、Unix 系）のみ** であり、必要な x86-64 命令エンコードとコード生成は `crates/jit/src/x64.rs` および `crates/jit/src/x64/` に手書きしている。
 
 `blocks` と `ircache` の検索鍵は PC やメモリ世代等を XOR で畳んだ値であるため、ヒット時（ブロック間直接連結を含む）に先頭 PC（entry PC）を照合してハッシュ衝突による別ブロックの誤実行を防ぐ。また、高速キャッシュには件数上限（`POLYISA_JIT_BLOCKCAP`、既定 0 で無制限）を設けられ、超過時は全ブロックを破棄（`invalidate`）して長寿命プロセスでの翻訳肥大を抑える（既存の直接連結はエポック更新で安全に無効化する）。
 

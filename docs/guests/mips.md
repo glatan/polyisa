@@ -23,10 +23,10 @@ MIPS I（R3000）、MIPS32 Release 2、MIPS64 Release 2、および Release 6（
 - **未実装の拡張**：microMIPS、MIPS16e、DSP、MSA、ベンダー拡張（R5900 MMI 等）は未実装である。
 - **o32 旧 `mmap` の引数順**：テストが不足している。
 - **判断待ちの細則**：Release 6 コンパクト分岐 2R 形式における `rs > rt` の厳格化、および `lui` の `rs` フィールドの厳格化は方針が未確定である（[横断的な未実装・暫定課題](../known-issues.md)）。
-- **JIT**：`run_mips.rs` への JIT 統合は未実施である。
+- **JIT**：`crates/cli/src/run_mips.rs`（および `run_mips/`）への JIT 統合は未実施である。
 
 ## 検証手段
 
-- **OS なし・単体**：`bare_mipsi`
+- **OS なし・単体**：`bare_mipsi`、`bare_mips_model`
 - **ABI・プログラム**：`heavy_abi_uapi`、`heavy_program_mips`
 - **タイミング**：`heavy_timing_r3000`

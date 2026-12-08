@@ -34,5 +34,5 @@ Alpha 21064〜21364 と拡張（BWX・FIX・CIX・MVI）を対象とし、整数
 
 ## 検証手段
 
-- **OS なし・単体**：`bare_alpha`
+- **OS なし・単体**：`bare_alpha`、`bare_alpha_model`
 - **ABI・プログラム**：`heavy_abi_alpha`（`syscall.tbl` 照合）、`heavy_program_alpha`

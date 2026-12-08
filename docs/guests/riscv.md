@@ -25,7 +25,7 @@ RV32 / RV64 の基本拡張（I・M・A・F・D・C・Zicsr・Zifencei）に加�
 
 - **未実装の拡張命令**：`rva23u64` に含まれるベクトル系（`V`/`Zvfhmin`/`Zvbb`）・`Zfa`・`Zawrs` は機能フラグのみ宣言されており、命令記述と意味論は未実装である。
 - **Linux syscall の範囲**：`os-linux::rv64` は初期の最小構成のままであり、`os-linux::sock`・`os-linux::wait` 共通層は未接続である。また、CLI からのトラップ境界に独自の `EcallHandler` 変換層が残っている（[GAP-0024](../known-issues.md)）。
-- **JIT**：`run_riscv.rs` への `polyisa_jit::Jit` 統合は未実施である。
+- **JIT**：`crates/cli/src/run_riscv.rs`（および `run_riscv/`）への `polyisa_jit::Jit` 統合は未実施である。
 - **SiFive U74 のタイミング近似と未較正**：
   - 実機計測が未実施のため、L2 ヒットレイテンシと主記憶応答時間は仮値のままであり、忠実度は `approx_uncalibrated` である（較正手順は [実機タイミング計測ガイド](../guides/calibration.md)）。
   - L1 D$ のバイト・ハーフワードアクセスに対する 3 サイクル応答（word/dword は 2 サイクル）を `CacheLevel` の単一 `hit_latency = 2` に近似している。

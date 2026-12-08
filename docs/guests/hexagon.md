@@ -34,6 +34,6 @@ Hexagon V5〜V79（主対象 V73）の VLIW パケット命令群（整数、ロ
 
 ## 検証手段
 
-- **OS なし・単体**：`bare_hexagon`、`threads_hexagon`
+- **OS なし・単体**：`bare_hexagon`（`bare_hexagon/` 配下に分割）、`threads_hexagon`
 - **デコーダオラクル**：`heavy_oracle_hexagon`（`llvm-objdump --mcpu=hexagonv73` で BusyBox `.text` 146,804 語中 146,587 語を差分 0 で照合）
 - **ABI・プログラム**：`heavy_abi_hexagon`（`syscall.tbl` 照合）、`heavy_program_hexagon`（musl BusyBox 1.37.0）

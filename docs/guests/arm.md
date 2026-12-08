@@ -14,7 +14,7 @@ ARMv5〜ARMv7-A の A32（32 ビット命令）を主対象とし、条件実行
 
 ## 実装の構造と特記事項
 
-`guests/arm/spec/armi.rs` に粗分類デコードの記述を置き、細かな命令分岐と条件実行（`if_then`）を `guests/arm/src/sem.rs` でジェネリックな `Backend` 上に実装している。このため、`status.md` 上の ISADL 命令記述数（22）より広い A32 命令群を実行できる。
+`guests/arm/spec/armi.rs` に粗分類デコードの記述を置き、細かな命令分岐と条件実行（`if_then`）を `guests/arm/src/sem.rs` および `sem/` 配下でジェネリックな `Backend` 上に実装している。このため、`status.md` 上の ISADL 命令記述数（22）より広い A32 命令群を実行できる。
 
 ## 既知の簡略化と未対応範囲
 

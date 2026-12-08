@@ -4,11 +4,11 @@
 
 ## テストの層と重いテストの命名
 
-テストは役割ごとに次の層へ分けています。外部ツールや `.testdata/` を必要とするテスト、または `default` プロファイルの時間上限を超えるテストは「重いテスト」として、テストバイナリ名を `heavy_<層名>_*.rs` にします。
+テストは役割ごとに次の層へ分けています。外部ツールや `.testdata/` を必要とするテスト、または `default` プロファイルの時間上限を超えるテストは「重いテスト」として、テストバイナリ名を `heavy_<層名>_*`（単一ファイル `heavy_<層名>_*.rs` または `heavy_<層名>_*/main.rs`）にします。
 
 | 層名（接頭辞） | 対象 | 主なテスト内容 |
 |---|---|---|
-| （接頭辞なし・単体） | 基礎・ISADL 往復・OS なし実行 | `bits`・`softfloat`・`decimal`・`isadl`・`mem`・`engine` の単体テスト、`ENCODE_ROUNDTRIP`、`bare_*` 命令単位テスト |
+| （接頭辞なし・単体） | 基礎・ISADL 往復・OS なし実行 | `bits`・`softfloat`・`decimal`・`isadl`・`mem`・`engine` の単体テスト、`ENCODE_ROUNDTRIP`、`bare_*` 命令単位テスト（分割時は `tests/bare_*/main.rs` 構成） |
 | `oracle` | デコーダ差分 | `llvm-objdump`・`llvm-mc`・Intel XED との逆アセンブル差分テスト |
 | `conformance` | 適合テストスイート | SingleStepTests（8088・80286・80386・68000）、WebAssembly 仕様テスト（`.wast`）、decTest、TestFloat、riscv-tests、riscv-arch-test（ACT4 の代表テスト） |
 | `abi` | ABI 表照合 | Linux カーネル UAPI ヘッダおよび `syscall.tbl` と `os-linux` の番号・定数・構造体配置の突き合わせ |
