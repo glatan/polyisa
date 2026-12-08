@@ -862,6 +862,10 @@ fn run_test_dword_rbx_scale_disp32() {
     assert_eq!(ebp, 0x0F);
 }
 
+// Covers: REQ-X86-0003 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0006 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0062 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0036 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_m16_imm8_sib() {
     // 66 83 3C 87 00 = cmpw $0, (%rdi,%rax,4)。gzip 0x4846ab。
@@ -1236,6 +1240,9 @@ fn run_cmp_m16_imm8_r12() {
     assert_eq!(got, [0x2E, 0x00, 0xAB]);
 }
 
+// Covers: REQ-X86-0003 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0006 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0036 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_ax_imm8_sets_flags() {
     // 66 83 F8 FF = cmp $-1, %ax。0 と比較すると借りと補助キャリー。ax は残る。iostat 0x4bea1d。
@@ -1260,6 +1267,8 @@ fn run_cmp_ax_imm8_sets_flags() {
     assert_eq!(run(0xFFFF), 0x44);
 }
 
+// Covers: REQ-X86-0006 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0027 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_ax_imm16() {
     // run 経由で 66 3D 00 08 (CMPW $0x0800,%ax) を回す。seq の停止点 0x476e5b に対応。
@@ -1340,6 +1349,10 @@ fn run_testw_memnd() {
     assert_eq!(out, Outcome::Exit(0));
 }
 
+// Covers: REQ-X86-0042 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0006 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0052 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0022 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_m8_r8_rip_sets_zf() {
     // 44 38 35 F9 0F 00 00 = cmpb %r14b, 0xff9(%rip)。次の RIP 0x1007 から 0x2000。
@@ -1432,6 +1445,9 @@ fn run_cmp_rm32_imm_mem32_sets_zf() {
     );
 }
 
+// Covers: REQ-X86-0006 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0052 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0025 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_r64_sibd32_sets_zf() {
     // CMP RBX,[R12+0x98] (49 3B 9C 24 98 00 00 00) を64ビットで回す。
@@ -1618,6 +1634,9 @@ fn run_test_r32_sib_r14() {
     );
 }
 
+// Covers: REQ-X86-0003 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0052 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0033 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_r12_imm32() {
     // 41 81 3C 24 00 20 07 25 = cmpl $0x25072000, DWORD PTR [r12]。等しいと旗 0x44。awk 0x4a205a。
@@ -1666,6 +1685,9 @@ fn run_cmp_r12_imm32() {
     assert_eq!(nb, [0x00, 0x20, 0x07, 0x25, 0xAB]);
 }
 
+// Covers: REQ-X86-0003 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0006 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0023 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_cmp_si_dx_sets_flags() {
     // 66 39 D6 = cmpw %dx, %si。SI-DX の旗だけを更新する。fgrep 0x401227。
