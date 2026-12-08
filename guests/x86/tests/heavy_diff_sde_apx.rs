@@ -162,6 +162,15 @@ fn diff_sde_apx() {
         eprintln!("sde64 がない。スキップ");
         return;
     };
+    // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
+    polyisa_testkit::report::report_tools(
+        "POLYISA_DIFF_REPORT",
+        "diff_sde_apx",
+        &[
+            ("sde64", polyisa_testkit::report::tool_version(&sde)),
+            ("clang", polyisa_testkit::report::tool_version("clang")),
+        ],
+    );
     let dir = std::env::temp_dir().join(format!("polyisa-sde-apx-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let elf = compile(&dir);

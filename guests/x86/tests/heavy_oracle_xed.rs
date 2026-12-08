@@ -1593,6 +1593,12 @@ fn oracle_xed_decode_diff() {
         eprintln!("xed がない。スキップ");
         return;
     };
+    // オラクルの版を証拠出力に残す（版で decode 結果が変わり得るため）。
+    polyisa_testkit::report::report_tools(
+        "POLYISA_DIFF_REPORT",
+        "oracle_xed",
+        &[("xed", polyisa_testkit::report::tool_version(&xed))],
+    );
     let all = FEAT_BITS.iter().fold(0u128, |a, (_, b)| a | b);
     let f32 = all & !polyisa_guest_x86::FEAT_POP_CS;
     let f64 = f32 & !polyisa_guest_x86::FEAT_OP82;

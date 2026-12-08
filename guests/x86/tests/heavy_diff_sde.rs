@@ -1100,6 +1100,12 @@ mod imp {
             eprintln!("sde64 がない。スキップ");
             return;
         };
+        // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
+        polyisa_testkit::report::report_tools(
+            "POLYISA_DIFF_REPORT",
+            "diff_sde",
+            &[("sde64", polyisa_testkit::report::tool_version(&sde))],
+        );
         let mut rng = Rng(0xE300_0001);
         let mut reports = Vec::new();
         for _ in 0..SEQS {
