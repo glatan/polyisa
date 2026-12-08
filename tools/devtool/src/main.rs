@@ -23,7 +23,7 @@ const USAGE: &str = "\
 使い方: devtool <サブコマンド> [引数...]
 
 サブコマンド:
-  check                 外部依存・依存規則・cfg・台帳・課題一覧・spec・status を検査する
+  check                 外部依存・依存規則・cfg・台帳・課題一覧・spec・status・specreqs を検査する
   refs:check            参照資料台帳と出典注記を検査する
   doctor                外部ツールとインストール済み Rust ターゲットの版を表示する
   testdata:fetch        manifest.txt に従い外部テストデータを取得・確認する
@@ -349,9 +349,16 @@ fn cmd_check() -> i32 {
         eprintln!("check: 実装状況:\n  {e}");
         failed = true;
     }
-    if let Err(e) = specreqs::check_specreqs_fresh(&root) {
-        eprintln!("check: 仕様要件台帳:\n  {e}");
-        failed = true;
+    match specreqs::check_specreqs(&root) {
+        Ok(warnings) => {
+            for warning in warnings {
+                eprintln!("check: 仕様要件台帳: 警告: {warning}");
+            }
+        }
+        Err(e) => {
+            eprintln!("check: 仕様要件台帳:\n  {e}");
+            failed = true;
+        }
     }
     if failed {
         1

@@ -19,9 +19,10 @@ pub(crate) fn run_specreqs(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), S
     Ok((vec![path], warnings))
 }
 
-pub(crate) fn check_specreqs_fresh(root: &Path) -> Result<(), String> {
-    let (ledger, hits, _) = load_with_covers(root, "x86")?;
-    traceability::check_traceability_fresh(&ledger, &hits)
+pub(crate) fn check_specreqs(root: &Path) -> Result<Vec<String>, String> {
+    let (ledger, hits, warnings) = load_with_covers(root, "x86")?;
+    traceability::check_traceability_fresh(&ledger, &hits)?;
+    Ok(warnings)
 }
 
 pub(crate) fn run_census(root: &Path) -> Result<Vec<PathBuf>, String> {
