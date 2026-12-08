@@ -13,7 +13,7 @@
 | テスト構成やオラクルの扱いを知りたい | [テストガイド](guides/testing.md) | テストの層、重いテストの命名、オラクル未導入時の自動除外、期待値の書き方 |
 | 実機でタイミング較正を行いたい | [実機タイミング計測ガイド](guides/calibration.md) | SiFive U74 ベンチマークの計測手順と記録テンプレート |
 | ライセンスや一次資料の規則を確認したい | [参照資料の台帳](references.md) | 参照仕様・テストデータ・外部ツールの利用条件と `task refs:check` の検査規則 |
-| 仕様要件と実装・テスト証拠の対応を追いたい | [仕様要件台帳](specreqs/README.md) | x86 の要件 JSONL スキーマ、encoding 分母、静的対応表 `traceability.md` の運用規則 |
+| 仕様要件と実装・テスト証拠の対応を追いたい | [仕様要件台帳](specreqs/README.md) | x86 の要件 JSONL スキーマ、encoding 分母、静的対応表 `traceability.md` と実行レポートの運用規則 |
 
 ## アーキテクチャ設計書（`docs/architecture/`）
 

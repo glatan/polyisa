@@ -19,7 +19,7 @@ polyisa では CI を使わず、すべての検査とテストを開発者の�
 
 | タスク | 内容 |
 |---|---|
-| `task check` | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、および `devtool check`（外部依存禁止、クレート依存規則、`cfg` 規則、参照資料台帳、横断課題一覧、`spec` 表、`docs/status.md` 鮮度） |
+| `task check` | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、および `devtool check`（外部依存禁止、クレート依存規則、`cfg` 規則、参照資料台帳、横断課題一覧、`spec` 表、`docs/status.md` 鮮度、仕様要件台帳と `traceability.md` 鮮度） |
 | `task check:targets` | ビッグエンディアン・32 ビット・wasm32 ターゲット（`powerpc64`・`i686`・`wasm32-unknown-unknown`・`wasm32-wasip1`）での `cargo check --workspace` |
 | `task refs:check` | [参照資料の台帳](../references.md) とコード中 `// Ref:` 注記の整合検査のみを実行 |
 | `task test` | nextest の `default` プロファイル（軽量テスト）と `cargo test --doc --workspace` |

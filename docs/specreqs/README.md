@@ -1,6 +1,6 @@
 # 仕様要件台帳（specreqs）
 
-仕様要件台帳は、外部仕様の記述を「観測可能な遷移要件」に分解し、実装状態とテスト証拠への静的な連結を追跡する仕組みである。対象はまず x86 とする。設計の詳細と抽出方針は開発用計画書に置き、ここではコミット対象ファイルのスキーマと日常の運用規則を定める。
+仕様要件台帳は、外部仕様の記述を「観測可能な遷移要件」に分解し、実装状態とテスト証拠への静的な連結を追跡する仕組みである。対象はまず x86 とする。このファイルがスキーマと運用規則の正本であり、スコープごとの抽出記録は `x86/scopes.md`、生成された静的対応は `x86/traceability.md` に置く。テスト実行側の手順は [テストガイド](../guides/testing.md)、出典 ID と用途記号の正本は [参照資料の台帳](../references.md)、x86 実装側の入口は [x86 ゲスト文書](../guests/x86.md) を参照する。
 
 重要な境界として、コミット対象には静的な対応だけを書く。テストの合格・失敗、JUnit 由来の実行結果、実装側センサスの生出力は `target/specreqs/` に生成し、コミットしない。
 
@@ -99,15 +99,40 @@ fn add_raxrbx_width64() {}
 
 `in`/`out`/`obs`/`oracle` は必須。要件が applicability を持つときは `ctx` も必須とする。複数要件を覆うときは Covers 行を重ねる。`ctx` は `key:value;key:value` の略記で、複数値はカンマで並べる。JSON オブジェクト構文は使わない。`#[ignore]` のテストは証拠に数えない。Covers はトレース用であり、期待値根拠を示す既存コメント規則を置き換えない。
 
+## 検証状態
+
+`specreqs:report` は実行結果を applicability のセルごとに集計し、次の状態を導出する。コミット済みの `traceability.md` は静的連結だけを示し、これらの状態は `target/specreqs/x86/report.*` にだけ書く。
+
+- `no evidence`: 連結がない。
+- `static only`: 連結はあるが実行データがない。
+- `not-run`: 実行データはあるが、not-selected・missing-data・skipped などで実効ケースがない。
+- `failing-linked`: 連結したテストのいずれかが失敗した。失敗は合格に優先し、他の合格で相殺しない。
+- `verified`: 失敗がなく、`in=exhaustive`・`out=full`・`obs=direct`・`oracle` が `spec`/`hardware`/`tool` の合格証拠がある。
+- `positive evidence`: 失敗がなく実効な合格証拠があるが、verified の条件を満たさない。
+
+要件全体が verified なのは全セルが verified のときだけである。点入力の decode-form は verified に到達し得るが、入力空間の大きい演算要件は普通 positive evidence が上限となる。`implementation-defined` / `unspecified` の要件は仕様適合の分母に入れず、合格なら `choice-pinned`、失敗なら `choice-broken` とする。
+
 ## scopes.md
 
 `scopes.md` はスコープ宣言の正本である。スコープを追加するときは `## scope:<id>` 見出しを使い、宣言・資料・チェックリスト・監査・レビューの五項目を記録する。devtool はファイルの存在とこの構造だけを検査し、内容の正しさは抽出レビューで確認する。
 
+## 運用
+
+台帳を更新するときの基本順序は次のとおりである。
+
+1. 仕様本文から要件・encoding・suite 対応を抽出し、手動ファイル（`requirements.jsonl`・`implementation.jsonl`・`encodings.jsonl`・`suite-map.jsonl`）と `scopes.md` を更新する。`traceability.md` は直接編集しない。
+2. x86map 側の decode 状況または encoding 分母に変更があれば `specreqs:census` を実行し、`encodings.jsonl` の `decode` 欄を先に更新する。
+3. `devtool specreqs` を実行して JSONL と Covers 注記を検査し、`traceability.md` を再生成する。
+4. `task check` を実行する。`devtool check` は台帳検査と `traceability.md` の鮮度確認を含むため、再生成忘れはコミット前に失敗する。
+5. 実行時の検証状態を見るときは full nextest の JUnit と、必要なら SST 全件実行の JSONL をそろえて `specreqs:report` を実行する。証拠実行の手順と JUnit 上書きの扱いは [テストガイド](../guides/testing.md) に従う。
+
+enum・予約キー・観測点の語彙を変えるときは、この README と検査器を同じ変更で更新する。語彙を先に台帳へ書いただけでは有効にならない。
+
 ## コマンド
 
-- `cargo run -p polyisa-devtool -- specreqs`: JSONL と Covers 注記を検査し、`traceability.md` を再生成する。
+- `cargo run -p polyisa-devtool -- specreqs`: JSONL と Covers 注記を検査し、`traceability.md` を再生成する。class 分布などの非致命警告は stderr に出す。
 - `cargo run -p polyisa-devtool -- specreqs:census`: x86map のモデルを CPU モデル×モードで走査し、`target/specreqs/x86/census.jsonl` と未収録差分を出力し、`encodings.jsonl` の `decode` 欄を更新する。
-- `cargo run -p polyisa-devtool -- specreqs:report [junit.xml] [--sst sst.jsonl]`: nextest の JUnit XML と SST の JSONL を読み、Covers 注記・suite-map 経由で要件へ連結し、セルごとの検証状態と failing-linked を `target/specreqs/x86/` に出力する。引数を省略すると JUnit は `target/nextest/full/junit.xml`、SST は `POLYISA_SST_REPORT`・`target/specreqs/x86/sst-report.jsonl`・`target/sst-report.jsonl` の順に探す。SST は `full=true` の全件実行だけを証拠として受理する。生成物は人向けの `report.md`、機械可読な `report.jsonl`、失敗連結だけの `failing-linked.jsonl`、JUnit 正規化結果の `junit-cases.jsonl` である。
-- `cargo run -p polyisa-devtool -- check`: 上記に加え、`traceability.md` が再生成結果と一致するかを検査する。
+- `cargo run -p polyisa-devtool -- specreqs:report [junit.xml] [--sst sst.jsonl]`: nextest の JUnit XML と SST の JSONL を読み、Covers 注記・suite-map 経由で要件へ連結し、セルごとの検証状態と failing-linked を `target/specreqs/x86/` に出力する。入力は `--junit` / `--sst` でも指定できる。引数を省略すると JUnit は `target/nextest/full/junit.xml`、SST は `POLYISA_SST_REPORT`・`target/specreqs/x86/sst-report.jsonl`・`target/sst-report.jsonl` の順に探す。SST は `full=true` の全件実行だけを証拠として受理する。生成物は人向けの `report.md`、機械可読な `report.jsonl`、失敗連結だけの `failing-linked.jsonl`、JUnit 正規化結果の `junit-cases.jsonl` である。
+- `cargo run -p polyisa-devtool -- check`: 台帳 JSONL・Covers 注記・`scopes.md` を検査し、`traceability.md` が再生成結果と一致するかを確認する。`task check` から自動的に実行される。
 
 現在の census は x86map に現れる項目をモデル宣言の機能閉包で評価する静的な近似であり、生成デコーダの個別バイト列受理をそのまま実行したものではない。特に接頭辞の相互作用は encoding key の判別子として出力し、適用ケースごとの decode 有無は `when` 述語と表への到達条件から計算する。

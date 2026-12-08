@@ -48,9 +48,63 @@
   - `{"kind":"case",...}`: 差分のあった case。安定 ID はファイルステム+序数の `<stem>#<ordinal>` です。
 - **`POLYISA_DIFF_REPORT`**: オラクル差分のハーネス（`heavy_diff_sde*`、`heavy_oracle_xed`）。`{"kind":"tools",...}` レコードに使った外部ツールと版（`--version` 出力の先頭行、そのまま記録）を残します。オラクルの版で結果の意味が変わり得るため、版のない実行は証拠として弱いものと扱います。
 
-SST の既定（`POLYISA_SST_MAX` 未設定）はファイル先頭 100 件のスクリーニングです。**証拠として受理するのは全件実行（`POLYISA_SST_MAX=0`、レポートで `full=true`）だけ**とします。全件実行はファイルあたり 8088 で 10,000・80286 で 5,000・80386 で 2,500 件あるため、開発時の `task test:full` は既定のままにし、証拠を取る実行では明示的に `POLYISA_SST_MAX=0` と `POLYISA_SST_REPORT` を指定してください。
+SST の既定（`POLYISA_SST_MAX` 未設定）はファイル先頭 100 件のスクリーニングです。**証拠として受理するのは全件実行（`POLYISA_SST_MAX=0`、レポートで `full=true`）だけ**とします。全件実行はファイルあたり 8088 で 10,000・80286 で 5,000・80386 で 2,500 件あるため、開発時の `task test:full` は既定のままにし、証拠を取る実行では明示的に `POLYISA_SST_MAX=0` と `POLYISA_SST_REPORT` を指定してください。この JSONL を仕様要件の検証状態へ連結する手順は「仕様要件台帳との連結」を参照してください。
 
 MOO 形式は版で CYCL（バスサイクル記録）の解釈が変わります。ハーネスはヘッダの major/minor 版を判定し、扱える版以外は失敗にします。読んだ版は `moo` 欄に残るため、レポートから入力データの版をたどれます。
+
+## 仕様要件台帳との連結
+
+x86 の仕様要件台帳は、要件と test 関数・外部スイート case の静的連結を `docs/specreqs/x86/traceability.md` に持ち、実行結果から導いた検証状態は `target/specreqs/x86/` へ分離します。スキーマと語彙の正本は [仕様要件台帳](../specreqs/README.md) で、ここではテストを書く・回す側の運用を定めます。
+
+### Covers 注記の書き方
+
+リポジトリ内テストから要件へ連結するときの粒度は test 関数です。`#[test]` 属性の直上にある連続したコメントブロックへ、要件ごとに 1 行ずつ書きます。
+
+```rust
+// Covers: REQ-X86-0001 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+#[test]
+fn add_raxrbx_width64() {}
+```
+
+`in`・`out`・`obs`・`oracle` は必須で、語彙は次のとおりです。
+
+- `in`: `point` / `partition` / `exhaustive` / `sample`（入力空間の覆い方）
+- `out`: `full` / `partial`（要件の観測点をどこまで検査するか）
+- `obs`: `direct` / `indirect`（観測点を直接読むか、振る舞いから推測するか）
+- `oracle`: `spec` / `hardware` / `tool` / `implementation`（期待値の由来）
+
+`ctx` は `ctx=key:value;key:value` の略記で、複数値はカンマで並べます（例: `ctx=modes:16,32;models:i8088`）。キーは要件の applicability と同じ予約語だけを使い、JSON オブジェクト構文は使いません。要件が applicability を持つとき `ctx` は必須です。`#[ignore]` のテストは証拠に数えません。Covers は要件との連結を示す注記であり、期待値の根拠を示す `Ref:` コメントや回帰ガードの説明を置き換えるものではありません。
+
+### specreqs:report の実行
+
+`cargo run -q -p polyisa-devtool -- specreqs:report` は、JUnit XML・SST JSONL・Covers 注記・suite-map を結合し、`target/specreqs/x86/report.md`（人向け）と `report.jsonl`・`failing-linked.jsonl`・`junit-cases.jsonl`（機械可読）を生成します。生成物はコミットしません。
+
+JUnit の正しい入力は `task test:full` が書き出す `target/nextest/full/junit.xml` です。`default` プロファイルの `task test` では JUnit を書きません。`task test:full` で `test:plan` により除外された重いバイナリは JUnit に現れず、report では not-run として残ります。また `task test:layer` やフィルタ付きの full プロファイル実行も同じパスを上書きするため、層実行後の JUnit は全件の結果ではありません。SST の証拠実行を挟むときは、先に全件 JUnit を退避するか、最後に `task test:full` をやり直してください。24 時間以上古い入力や testcase 0 件の入力は report 生成時に警告されます。
+
+SST を証拠化するには、開発時の先頭 100 件スクリーニングではなく全件実行が必要です。`POLYISA_SST_FILE` を外し、`POLYISA_SST_MAX=0` を指定するとレポートの `full` が true になります。x86 SST データがない環境ではこの実行は失敗するため、データをそろえてから証拠実行してください。JSONL は追記なので、新しい証拠を取るときは古い出力を消してから実行します。例えば次の順序で、全件 JUnit を保存してから SST 全件実行の証拠を作れます。
+
+```sh
+task test:full
+mkdir -p target/specreqs/x86
+cp target/nextest/full/junit.xml target/specreqs/x86/junit-full.xml
+rm -f target/specreqs/x86/sst-report.jsonl
+POLYISA_SST_MAX=0 POLYISA_SST_REPORT=target/specreqs/x86/sst-report.jsonl \
+  cargo nextest run --profile full --config-file .config/nextest.toml --cargo-profile heavy \
+  -E 'binary(/^heavy_conformance_sst80(88|286|386)$/)'
+cargo run -q -p polyisa-devtool -- specreqs:report \
+  --junit target/specreqs/x86/junit-full.xml \
+  --sst target/specreqs/x86/sst-report.jsonl
+```
+
+`full=false` の SST 実行は証拠として受理されず、suite-map の連結は static only / not-run 側に留まります。SST JSONL を指定しない場合も report は生成できますが、外部スイートの実行状態は no-data として扱われます。
+
+### 台帳の更新手順
+
+1. 要件・実装状態・encoding 分母・suite-map を抽出し、`requirements.jsonl`・`implementation.jsonl`・`encodings.jsonl`・`suite-map.jsonl`・`scopes.md` を更新します。`traceability.md` は直接編集しません。
+2. x86map 側の decode 状況または encoding 分母を変えたときは、`cargo run -q -p polyisa-devtool -- specreqs:census` で `encodings.jsonl` の `decode` 欄を更新し、センサス生出力を `target/specreqs/x86/` に書きます。
+3. `cargo run -q -p polyisa-devtool -- specreqs` を実行し、JSONL と Covers 注記を検査しながら `traceability.md` を再生成します。
+4. `task check` を実行します。`devtool check` は同じ台帳検査と `traceability.md` の鮮度確認を行うため、再生成忘れや Covers 文法の誤りはここで失敗します。
+5. 実行時の検証状態まで更新するときは、上記の full nextest・SST 全件実行の証拠をそろえて `specreqs:report` を実行します。レポートは `target/` 側の診断出力なので、コミット対象は静的な台帳と `traceability.md` だけです。
 
 ## テスト設計と期待値の書き方
 
