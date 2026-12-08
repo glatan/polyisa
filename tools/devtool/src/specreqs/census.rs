@@ -368,8 +368,12 @@ fn key_matches(model_key: &Json, ledger_key: &Json) -> bool {
         "modrm",
         "mode",
     ] {
-        if let Some(want) = ledger_key.get(key)
-            && model_key.get(key) != Some(want)
+        // model 側に判別子がない場合、その軸では粗い項目が細かい
+        // ledger 行を包含する（例: x87 の mod による形の分岐は同一
+        // MapInsn が兼ねる）のでマッチとみなす。両側にある場合だけ
+        // 一致を要求する。
+        if let (Some(want), Some(have)) = (ledger_key.get(key), model_key.get(key))
+            && have != want
         {
             return false;
         }

@@ -8,6 +8,9 @@ use polyisa_guest_x86::sem::Gpr;
 use polyisa_mem::{Perms, VirtAddr};
 use polyisa_sem::Backend as _;
 
+// Covers: REQ-X86-0082 in=point out=full obs=direct oracle=spec
+// Covers: REQ-X86-0083 in=point out=full obs=direct oracle=spec
+// Covers: REQ-X86-0084 in=point out=partial obs=direct oracle=spec
 #[test]
 fn x87_legacy_fadd_empty_source_masked_and_unmasked() {
     fn once(fcw: u16) -> (u16, u16, u64, u16) {
@@ -387,6 +390,9 @@ fn run_x87_fchs_empty_operand_masked_and_unmasked() {
     assert_eq!((sig, exp), (0, 0));
 }
 
+// Covers: REQ-X86-0082 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0083 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0084 in=point out=partial obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_x87_fadd_empty_source_underflow_masked_and_unmasked() {
     fn once(fcw: u16) -> (u16, u64, u16) {

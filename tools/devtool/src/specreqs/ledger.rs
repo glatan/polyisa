@@ -67,6 +67,7 @@ const OBSERVABLES: &[&str] = &[
     "rflags.zf",
     "rflags.af",
     "rflags.pf",
+    "x87.st",
     "x87.top",
     "x87.tag",
     "x87.status",

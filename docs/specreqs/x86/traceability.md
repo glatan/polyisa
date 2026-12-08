@@ -8,11 +8,11 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 46 |
-| implementation | 46 |
-| encodings | 27 |
+| requirements | 61 |
+| implementation | 61 |
+| encodings | 35 |
 | suite-map cases | 81 |
-| Covers 注記 | 113 |
+| Covers 注記 | 142 |
 | #[ignore] で除外 | 0 |
 
 
@@ -66,6 +66,21 @@
 | `REQ-X86-0063` | active | state | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64 ビットモードで 32 ビット幅の結果を GPR に書くと上位 32 ビットはゼロになる |
 | `REQ-X86-0064` | active | state | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64 ビットモードで 8/16 ビット幅の結果を GPR に書くと上位ビットは変化しない |
 | `REQ-X86-0054` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REX プレフィックスはオペコードの直前にあるときだけ効力を持つ |
+| `REQ-X86-0070` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | D8h mod!=3 /0 は FADD m32fp にデコードされる |
+| `REQ-X86-0071` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | DCh mod!=3 /0 は FADD m64fp にデコードされる |
+| `REQ-X86-0072` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | DAh mod!=3 /0 は FIADD m32int にデコードされる |
+| `REQ-X86-0073` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | DEh mod!=3 /0 は FIADD m16int にデコードされる |
+| `REQ-X86-0074` | active | decode-form | mandatory | in | implemented | test 2 / encoding 1 / suite 0 | D8 C0+i は FADD ST(0),ST(i) にデコードされる |
+| `REQ-X86-0075` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | DC C0+i は FADD ST(i),ST(0) にデコードされる |
+| `REQ-X86-0076` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | DE C0+i は FADDP ST(i),ST(0) にデコードされる |
+| `REQ-X86-0077` | active | decode-form | mandatory | in | implemented | test 2 / encoding 1 / suite 0 | DE C1 は被演算子なしの FADDP にデコードされる |
+| `REQ-X86-0080` | active | operation | mandatory | in | implemented | test 7 / encoding 0 / suite 0 | FADD/FADDP はソースとデスティネーションの和をデスティネーションの FPU レジスタに書く |
+| `REQ-X86-0081` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | FIADD はメモリの整数を double extended precision に変換してから ST(0) に加算する |
+| `REQ-X86-0082` | active | exception | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | empty な x87 レジスタをソースに参照すると IE と SF が立ち C1 は 0 になる（スタックアンダーフロー #IS） |
+| `REQ-X86-0083` | active | exception | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | invalid-operation が masked のとき、empty source の FADD 系は floating-point indefinite をデスティネーションに書いて実行を続ける |
+| `REQ-X86-0084` | active | exception | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | invalid-operation が unmasked のとき、empty source の FADD 系はデスティネーションと TOP を変えずに #MF ハンドラを呼ぶ |
+| `REQ-X86-0085` | active | state | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | FADDP は結果を格納したあと ST(0) を empty にし TOP を 1 増やしてレジスタスタックを pop する |
+| `REQ-X86-0086` | active | state | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | pop しない FADD/FIADD 形式は TOP とタグのスタック構造を変えない |
 
 
 ## encoding 分母
@@ -99,6 +114,14 @@
 | `{"group":0,"opcode":"83","space":"one-byte"}` | requirementized | present | `REQ-X86-0034` |
 | `{"group":5,"opcode":"83","space":"one-byte"}` | requirementized | present | `REQ-X86-0035` |
 | `{"group":7,"opcode":"83","space":"one-byte"}` | requirementized | present | `REQ-X86-0036` |
+| `{"group":0,"modrm":"mod!=3","opcode":"d8","space":"one-byte"}` | requirementized | present | `REQ-X86-0070` |
+| `{"group":0,"modrm":"mod!=3","opcode":"dc","space":"one-byte"}` | requirementized | present | `REQ-X86-0071` |
+| `{"group":0,"modrm":"mod!=3","opcode":"da","space":"one-byte"}` | requirementized | present | `REQ-X86-0072` |
+| `{"group":0,"modrm":"mod!=3","opcode":"de","space":"one-byte"}` | requirementized | present | `REQ-X86-0073` |
+| `{"group":0,"modrm":"mod=3","opcode":"d8","space":"one-byte"}` | requirementized | present | `REQ-X86-0074` |
+| `{"group":0,"modrm":"mod=3","opcode":"dc","space":"one-byte"}` | requirementized | present | `REQ-X86-0075` |
+| `{"group":0,"modrm":"mod=3","opcode":"de","space":"one-byte"}` | requirementized | present | `REQ-X86-0076` |
+| `{"group":0,"modrm":"mod=3;rm=1","opcode":"de","space":"one-byte"}` | requirementized | present | `REQ-X86-0077` |
 
 
 `decode` は x86map の実装側センサスからの転写で、命令意味論の実装状態ではない。
@@ -307,4 +330,33 @@
 | `REQ-X86-0003` | `run_cmp_si_dx_sets_flags` | `guests/x86/tests/bare_x86run/integer_cmp_test.rs:1688` | in=point out=full obs=direct oracle=spec | modes:64;widths:16 |
 | `REQ-X86-0006` | `run_cmp_si_dx_sets_flags` | `guests/x86/tests/bare_x86run/integer_cmp_test.rs:1689` | in=point out=partial obs=direct oracle=spec | modes:64;widths:16 |
 | `REQ-X86-0023` | `run_cmp_si_dx_sets_flags` | `guests/x86/tests/bare_x86run/integer_cmp_test.rs:1690` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:90` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0074` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:91` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0086` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:92` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_fadd_st1_one_plus_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:126` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0074` | `run_fadd_st1_one_plus_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:127` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_fadd_st1_three_minus_one` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:170` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_x87_fld_fadd_fstp` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:290` | in=point out=partial obs=indirect oracle=spec | modes:32 |
+| `REQ-X86-0070` | `run_x87_fld_fadd_fstp` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:291` | in=point out=partial obs=indirect oracle=spec | modes:32 |
+| `REQ-X86-0085` | `run_x87_fadd_st_pop` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:340` | in=point out=partial obs=indirect oracle=spec | modes:32 |
+| `REQ-X86-0077` | `run_x87_fadd_st_pop` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:341` | in=point out=partial obs=indirect oracle=spec | modes:32 |
+| `REQ-X86-0080` | `run_x87_fadd_st_pop` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:342` | in=point out=partial obs=indirect oracle=spec | modes:32 |
+| `REQ-X86-0071` | `run_fadd_m64_rip_adds_double` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:692` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_fadd_m64_rip_adds_double` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:693` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0075` | `run_fadd_sti_st0_dc_form` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:726` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0080` | `run_fadd_sti_st0_dc_form` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:727` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0086` | `run_fadd_sti_st0_dc_form` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:728` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0072` | `run_fiadd_m32_converts_and_adds` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:766` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0081` | `run_fiadd_m32_converts_and_adds` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:767` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0073` | `run_fiadd_m16_converts_and_adds` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:799` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0081` | `run_fiadd_m16_converts_and_adds` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:800` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0085` | `run_faddp_pop_marks_empty_and_increments_top` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:832` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0076` | `run_faddp_pop_marks_empty_and_increments_top` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:833` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0077` | `run_faddp_pop_marks_empty_and_increments_top` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:834` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0082` | `x87_legacy_fadd_empty_source_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:11` | in=point out=full obs=direct oracle=spec | — |
+| `REQ-X86-0083` | `x87_legacy_fadd_empty_source_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:12` | in=point out=full obs=direct oracle=spec | — |
+| `REQ-X86-0084` | `x87_legacy_fadd_empty_source_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:13` | in=point out=partial obs=direct oracle=spec | — |
+| `REQ-X86-0082` | `run_x87_fadd_empty_source_underflow_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:393` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0083` | `run_x87_fadd_empty_source_underflow_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:394` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0084` | `run_x87_fadd_empty_source_underflow_masked_and_unmasked` | `guests/x86/tests/bare_x86run/x87_exceptions_pending.rs:395` | in=point out=partial obs=direct oracle=spec | modes:64 |
 

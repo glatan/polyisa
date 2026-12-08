@@ -38,7 +38,7 @@ schema 名はファイルごとに `specreqs.requirements/1`、`specreqs.impleme
 
 `applicability` は構造化オブジェクトで、配列内は OR、キー間は AND と読む。予約キーは `modes`（16/32/64）、`widths`（8/16/32/64/80）、`privilege`（`cpl0`/`cpl3`/`hosted-user`）、`vendor`（`intel`/`amd`）、`models`、`extensions`、`abi`、`os`。省略したキーは無制限である。NOT が必要な条件は要件を分割する。
 
-x86 の `observables` の初期語彙は `gpr`、`memory`、`pc`、`rflags.cf`、`rflags.of`、`rflags.sf`、`rflags.zf`、`rflags.af`、`rflags.pf`、`x87.top`、`x87.tag`、`x87.status`、`exception` とする。語彙を増やすときはこの README と検査器を同時に更新する。
+x86 の `observables` の初期語彙は `gpr`、`memory`、`pc`、`rflags.cf`、`rflags.of`、`rflags.sf`、`rflags.zf`、`rflags.af`、`rflags.pf`、`x87.st`、`x87.top`、`x87.tag`、`x87.status`、`exception` とする。`x87.st` は x87 データレジスタの内容（80 ビット値）を示す。語彙を増やすときはこの README と検査器を同時に更新する。
 
 `sources` は確認記録である。各要素は `spec`、`rev`、`confirmed` を持ち、`spec` は [../references.md](../references.md) 登録済みで用途 R/F を持つ ID、`rev` は台帳の版表記（巻別文書では対象巻の部分表記）と一致させる。`confirmed` は次のいずれかである。
 

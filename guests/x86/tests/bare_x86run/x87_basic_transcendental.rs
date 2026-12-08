@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! x87 FPU の基本四則演算・平方根および超越関数・部分剰余命令の実行テストである。
 
-use crate::harness::{ExitOne, X64Exit, bare_x86_env, run32, x87_recalc_tag, x87_tag};
+use crate::harness::{
+    ExitOne, X64Exit, bare_x86_env, run32, x87_recalc_tag, x87_seed_valid, x87_tag,
+};
 use polyisa_cli::run_x86::{self, Outcome};
 use polyisa_engine::bare::BareEnv;
 use polyisa_guest_x86::sem::Gpr;
@@ -85,6 +87,9 @@ fn run_fmulp_st1_one_and_a_half_squared() {
     );
 }
 
+// Covers: REQ-X86-0080 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0074 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0086 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_fadd_st0_doubles_three() {
     // D8 C0 = fadd %st(0), %st(0)。3+3=6。seq 0x4d097d。
@@ -118,6 +123,8 @@ fn run_fadd_st0_doubles_three() {
     );
 }
 
+// Covers: REQ-X86-0080 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0074 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_fadd_st1_one_plus_three() {
     // D8 C1 = fadd %st(0), %st(1)。1+3=4。ST(1) はそのまま。
@@ -160,6 +167,7 @@ fn run_fadd_st1_one_plus_three() {
     );
 }
 
+// Covers: REQ-X86-0080 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_fadd_st1_three_minus_one() {
     // D8 C1。3+(-1)=2。
@@ -279,6 +287,8 @@ fn run_fsubp_st1_subtracts_and_pops() {
     assert_eq!(run(0x4000, three, 0x4000, three), (0, 0));
 }
 
+// Covers: REQ-X86-0080 in=point out=partial obs=indirect oracle=spec ctx=modes:32
+// Covers: REQ-X86-0070 in=point out=partial obs=indirect oracle=spec ctx=modes:32
 #[test]
 fn run_x87_fld_fadd_fstp() {
     // fld m64 [1.5]; fadd m32 [0.5]; fstp m64 [dst] → 2.0。
@@ -327,6 +337,9 @@ fn run_x87_fsqrt() {
     assert_eq!(out, Outcome::Exit(0x4000_0000));
 }
 
+// Covers: REQ-X86-0085 in=point out=partial obs=indirect oracle=spec ctx=modes:32
+// Covers: REQ-X86-0077 in=point out=partial obs=indirect oracle=spec ctx=modes:32
+// Covers: REQ-X86-0080 in=point out=partial obs=indirect oracle=spec ctx=modes:32
 #[test]
 fn run_x87_fadd_st_pop() {
     // fld m64 [1.5]; fld m64 [2.5]; faddp st(1) → st0=4.0、stack は 1 段。
@@ -674,4 +687,179 @@ fn run_x87_transcendental_hook_updates_last_instruction() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::fip_ref()), 0x1002);
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::fop_ref()), 0);
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::fdp_ref()), 0x5555);
+}
+
+// Covers: REQ-X86-0071 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0080 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_fadd_m64_rip_adds_double() {
+    // DC 05 FA0F0000 = fadd m64 [rip+0xffa]。1.5 + 2.5 = 4.0。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(polyisa_guest_x86::sem::top_ref(), 0u16);
+    x87_seed_valid(&mut env, 0, 0xC000_0000_0000_0000, 0x3FFF); // 1.5
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xDC, 0x05, 0xFA, 0x0F, 0x00, 0x00])
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &2.5f64.to_le_bytes())
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1006 });
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(0)),
+        0x4001
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(0)),
+        0x8000_0000_0000_0000
+    );
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::top_ref()), 0);
+}
+
+// Covers: REQ-X86-0075 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0080 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0086 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_fadd_sti_st0_dc_form() {
+    // DC C1 = fadd %st(1), %st(0)。ST(1) に 1+3=4 を書き、ST(0) は 3 のまま。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(polyisa_guest_x86::sem::top_ref(), 0u16);
+    x87_seed_valid(&mut env, 0, 0xC000_0000_0000_0000, 0x4000); // 3.0
+    x87_seed_valid(&mut env, 1, 0x8000_0000_0000_0000, 0x3FFF); // 1.0
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xDC, 0xC1])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(1)),
+        0x4001
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(1)),
+        0x8000_0000_0000_0000
+    );
+    // ST(0) は不変で TOP も動かない。
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(0)),
+        0x4000
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(0)),
+        0xC000_0000_0000_0000
+    );
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::top_ref()), 0);
+}
+
+// Covers: REQ-X86-0072 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0081 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_fiadd_m32_converts_and_adds() {
+    // DA 05 FA0F0000 = fiadd m32int [rip+0xffa]。1.0 + 7 = 8.0。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(polyisa_guest_x86::sem::top_ref(), 0u16);
+    x87_seed_valid(&mut env, 0, 0x8000_0000_0000_0000, 0x3FFF); // 1.0
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xDA, 0x05, 0xFA, 0x0F, 0x00, 0x00])
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &7i32.to_le_bytes())
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1006 });
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(0)),
+        0x4002
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(0)),
+        0x8000_0000_0000_0000
+    );
+}
+
+// Covers: REQ-X86-0073 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0081 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_fiadd_m16_converts_and_adds() {
+    // DE 05 FA0F0000 = fiadd m16int [rip+0xffa]。3.0 + (-2) = 1.0。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(polyisa_guest_x86::sem::top_ref(), 0u16);
+    x87_seed_valid(&mut env, 0, 0xC000_0000_0000_0000, 0x4000); // 3.0
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xDE, 0x05, 0xFA, 0x0F, 0x00, 0x00])
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &(-2i16).to_le_bytes())
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1006 });
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(0)),
+        0x3FFF
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(0)),
+        0x8000_0000_0000_0000
+    );
+}
+
+// Covers: REQ-X86-0085 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0076 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0077 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+#[test]
+fn run_faddp_pop_marks_empty_and_increments_top() {
+    // DE C1 = faddp。ST(1) に 1.5+2.5=4.0 を残し、旧 ST(0) の物理レジスタは
+    // empty(3) になり TOP は 0 から 1 へ進む。
+    // Ref: SPEC-X86-INTEL-SDM (v093).
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.set(polyisa_guest_x86::sem::top_ref(), 0u16);
+    x87_seed_valid(&mut env, 0, 0xA000_0000_0000_0000, 0x4000); // 2.5
+    x87_seed_valid(&mut env, 1, 0xC000_0000_0000_0000, 0x3FFF); // 1.5
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0xDE, 0xC1])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::top_ref()), 1);
+    // 旧 ST(0)（物理 0）の tag は empty。結果の物理 1 は 4.0 で valid。
+    assert_eq!(x87_tag(&mut env, 0), 3);
+    assert_eq!(x87_tag(&mut env, 1), 0);
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_exp_ref(1)),
+        0x4001
+    );
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::st_sig_ref(1)),
+        0x8000_0000_0000_0000
+    );
 }
