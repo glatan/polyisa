@@ -14,8 +14,8 @@
 //!   追従するので、コーパスに VEX/EVEX/XOP/REX2 のヘッドも含める。
 //! - ニーモニックは ICLASS（大文字）を小文字にして比較。別名は表で吸収。
 //!
-//! ツールが無ければスキップする（testkit::reqs がフィルタを掛ける）。
-//! オペランドの比較はしない。
+//! ツールがない環境では test:plan がこのバイナリを除外し、到達して
+//! ツールがなければ失敗とする。オペランドの比較はしない。
 
 use polyisa_guest_x86::{
     FEAT_BITS, MODE_ADR_A32, MODE_ADR_A64, MODE_ADR_SHIFT, MODE_M64, MODE_OPD_O32, MODE_OPD_SHIFT,
@@ -1590,8 +1590,10 @@ fn oracle_xed_decode_diff() {
         })
         .map(|s| s.to_string())
     else {
-        eprintln!("xed がない。スキップ");
-        return;
+        // ツールがない環境では test:plan がこのバイナリを除外する。ここに
+        // 到達したのにツールがないのは環境の不備なので失敗にする
+        // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+        panic!("xed がない。test:plan 経由の実行で除外すること");
     };
     // オラクルの版を証拠出力に残す（版で decode 結果が変わり得るため）。
     polyisa_testkit::report::report_tools(
