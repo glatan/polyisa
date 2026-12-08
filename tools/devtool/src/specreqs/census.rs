@@ -208,10 +208,12 @@ fn encoding_key(map_name: &str, opcode: u8, insn: &MapInsn) -> Json {
     };
     let layer = if insn.promoted || insn.evex.is_some() {
         "evex"
+    } else if map_name.starts_with("map_xop") {
+        // XOP 項目は VEX と同じ符号化フィールドを `vex` に入れて
+        // 表すが、encoding key の layer は接頭辞空間側で分ける。
+        "xop"
     } else if insn.vex.is_some() {
         "vex"
-    } else if map_name.starts_with("map_xop") {
-        "xop"
     } else {
         "legacy"
     };

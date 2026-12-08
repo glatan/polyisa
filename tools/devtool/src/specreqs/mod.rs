@@ -7,7 +7,7 @@ mod covers;
 mod junit;
 mod ledger;
 mod report;
-mod trace;
+mod traceability;
 
 use std::path::{Path, PathBuf};
 
@@ -15,13 +15,13 @@ use ledger::Ledger;
 
 pub(crate) fn run_specreqs(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
     let (ledger, hits, warnings) = load_with_covers(root, "x86")?;
-    let path = trace::write_traceability(&ledger, &hits)?;
+    let path = traceability::write_traceability(&ledger, &hits)?;
     Ok((vec![path], warnings))
 }
 
 pub(crate) fn check_specreqs_fresh(root: &Path) -> Result<(), String> {
     let (ledger, hits, _) = load_with_covers(root, "x86")?;
-    trace::check_traceability_fresh(&ledger, &hits)
+    traceability::check_traceability_fresh(&ledger, &hits)
 }
 
 pub(crate) fn run_census(root: &Path) -> Result<Vec<PathBuf>, String> {

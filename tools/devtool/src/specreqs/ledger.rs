@@ -259,7 +259,7 @@ fn validate_requirements(
         let Some(id) = req_string(&row.value, "id", &at, errors) else {
             continue;
         };
-        if valid_req_id(id, &ledger.isa).is_none() {
+        if !valid_req_id(id, &ledger.isa) {
             errors.push(format!(
                 "{at}: id は REQ-{}-<数字> の形であること",
                 ledger.isa.to_uppercase()
@@ -285,7 +285,7 @@ fn validate_requirements(
         let superseded_by = row.value.get("superseded_by");
         if lifecycle == "superseded" {
             match superseded_by.and_then(Json::as_str) {
-                Some(target) if valid_req_id(target, &ledger.isa).is_some() => {}
+                Some(target) if valid_req_id(target, &ledger.isa) => {}
                 _ => errors.push(format!("{at}: superseded には superseded_by が必要")),
             }
         } else if superseded_by.is_some() {
@@ -566,8 +566,12 @@ fn validate_encoding_key(v: &Json, at: &str, errors: &mut Vec<String>) {
         errors.push(format!("{at}.space: 空でない文字列であること"));
     }
     match v.get("opcode").and_then(Json::as_str) {
-        Some(op) if op.len() == 2 && op.bytes().all(|b| b.is_ascii_hexdigit()) => {}
-        _ => errors.push(format!("{at}.opcode: 2 桁の 16 進文字列であること")),
+        Some(op)
+            if op.len() == 2
+                && op
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => {}
+        _ => errors.push(format!("{at}.opcode: 2 桁の小文字 16 進文字列であること")),
     }
     if let Some(group) = v.get("group") {
         match group.as_num() {
@@ -797,13 +801,12 @@ fn validate_scopes(path: &Path, errors: &mut Vec<String>) {
     }
 }
 
-fn valid_req_id(id: &str, isa: &str) -> Option<u32> {
+fn valid_req_id(id: &str, isa: &str) -> bool {
     let prefix = format!("REQ-{}-", isa.to_uppercase());
-    let digits = id.strip_prefix(&prefix)?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+    let Some(digits) = id.strip_prefix(&prefix) else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn rev_matches(ledger_rev: &str, source_rev: &str) -> bool {
@@ -1035,9 +1038,10 @@ mod tests {
 
     #[test]
     fn requirement_id_shape() {
-        assert_eq!(valid_req_id("REQ-X86-0001", "x86"), Some(1));
-        assert_eq!(valid_req_id("REQ-X86-1", "x86"), Some(1));
-        assert!(valid_req_id("REQ-X86-", "x86").is_none());
-        assert!(valid_req_id("REQ-A64-0001", "x86").is_none());
+        assert!(valid_req_id("REQ-X86-0001", "x86"));
+        assert!(valid_req_id("REQ-X86-1", "x86"));
+        assert!(valid_req_id("REQ-X86-999999999999999999", "x86"));
+        assert!(!valid_req_id("REQ-X86-", "x86"));
+        assert!(!valid_req_id("REQ-A64-0001", "x86"));
     }
 }
