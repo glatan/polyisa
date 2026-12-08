@@ -259,6 +259,32 @@ pub(crate) fn cmd_matrix_ref(args: &[String]) -> i32 {
     0
 }
 
+#[cfg(unix)]
+fn link_testdata(root: &Path, td_link: &Path) {
+    // .testdata は巨大（8GB+）で zoneinfo のハードリンクが tar を
+    // 壊すため除外し、実体へのシンボリックリンクで参照する。
+    // 読み取り用途（fixture 参照）はこれで足りる。
+    if !td_link.exists() {
+        let _ = std::os::unix::fs::symlink(root.join(".testdata"), td_link);
+    } else if td_link.is_dir() && !td_link.is_symlink() {
+        // 実ディレクトリとして部分的に存在する場合（過去の複製等）は、
+        // 不足しているトップレベルエントリを実体への symlink で補完する。
+        // 受入計測が fixture を snap 経由の相対パスで解決できることが前提。
+        if let Ok(rd) = std::fs::read_dir(root.join(".testdata")) {
+            for ent in rd.flatten() {
+                let name = ent.file_name();
+                let dst = td_link.join(&name);
+                if !dst.exists() {
+                    let _ = std::os::unix::fs::symlink(ent.path(), &dst);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn link_testdata(_root: &Path, _td_link: &Path) {}
+
 /// emu 内ビルド。B/C セルの前半。
 pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
     let Some(cell) = args.first() else {
@@ -347,26 +373,8 @@ pub(crate) fn cmd_matrix_build(args: &[String]) -> i32 {
             return 2;
         }
     }
-    // .testdata は巨大（8GB+）で zoneinfo のハードリンクが tar を
-    // 壊すため除外し、実体へのシンボリックリンクで参照する。
-    // 読み取り用途（fixture 参照）はこれで足りる。
     let td_link = snap.join(".testdata");
-    if !td_link.exists() {
-        let _ = std::os::unix::fs::symlink(root.join(".testdata"), &td_link);
-    } else if td_link.is_dir() && !td_link.is_symlink() {
-        // 実ディレクトリとして部分的に存在する場合（過去の複製等）は、
-        // 不足しているトップレベルエントリを実体への symlink で補完する。
-        // 受入計測が fixture を snap 経由の相対パスで解決できることが前提。
-        if let Ok(rd) = std::fs::read_dir(root.join(".testdata")) {
-            for ent in rd.flatten() {
-                let name = ent.file_name();
-                let dst = td_link.join(&name);
-                if !dst.exists() {
-                    let _ = std::os::unix::fs::symlink(ent.path(), &dst);
-                }
-            }
-        }
-    }
+    link_testdata(&root, &td_link);
     println!("matrix: {cell}: emu ビルド開始");
     let t0 = std::time::Instant::now();
     let mut cmd = std::process::Command::new(&cli);

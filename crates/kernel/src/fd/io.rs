@@ -5,7 +5,9 @@
 use std::rc::Rc;
 
 use super::pipe_sock::{PipeRead, PipeWrite};
-use super::table::{FdTable, reg_events_match, sock_ready, target_ready};
+#[cfg(unix)]
+use super::table::sock_ready;
+use super::table::{FdTable, reg_events_match, target_ready};
 use super::target::{FdRead, FdSeek, FdTarget, FdWrite, Ready};
 
 impl FdTable {
