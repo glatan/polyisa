@@ -145,10 +145,14 @@ fn jcc_taken(op: u8, f: u16) -> bool {
 #[test]
 fn sst8088_cycles() {
     let dir = testdata();
-    if !dir.is_dir() {
-        eprintln!("sst-8088 のデータがない。スキップ");
-        return;
-    }
+    // データがない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのにデータがないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        dir.is_dir(),
+        "{} がない。testdata:fetch で取得するか、test:plan 経由の実行で除外すること",
+        dir.display()
+    );
     let max: usize = std::env::var("POLYISA_SST_MAX")
         .ok()
         .and_then(|s| s.parse().ok())

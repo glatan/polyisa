@@ -387,10 +387,14 @@ fn testdata() -> PathBuf {
 #[test]
 fn sst68000_conformance() {
     let dir = testdata().join("v1");
-    if !dir.is_dir() {
-        eprintln!("sst-68000 のデータがない。スキップ");
-        return;
-    }
+    // データがない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのにデータがないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        dir.is_dir(),
+        "{} がない。testdata:fetch で取得するか、test:plan 経由の実行で除外すること",
+        dir.display()
+    );
     // 1 ファイルあたりの実行数。0 は全件。
     let max: usize = std::env::var("POLYISA_SST_MAX")
         .ok()

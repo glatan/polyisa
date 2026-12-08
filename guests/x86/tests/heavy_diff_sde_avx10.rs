@@ -5,8 +5,8 @@
 //! AVX10.2 の conversion、min/max、FP16 dot product、整数 byte 変換を
 //! 通る静的 ELF を作り、出力ベクトルと MXCSR を stdout へ書く。
 //! 入力には zero、符号、denormal、Inf、NaN、丸め境界を混ぜ、同じ ELF を
-//! polyisa と `sde64 -dmr` で比較する。sde64 または clang がなければ
-//! スキップする。
+//! polyisa と `sde64 -dmr` で比較する。sde64・clang がない環境では
+//! test:plan がこのバイナリを除外する。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -227,13 +227,15 @@ fn poly_run(bytes: &[u8], path: &str) -> (Vec<u8>, Result<u64, String>) {
 
 #[test]
 fn diff_sde_avx10_numeric_corpus() {
-    if Command::new("clang").arg("--version").output().is_err() {
-        eprintln!("clang がない。スキップ");
-        return;
-    }
+    // 工具がない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのに工具がないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        Command::new("clang").arg("--version").output().is_ok(),
+        "clang がない。test:plan 経由の実行で除外すること"
+    );
     let Some(sde) = sde_path() else {
-        eprintln!("sde64 がない。スキップ");
-        return;
+        panic!("sde64 がない。test:plan 経由の実行で除外すること");
     };
     // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
     polyisa_testkit::report::report_tools(

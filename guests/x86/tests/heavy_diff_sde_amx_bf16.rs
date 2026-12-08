@@ -4,7 +4,8 @@
 //!
 //! TDPBF16PS の partial-sum 丸め・denormal flush・NaN/Inf 伝播を
 //! 特殊値を混ぜた corpus で polyisa と `sde64 -future` の両方に通し、
-//! tilestored 出力を比較する。sde64 または clang がなければスキップする。
+//! tilestored 出力を比較する。sde64・clang がない環境では test:plan が
+//! このバイナリを除外する。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -227,13 +228,15 @@ fn poly_run(bytes: &[u8], path: &str) -> (Vec<u8>, Option<u64>) {
 
 #[test]
 fn diff_sde_amx_bf16_numeric() {
-    if Command::new("clang").arg("--version").output().is_err() {
-        eprintln!("clang がない。スキップ");
-        return;
-    }
+    // 工具がない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのに工具がないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        Command::new("clang").arg("--version").output().is_ok(),
+        "clang がない。test:plan 経由の実行で除外すること"
+    );
     let Some(sde) = sde_path() else {
-        eprintln!("sde64 がない。スキップ");
-        return;
+        panic!("sde64 がない。test:plan 経由の実行で除外すること");
     };
     // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
     polyisa_testkit::report::report_tools(

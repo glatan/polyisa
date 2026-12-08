@@ -6,7 +6,7 @@
 //! スナップショット比較はできない。ケースごとに最小の静的 ELF を
 //! 作り、polyisa と `sde64 -dmr` の両方で実行し、
 //! 終了シグナル（#UD→SIGILL、#GP→SIGSEGV）が一致することを比較する。
-//! sde64 または clang がなければスキップする。
+//! sde64・clang がない環境では test:plan がこのバイナリを除外する。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -165,13 +165,15 @@ fn poly_run(bytes: &[u8], path: &str) -> Option<u64> {
 
 #[test]
 fn diff_sde_apx_negative() {
-    if Command::new("clang").arg("--version").output().is_err() {
-        eprintln!("clang がない。スキップ");
-        return;
-    }
+    // 工具がない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのに工具がないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        Command::new("clang").arg("--version").output().is_ok(),
+        "clang がない。test:plan 経由の実行で除外すること"
+    );
     let Some(sde) = sde_path() else {
-        eprintln!("sde64 がない。スキップ");
-        return;
+        panic!("sde64 がない。test:plan 経由の実行で除外すること");
     };
     // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
     polyisa_testkit::report::report_tools(

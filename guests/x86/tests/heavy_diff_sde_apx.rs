@@ -6,7 +6,7 @@
 //! dfv 意味、push2/pop2/push2p/pop2p の往復、NF 指定の旗不変）を
 //! `sde64 -dmr` と比較する。命令バイト列は bare_x86run の run64_apx
 //! で検証済みのものを .byte で埋め込む（clang は APX mnemonic を
-//! 知らない）。sde64 または clang がなければスキップする。
+//! 知らない）。sde64・clang がない環境では test:plan がこのバイナリを除外する。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -154,13 +154,15 @@ fn poly_run(bytes: &[u8], path: &str) -> (Vec<u8>, Option<u64>) {
 
 #[test]
 fn diff_sde_apx() {
-    if Command::new("clang").arg("--version").output().is_err() {
-        eprintln!("clang がない。スキップ");
-        return;
-    }
+    // 工具がない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのに工具がないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        Command::new("clang").arg("--version").output().is_ok(),
+        "clang がない。test:plan 経由の実行で除外すること"
+    );
     let Some(sde) = sde_path() else {
-        eprintln!("sde64 がない。スキップ");
-        return;
+        panic!("sde64 がない。test:plan 経由の実行で除外すること");
     };
     // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
     polyisa_testkit::report::report_tools(

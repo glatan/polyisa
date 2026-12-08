@@ -22,7 +22,8 @@
 //!   比較対象から除く。比較は rsp を含む残り 31 GPR、ユーザ可視フラグ、
 //!   最終メモリ/スタック。命令ごとに定義済み旗のマスクを掛ける。
 //!
-//! sde64 が無ければスキップする（testkit::reqs でもフィルタ済み）。
+//! sde64 がない環境では test:plan がこのバイナリを除外し、到達して工具が
+//! なければ失敗とする。
 
 #![allow(unsafe_code)]
 
@@ -1096,9 +1097,11 @@ mod imp {
     }
 
     pub fn run() {
+        // 工具がない環境では test:plan がこのバイナリを除外する。ここに
+        // 到達したのに工具がないのは環境の不備なので失敗にする
+        // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
         let Some(sde) = sde_path() else {
-            eprintln!("sde64 がない。スキップ");
-            return;
+            panic!("sde64 がない。test:plan 経由の実行で除外すること");
         };
         // オラクルの版を証拠出力に残す（版でオラクルの挙動が変わり得るため）。
         polyisa_testkit::report::report_tools(
