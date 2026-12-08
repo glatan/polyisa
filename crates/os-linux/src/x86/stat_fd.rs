@@ -17,17 +17,6 @@ pub fn sys_flock(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 
-pub fn sys_inotify_add_watch(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    set64(env, Gpr(0), cx.neg(EPERM));
-    Some(TrapOutcome::Handled)
-}
-
-pub fn sys_inotify_init1(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // inotify。監視は持たず EPERM。inotifyd の失敗形合わせ。
-    set64(env, Gpr(0), cx.neg(EPERM));
-    Some(TrapOutcome::Handled)
-}
-
 pub fn sys_ioctl(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // ioctl(fd, request, ...)。端末要求は ENOTTY。
     // FS_IOC_GETFLAGS はフラグなしを返す。lsattr がこれでダッシュを出す。
@@ -647,42 +636,6 @@ pub fn sys_llseek(
     }
     Some(TrapOutcome::Handled)
 }
-pub fn sys_fchdir(
-    fds: &FdTable,
-    std_paths: &[Option<String>; 3],
-    cwd: &mut String,
-    env: &mut BareEnv,
-    cx: &SysCtx,
-) -> Option<TrapOutcome> {
-    // fchdir(fd)。覚えたパスがディレクトリなら cwd にする。envdir が使う。
-    // Ref: SRC-LINUX (7.3).
-    let fd = get64(env, cx.r_a) as u32;
-    let path = if fd < 3 {
-        std_paths.get(fd as usize).and_then(|p| p.as_deref())
-    } else {
-        fds.path_of(fd)
-    };
-    let Some(path) = path.map(str::to_owned) else {
-        set64(env, Gpr(0), cx.neg(EBADF));
-        return Some(TrapOutcome::Handled);
-    };
-    let errno = match std::fs::metadata(&path) {
-        Ok(meta) if meta.is_dir() => {
-            cwd.clear();
-            cwd.push_str(&path);
-            set64(env, Gpr(0), 0);
-            return Some(TrapOutcome::Handled);
-        }
-        Ok(_) => ENOTDIR,
-        Err(err) => match err.kind() {
-            std::io::ErrorKind::NotFound => ENOENT,
-            std::io::ErrorKind::PermissionDenied => EACCES,
-            _ => ENOENT,
-        },
-    };
-    set64(env, Gpr(0), cx.neg(errno));
-    Some(TrapOutcome::Handled)
-}
 pub fn sys_getdents64(
     fds: &FdTable,
     std_paths: &[Option<String>; 3],
@@ -819,9 +772,6 @@ pub fn sys_getdents64(
     Some(TrapOutcome::Handled)
 }
 
-pub fn sys_inotify_init(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    sys_inotify_init1(env, cx)
-}
 pub fn sys_fsync(valid: bool, env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // fsync(fd)。ホストへは流さず、開いている fd なら 0。
     // Ref: SRC-LINUX (7.3).

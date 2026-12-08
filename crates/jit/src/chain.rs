@@ -4,7 +4,9 @@
 
 use polyisa_engine::interp::InterpBackend;
 
+#[cfg(all(unix, target_arch = "x86_64"))]
 use crate::ctx::chain_site;
+#[cfg(all(unix, target_arch = "x86_64"))]
 use crate::prof::{
     CHAIN_ALT, CHAIN_COLD, CHAIN_STALE, CHAIN_UNRES, PROF_HOOK, chain_measure_enabled,
     prof_enabled, prof_tick,
@@ -33,7 +35,10 @@ pub(crate) fn nochain_enabled() -> bool {
 /// 行う（`blocks` への挿入・invalidate は呼び出しの合間にホスト側で
 /// 起こるので、実行中に参照するマップは不変）。
 pub(crate) struct ChainScope<T: Translate> {
+    // `lib.rs` が全ターゲットで構築するが、参照するのは x86_64 Unix の `chain_lookup_body` のみ。
+    #[cfg_attr(not(all(unix, target_arch = "x86_64")), expect(dead_code))]
     pub(crate) blocks: *const FastMap<u64, BlockCell>,
+    #[cfg_attr(not(all(unix, target_arch = "x86_64")), expect(dead_code))]
     pub(crate) t: *const T,
 }
 
@@ -92,6 +97,7 @@ pub(crate) unsafe extern "sysv64" fn chain_lookup<T: Translate>(
 }
 
 /// `chain_lookup` の本体（計装の外側）。安全性は `chain_lookup` と同じ。
+#[cfg(all(unix, target_arch = "x86_64"))]
 unsafe fn chain_lookup_body<T: Translate>(
     ctx: *mut RtCtx,
     pc: u64,

@@ -138,15 +138,19 @@ pub fn eip_of(env: &mut BareEnv) -> u32 {
 
 mod fs_ops;
 mod mem_time_sys;
+mod net_stub;
 mod proc_sched;
 mod signal_frame;
+mod signal_ops;
 mod stat_fd;
 
 pub use fs_ops::*;
 pub use mem_time_sys::*;
+pub use net_stub::*;
 pub use proc_sched::*;
 pub(crate) use signal_frame::signal_user_xfeatures;
 pub use signal_frame::*;
+pub use signal_ops::*;
 pub use stat_fd::*;
 
 /// Linux の syscall 処理（`cli` から移管した `Linux` 状態機械）。

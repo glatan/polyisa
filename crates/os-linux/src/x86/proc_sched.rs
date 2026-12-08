@@ -41,12 +41,6 @@ pub fn sys_getuid(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
     Some(TrapOutcome::Handled)
 }
 
-pub fn sys_rt_sigtimedwait(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // 待ち受けはせず、期限切れとして EAGAIN を返す。init が呼ぶ。本格は GAP-0026。
-    set64(env, Gpr(0), cx.neg(EAGAIN));
-    Some(TrapOutcome::Handled)
-}
-
 pub fn sys_sched_get_priority_max(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // sched_get_priority_max(policy)。chrt が方針の上限を読む。Ref: SRC-LINUX (7.3).
     let Some((_, max)) = sched_priority_bounds(get64(env, cx.r_a)) else {
@@ -95,29 +89,6 @@ pub fn sys_setpriority(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
 pub fn sys_setuid(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
     // setuid 系。資格は変えず常に EPERM。passwd / chpasswd の失敗形合わせ。
     set64(env, Gpr(0), cx.neg(EPERM));
-    Some(TrapOutcome::Handled)
-}
-
-pub fn sys_tgkill(env: &mut BareEnv, cx: &SysCtx) -> Option<TrapOutcome> {
-    // tgkill(tgid, tid, sig)。単一スレッド試作として sig==0 は 0 を返す。
-    // シグナル番号が範囲外なら EINVAL.
-    let sig = if cx.is64 {
-        get64(env, Gpr(2))
-    } else {
-        u64::from(env.backend.get(Gpr(2).state()))
-    };
-    if sig > 64 {
-        set64(env, Gpr(0), cx.neg(EINVAL));
-        return Some(TrapOutcome::Handled);
-    }
-    // sig==0 は存在確認であり 0 を返す。他のシグナルは無視して 0 とする。
-    set64(env, Gpr(0), 0);
-    Some(TrapOutcome::Handled)
-}
-
-pub fn sys_tkill(env: &mut BareEnv, _cx: &SysCtx) -> Option<TrapOutcome> {
-    // tkill。単一ゲストでは対象が自分以外に無く、成功として無視する。
-    set64(env, Gpr(0), 0);
     Some(TrapOutcome::Handled)
 }
 

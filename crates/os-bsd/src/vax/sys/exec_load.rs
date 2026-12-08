@@ -11,30 +11,6 @@ use super::{Bsd, Disp, P0_TOP, STACK_SZ, STACK_TOP, host_err};
 use crate::vax::errno;
 
 impl Bsd {
-    /// `break`/`sbrk` 共通部。`abs` なら絶対の新ブレーク、
-    /// さもなくば増分。戻りは `abs` で 0、増分で旧ブレーク。
-    pub(super) fn sys_brk(&mut self, env: &mut BareEnv, v: u32, abs: bool) -> Disp {
-        let old = self.brk;
-        let new = if abs { v } else { self.brk.wrapping_add(v) };
-        if new < self.data_lo {
-            return Disp::Fail(errno::EINVAL);
-        }
-        if u64::from(new) >= u64::from(STACK_TOP - STACK_SZ) {
-            return Disp::Fail(errno::ENOMEM);
-        }
-        let hi = (u64::from(new) + polyisa_mem::PAGE_SIZE - 1) & !(polyisa_mem::PAGE_SIZE - 1);
-        let cur = (u64::from(old) + polyisa_mem::PAGE_SIZE - 1) & !(polyisa_mem::PAGE_SIZE - 1);
-        if hi > cur {
-            let pages = (hi - cur) / polyisa_mem::PAGE_SIZE;
-            let perms = Perms(Perms::R.0 | Perms::W.0);
-            if env.backend.mem.map(VirtAddr(cur), pages, perms).is_err() {
-                return Disp::Fail(errno::ENOMEM);
-            }
-        }
-        self.brk = new;
-        Disp::Ret(if abs { 0 } else { old })
-    }
-
     /// execve(name, argv, envp)。成功したら戻らない —— 空間を
     /// 組み替えてエントリへ跳ぶ。fd は持ち越す。
     pub(super) fn sys_exec(&mut self, env: &mut BareEnv, name: u32, argp: u32, _envp: u32) -> Disp {

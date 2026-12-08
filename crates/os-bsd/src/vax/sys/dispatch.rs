@@ -5,8 +5,9 @@
 use std::io::{Seek as _, SeekFrom};
 
 use polyisa_engine::bare::BareEnv;
+use polyisa_mem::{Perms, VirtAddr};
 
-use super::{Bsd, Disp, NAMES, NOFILE, PipeEnd, SigEnt, host_err};
+use super::{Bsd, Disp, NAMES, NOFILE, PipeEnd, STACK_SZ, STACK_TOP, SigEnt, host_err};
 use crate::vax::{errno, sig};
 
 impl Bsd {
@@ -776,5 +777,29 @@ impl Bsd {
                 Disp::Fail(errno::EINVAL)
             }
         }
+    }
+
+    /// `break`/`sbrk` 共通部。`abs` なら絶対の新ブレーク、
+    /// さもなくば増分。戻りは `abs` で 0、増分で旧ブレーク。
+    fn sys_brk(&mut self, env: &mut BareEnv, v: u32, abs: bool) -> Disp {
+        let old = self.brk;
+        let new = if abs { v } else { self.brk.wrapping_add(v) };
+        if new < self.data_lo {
+            return Disp::Fail(errno::EINVAL);
+        }
+        if u64::from(new) >= u64::from(STACK_TOP - STACK_SZ) {
+            return Disp::Fail(errno::ENOMEM);
+        }
+        let hi = (u64::from(new) + polyisa_mem::PAGE_SIZE - 1) & !(polyisa_mem::PAGE_SIZE - 1);
+        let cur = (u64::from(old) + polyisa_mem::PAGE_SIZE - 1) & !(polyisa_mem::PAGE_SIZE - 1);
+        if hi > cur {
+            let pages = (hi - cur) / polyisa_mem::PAGE_SIZE;
+            let perms = Perms(Perms::R.0 | Perms::W.0);
+            if env.backend.mem.map(VirtAddr(cur), pages, perms).is_err() {
+                return Disp::Fail(errno::ENOMEM);
+            }
+        }
+        self.brk = new;
+        Disp::Ret(if abs { 0 } else { old })
     }
 }

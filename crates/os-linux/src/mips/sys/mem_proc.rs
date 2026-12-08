@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! MIPS Linux のメモリ写像・時刻・乱数・ソケットおよび待機系システムコールである。
+//! MIPS Linux のメモリ写像・時刻・乱数・システム情報系システムコールである。
 
 use std::io::Read as _;
 

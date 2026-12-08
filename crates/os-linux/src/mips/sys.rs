@@ -22,8 +22,9 @@ use crate::{TrapHandler, TrapOutcome, mips, mips_n32, mips_n64, mips_o32};
 
 mod dispatch_64;
 mod dispatch_o32;
-mod io_fs;
-mod mem_sys;
+mod fd_io;
+mod fs_meta;
+mod mem_proc;
 #[cfg(test)]
 mod tests;
 
