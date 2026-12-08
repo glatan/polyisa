@@ -1,6 +1,9 @@
-# テストデータの取得定義。1 行 1 件、空白区切りの 4 項目。
+# テストデータの取得定義。1 行 1 件、空白区切り。
 #
 # 形式：台帳 ID  取得元 URL  版（commit）  配置先（ワークスペース相対）
+# 末尾に `moo-gz <subdir>` を足す行は、リポジトリの <subdir> だけを部分
+# 複製し、中の *.gz を gzip 解凍して配置先へ平置きする。配置先は git 複製
+# ではないので、版の確認は取得時に書く版印 `.fetch-rev` で行う。
 # 先頭の ID は refs:check が台帳と突き合わせる（確認済み・用途 T が必須）。
 # 配置先に `..` を含めてはならない。
 #
@@ -16,3 +19,13 @@ TEST-TESTFLOAT https://github.com/ucb-bar/berkeley-testfloat-3.git a9c849f1b0eb0
 # SingleStepTests m68000（.json.bin：レジスタ・RAM・プリフェッチ 2 ワード・
 # FC/UDS/LDS 付きバストランザクション。取得元リポジトリ内の decode.py が形式の一次根拠）
 TEST-SINGLESTEP-68000 https://github.com/SingleStepTests/m68000.git 64b253116a3de04aaac4346c43680960dc9b67e5 .testdata/sst-68000
+# SingleStepTests x86（MOO 形式）。上流リポジトリの *.MOO.gz を解凍して
+# 平置きする。台帳の版と commit の対応:
+#   8088: 台帳は commit aea8448 そのもの。v2 系は v2_binary/ にある。
+#   80286: 台帳の v1.1.0 は「Update tests to 1.1.0」の commit 37c73caf
+#     （2025-11-02。手元データの sha256 と一致を確認済み）。
+#   80386: 台帳の v1.0.0 は「Upload v1 of real mode tests」の commit
+#     8e30e36b（2025-11-04。手元データの sha256 と一致を確認済み）。
+TEST-SINGLESTEP-8088 https://github.com/SingleStepTests/8088.git aea84484abc79d09639d855b7b0ab32bc9e4dbeb .testdata/sst-8088 moo-gz v2_binary
+TEST-SINGLESTEP-80286 https://github.com/SingleStepTests/80286.git 37c73caf53dcd22d3dd369ff09305d13d117a4fe .testdata/sst-80286 moo-gz v1_real_mode
+TEST-SINGLESTEP-80386 https://github.com/SingleStepTests/80386.git 8e30e36befd7e4e919a7245decd8e6de67ffb3f0 .testdata/sst-80386 moo-gz v1_ex_real_mode

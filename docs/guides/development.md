@@ -49,7 +49,7 @@ polyisa では CI を使わず、すべての検査とテストを開発者の�
 
 ## テストデータの取得
 
-外部のテストスイート、テストベクタ、配布物バイナリはリポジトリに含めず、`task testdata:fetch` で `.testdata/` に取得します。`tools/testdata/manifest.txt` の各行は台帳 ID・取得元 URL・Git コミットハッシュ（版）・配置先の 4 項目で構成されます。台帳で用途 `T` が許可されていない ID を書くと `task refs:check` が失敗します。`.testdata/` は `.gitignore` 対象です。
+外部のテストスイート、テストベクタ、配布物バイナリはリポジトリに含めず、`task testdata:fetch` で `.testdata/` に取得します。`tools/testdata/manifest.txt` の各行は台帳 ID・取得元 URL・Git コミットハッシュ（版）・配置先の 4 項目で構成されます。末尾に `moo-gz <subdir>` を足す行は、リポジトリの `<subdir>` だけを部分複製し、中の `*.gz` を gzip 解凍して配置先へ平置きします（SingleStepTests x86 の `.MOO.gz` 用。配置先は git 複製ではないため、版の確認は取得時に書く版印 `.fetch-rev` で行います）。台帳で用途 `T` が許可されていない ID を書くと `task refs:check` が失敗します。`.testdata/` は `.gitignore` 対象です。
 
 ## 検証の目安と pre-commit フック
 
