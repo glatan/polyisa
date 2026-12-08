@@ -42,7 +42,7 @@ x86 の `observables` の初期語彙は `gpr`、`memory`、`pc`、`rflags.cf`�
 
 `sources` は確認記録である。各要素は `spec`、`rev`、`confirmed` を持ち、`spec` は [../references.md](../references.md) 登録済みで用途 R/F を持つ ID、`rev` は台帳の版表記（巻別文書では対象巻の部分表記）と一致させる。`confirmed` は次のいずれかである。
 
-- `positive`: 規範的な記述を見つけた。`loc` が必須で、`vol`・`page` と `section`/`table` の少なくとも一方を書く。必要なら `pdf-page` を併記できる。
+- `positive`: 規範的な記述を見つけた。`loc` が必須で、`vol`・`page` と `section`/`table` の少なくとも一方を書く。必要なら `pdf-page` を併記できる。`pdf-page` は PDF ファイルの先頭ページを 0 とするページインデックスとする。
 - `silent`: 開いて確認したが規範的な記述がなかった。位置を持たないので `loc` は書かず、確認手順を `scopes.md` に記録する。
 
 ## implementation.jsonl

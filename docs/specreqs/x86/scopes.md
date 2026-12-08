@@ -25,13 +25,14 @@
   SHA-256 `aed9236b718ae86cdb49f7d628f4ebb1a4bdce1a012df6cf6aad6735776c8a38`。
   AMD のアーキテクチャ確認に当たる。
 
-確認箇所は Intel が Vol.2A の ADD（3-14）/CMP（3-161）/SUB（4-685）の
-命令項、Vol.2D Appendix A の Table A-2（A-8 以降）と Table A-6（A-19）、
-Vol.1 の 3.4.1.1・3.4.3.1・3.6.1・Appendix A、Vol.2A の 2.1.5・2.2.1。
-AMD が v3 の ADD（89）/CMP（162）/SUB（356）の命令項、Appendix A の
-opcode map（528 以降）と ModRM encoding extensions（537）、1.2.2・
-1.2.7・1.4・1.7・1.8、Appendix B、Vol.1 の 3.1.4 である。テキスト抽出は
-pymupdf で行い、opcode map と group 表はページ画像として直接読んだ。
+確認箇所は Intel が Vol.2A の ADD（3-14）/CMP（3-161）と Vol.2B の
+SUB（4-685）の命令項、Vol.2D Appendix A の Table A-2（A-7/A-8）と
+Table A-6（A-18）、Vol.1 の 3.4.1.1・3.4.3.1・3.6.1・Appendix A、
+Vol.2A の 2.1.5・2.2.1。AMD が v3 の ADD（89）/CMP（162）/SUB（356）の
+命令項、Appendix A の opcode map（528/529）と ModRM encoding
+extensions（536）、1.2.2・1.2.7・1.4・1.7・1.8、Appendix B、Vol.1 の
+3.1.4 である。テキスト抽出は pymupdf で行い、opcode map と group 表は
+ページ画像として直接読んだ。
 両社で記述の食い違いは見つからず、この範囲の要件はすべて両社 positive
 確認で active とした。silent の記録を持つ要件はない。
 
@@ -52,14 +53,27 @@ ISADL にない形式はなく、inverse-diff でこのスコープの転記漏�
 命令を encode しない位置であり、このスコープの分母に入れなかった。
 調査項目としてここに記録する。
 
-- レビュー: composition の 3 要件（REQ-X86-0060/0061/0062）と state の 2 要件
-（REQ-X86-0063/0064）は抽出時に両社の本文で全件確認済み。
-operation/flag の標本確認（20% 以上・最低 3 件）は次を対象に行い、
-本文との一致を確認した。
+- レビュー: 抽出時レビューでは composition の 3/3 件（100%。
+REQ-X86-0060/0061/0062）と state の 2/2 件（100%。REQ-X86-0063/0064）を
+両社の本文で確認した。operation/flag は 4/6 件（66.7%。20% 以上・
+最低 3 件を満たす）を標本確認し、本文との一致を確認した。decode-form は
+opcode 表から 27 形式を転記したが、抽出時レビューとしての標本再確認と
+loc のページ精度確認は記録されていなかった。operation/flag の標本は次である。
 
 - REQ-X86-0001（SDM Vol.2A 3-14、APM v3 89）
 - REQ-X86-0003（SDM Vol.2A 3-161、APM v3 162。書き戻さない記述）
 - REQ-X86-0004（SDM Vol.1 3-16 と Appendix A、APM Vol.1 34-36）
 - REQ-X86-0005（同上。SUB の CF が borrow であること）
 
-発見なし。処置なし。
+抽出時レビューでは発見なし。2026-12-09 の第一段レビューでは、
+operation/flag 6/6、decode-form 27/27、addressing 3/3、prefix-mode 5/5、
+composition 3/3、state 2/2（いずれも 100%）を確認した。decode-form は両社
+opcode 表の全形式を照合し、AMD の one-byte map が low nibble 0-7h/8-Fh で
+ページ分割されることを考慮して、各オペコードの掲載ページを個別にページ画像で
+確認した。発見は中 6 件・低 5 件で、Intel Table A-2/A-6、AMD Table A-1/A-2/A-6、
+Intel Vol.1 3.6.1/EFLAGS Cross-Reference、AMD Appendix B の loc、imm8 形式の
+命令長表現、このファイルの SUB 巻表記を修正した。`pdf-page` が 0 始まり
+であることは schema README に明記した。なおレビューでは CMP の EFLAGS loc は
+A-2 で正しいとされたが、修正時のページ画像再確認では CMP 行も ADD と同じく
+A-1（pdf-page 536）にあったため、REQ-X86-0006 も A-1 へ修正した。
+いずれの発見も本スコープ内で修正済みである。
