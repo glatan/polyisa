@@ -8,6 +8,9 @@ use polyisa_guest_x86::sem::Gpr;
 use polyisa_mem::{Perms, VirtAddr};
 use polyisa_sem::Backend as _;
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0110 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_r8_m8_memnd() {
     // run 経由で 32 06 (XOR AL,[RSI]) を回す。cksum 0x5c7fc7 対応。
@@ -35,6 +38,8 @@ fn run_xor_r8_m8_memnd() {
     );
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0108 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_m8_r8_reg_direct() {
     // run 経由で 30 C0 (XOR AL,AL) を回す。
@@ -57,6 +62,9 @@ fn run_xor_m8_r8_reg_direct() {
     assert_eq!(out, Outcome::Exit(0));
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0109 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rsp_disp8_ecx() {
     // 31 4C 24 08 = xor DWORD PTR [rsp+0x8], ecx。1^1 は 0 で ZF。ecx と rsp は残る。gunzip 0x48a1c3。
@@ -101,6 +109,9 @@ fn run_xor_rsp_disp8_ecx() {
     assert_eq!(nb, [0x00, 0x00, 0x00, 0x00, 0xAB]);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0124 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rm8_imm_rax() {
     // 80 30 01 = xorb $1, (%rax)。1^1=0 で ZF。隣接バイトと rax は残る。nmeter 0x44a570。
@@ -141,6 +152,9 @@ fn run_xor_rm8_imm_rax() {
     assert_eq!(nb, [0x00, 0xAB]);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0109 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_m64_rcx_rdx_disp32() {
     // 48 31 8A A0 00 00 00 = xorq %rcx, 0xa0(%rdx)。0xf0 と 0xff は 0x0f。rcx は残る。sha3sum 0x4b45c4。
@@ -190,6 +204,9 @@ fn run_xor_m64_rcx_rdx_disp32() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x04);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0109 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_m64_rcx_rdx_disp8() {
     // 48 31 4A 28 = xorq %rcx, 0x28(%rdx)。0xf0 と 0xff は 0x0f。rcx は残る。sha3sum 0x4b45b8。
@@ -236,6 +253,9 @@ fn run_xor_m64_rcx_rdx_disp8() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x04);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0109 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_m64_rcx_rdx() {
     // 48 31 0A = xorq %rcx, (%rdx)。0xf0 と 0xff は 0x0f。rcx は残る。sha3sum 0x4b45b5。
@@ -282,6 +302,9 @@ fn run_xor_m64_rcx_rdx() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x04);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0108 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_m8_r9_rdi_rdx() {
     // 44 30 0C 17 = xorb %r9b, (%rdi,%rdx,1)。0x07 と 0x06 は 0x01。r9 の上位は残る。sha3sum 0x4b4edd。
@@ -326,6 +349,9 @@ fn run_xor_m8_r9_rdi_rdx() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0124 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rm8_imm_rdi_rax() {
     // 80 34 07 06 = xorb $6, (%rdi,%rax,1)。0x07 は 0x01。隣のバイトは残る。sha3sum 0x4b4f14。
@@ -365,6 +391,9 @@ fn run_xor_rm8_imm_rdi_rax() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0109 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_r13w_self() {
     // 66 45 31 ED = xor %r13w, %r13w。下位 16 ビットが 0 になり、ゼロとパリティが立つ。pgrep 0x44b572。
@@ -388,6 +417,9 @@ fn run_xor_r13w_self() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x44);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0124 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rm8_imm_rsp() {
     // 80 74 24 1B 01 = xorb $1, 0x1b(%rsp)。0x03 は 0x02 になり、隣のバイトは残る。iostat 0x448a1f。
@@ -426,6 +458,8 @@ fn run_xor_rm8_imm_rsp() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0127 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rm32_imm_sibd_rsp() {
     // 81 74 24 04 00 01 00 00 は xorl $0x100,0x4(%rsp)。mim 0x45a165。
@@ -465,6 +499,9 @@ fn run_xor_rm32_imm_sibd_rsp() {
     assert_eq!(u32::from_le_bytes(back), 0x100);
 }
 
+// Covers: REQ-X86-0089 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0095 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_xor_rm_imm8_sibd_rsp() {
     // 48 83 74 24 10 07 = xorq $0x7, 0x10(%rsp)。sort 0x4d3045。

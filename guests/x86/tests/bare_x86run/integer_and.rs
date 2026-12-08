@@ -8,6 +8,8 @@ use polyisa_guest_x86::sem::Gpr;
 use polyisa_mem::{Perms, VirtAddr};
 use polyisa_sem::Backend as _;
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_imm8_rip() {
     // run 経由で 83 25 + disp32 + imm8 (ANDL [RIP],imm8) を回す。
@@ -48,6 +50,8 @@ fn run_and_imm8_rip() {
     assert_eq!(u32::from_le_bytes(back), 0xFFFF_FFCF);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0126 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_imm32_rip() {
     // run 経由で 81 25 + disp32 + imm32 (ANDL [RIP],imm32) を回す。
@@ -88,6 +92,8 @@ fn run_and_imm32_rip() {
     assert_eq!(u32::from_le_bytes(back), 0xFC3F_FEF3);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0106 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_r8_m8_mem32() {
     // run 経由で 22 85 40 FB FF FF (AND AL,-0x4C0(%rbp)) を回す。
@@ -113,6 +119,8 @@ fn run_and_r8_m8_mem32() {
     assert_eq!(out, Outcome::Exit(0x0F));
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0123 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm8_imm_mem8() {
     // run 経由で 80 67 38 90 (ANDB $0x90,0x38(%rdi)) を回す。grep 0x442d1d 対応。
@@ -149,6 +157,8 @@ fn run_and_rm8_imm_mem8() {
     assert_eq!(back, [0x90u8]);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0123 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm8_imm_sibd() {
     // run 経由で 80 64 0F 3A F3 (ANDB $0xF3,0x3A(%rdi,%rcx)) を回す。grep 0x434710 対応。
@@ -186,6 +196,8 @@ fn run_and_rm8_imm_sibd() {
     assert_eq!(back, [0xF3u8]);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0104 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_m8_r8_rex() {
     // run 経由で 40 20 C6 (AND SIL,AL) を回す。REX 付き low8。
@@ -209,6 +221,8 @@ fn run_and_m8_r8_rex() {
     assert_eq!(env.backend.get(Gpr(6).state()) & 0xFF, 0x0F);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm_imm8_sibd() {
     // run 経由で 48 83 64 24 10 00 (ANDQ $0,0x10(%rsp)) を回す。
@@ -248,6 +262,8 @@ fn run_and_rm_imm8_sibd() {
     assert_eq!(u64::from_le_bytes(back), 0);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm_imm8_sibd_indexed() {
     // run 経由で 83 64 97 FC 00 (ANDL $0,-4(%rdi,%rdx,4)) を回す。
@@ -288,6 +304,8 @@ fn run_and_rm_imm8_sibd_indexed() {
     assert_eq!(u32::from_le_bytes(back), 0);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm_imm8_sib() {
     // run 経由で 83 24 24 00 (ANDL $0,(%rsp)) を回す。
@@ -327,6 +345,8 @@ fn run_and_rm_imm8_sib() {
     assert_eq!(u32::from_le_bytes(back), 0);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm_imm8_sib_indexed_rexx() {
     // run 経由で 42 83 24 88 00 (ANDL $0,(%rax,%r9,4)) を回す。REX.X で R9 を指す。
@@ -371,6 +391,8 @@ fn run_and_rm_imm8_sib_indexed_rexx() {
     assert_eq!(u32::from_le_bytes(back), 0);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0123 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm8_imm_sibd32_rsp() {
     // 41 80 A4 24 B1 00 00 00 F7 は andb $0xf7,0xb1(%r12)。nologin 0x454247。
@@ -407,6 +429,8 @@ fn run_and_rm8_imm_sibd32_rsp() {
     assert_eq!(back[0], 0xF7);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0104 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_m8_r8_mem8() {
     // 20 47 FF は and %al, -0x1(%rdi)。nologin 0x45a07d。
@@ -444,6 +468,9 @@ fn run_and_m8_r8_mem8() {
     assert_eq!(back[0], 0x0F);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0105 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_m64_r64_memnd() {
     // 48 21 07 = andq %rax, (%rdi)。0xff & 0x0f = 0x0f。%rax は変わらない。chat 0x4d3473。
@@ -489,6 +516,9 @@ fn run_and_m64_r64_memnd() {
     assert_eq!(u64::from_le_bytes(back), 0x0F);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0105 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_m32_r32_sib() {
     // 41 21 0C 94 = andl %ecx, (%r12,%rdx,4)。bzip2 0x47f93d。
@@ -534,6 +564,9 @@ fn run_and_m32_r32_sib() {
     assert_eq!(back, [0x0F, 0x00, 0x00, 0x00]);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0107 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_ax_r12_scale_disp32() {
     // 66 43 23 84 24 10 00 00 00 = and ax, [r12+r12+0x10]。0xff&0x0f は 0x0f。上位は残る。gunzip 0x48a957。
@@ -579,6 +612,9 @@ fn run_and_ax_r12_scale_disp32() {
     assert_eq!(nb[0], 0xAB);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0126 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm32_imm_rbx() {
     // 81 23 FF FA FF FF = andl $0xfffffaff, (%rbx)。0x500 は 0。rbx は残る。vi 0x40511c。
@@ -621,6 +657,9 @@ fn run_and_rm32_imm_rbx() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x44);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0126 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm32_imm_rsp() {
     // 81 64 24 14 00 FE FF FF = andl $0xfffffe00, 0x14(%rsp)。全ビットは下位9を落とす。script 0x47b0b7。
@@ -662,6 +701,8 @@ fn run_and_rm32_imm_rsp() {
     assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), 0x84);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0126 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm16_imm_memnd() {
     // 66 81 23 00 FB は andw $0xfb00,(%rbx)。mim 0x458c3a。
@@ -701,6 +742,8 @@ fn run_and_rm16_imm_memnd() {
     assert_eq!(u16::from_le_bytes(back), 0xfb00);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0126 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_rm16_imm() {
     // run 経由で 66 81 E2 FF 08 (ANDW $0x08ff,%dx) を回す。seq の停止点 0x40b7f1 に対応。
@@ -723,6 +766,8 @@ fn run_and_rm16_imm() {
     assert_eq!(env.backend.get(Gpr(2).state()), 0x1234_08FF);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0115 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_ax_imm16() {
     // run 経由で 66 25 00 0C (ANDW $0x0c00,%ax) を回す。seq の停止点 0x476e57 に対応。
@@ -759,6 +804,9 @@ fn run_and_ax_imm16() {
     assert_eq!(u32::from_le_bytes(back), 0x1234_0000);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0106 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_r13b_mem32_rexr() {
     // run 経由で 44 22 AD 44 FB FF FF (AND R13B,[RBP-0x4BC]) を回す。wc の停止点 0x40bf62 に対応。
@@ -792,6 +840,8 @@ fn run_and_r13b_mem32_rexr() {
     );
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:16
+// Covers: REQ-X86-0130 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_andw_sibd_zeroes() {
     // ANDW $0x0,0x26(%RSP) (66 83 64 24 26 00) を64ビットで回す。
@@ -832,6 +882,9 @@ fn run_andw_sibd_zeroes() {
     assert_eq!(u16::from_le_bytes(back), 0x0000);
 }
 
+// Covers: REQ-X86-0087 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0093 in=point out=partial obs=indirect oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0107 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_and_r_sibd_edi() {
     // 23 7C 24 3C = andl 0x3c(%rsp), %edi。seq 0x4d0d34。

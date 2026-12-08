@@ -149,3 +149,83 @@ REQ-X86-0082/0083/0084/0085/0086）と operation の 2/2 件（100%。REQ-X86-00
   意味は一致する。食い違いではないと判断し、要件文は結果の書き先だけを示す形にした。
 - AMD Vol.1 はタグの内部表現が 1 ビット empty/full であり得ると明記する（print 295）。
   建築上の観測可能な tag は 2 ビットであり、要件は建築側だけを対象とした。
+
+## scope:m1-alu-logic
+
+- 宣言: x86-64 ユーザーモードの AND/OR/XOR/TEST/NOT/NEG legacy integer forms。
+対象はオペコード 08-0D（OR）・20-25（AND）・30-35（XOR）・84/85/A8/A9（TEST）と
+group1（80/81/83）の /1・/4・/6、group3（F6/F7）の /0・/2・/3 の 37 形式で、
+幅は 8/16/32/64。LOCK・メモリアクセス例外・特権遷移は対象外とする。
+抽出日は 2026-12-09。
+
+- 資料: 両社併記の確認には次を使った。
+
+- Intel: `.refs/x86/sdm-combined-093.pdf`（v093、5,364 頁）。
+  SHA-256 `a4a62e6a7ba11a76c7753a195b825087306812aac39b930973f9168ee599f321`。
+  Intel のアーキテクチャ確認に当たる。
+- AMD: `.refs/x86/apm_v3_r339.pdf`（Vol.3 Rev 3.39、725 頁）。
+  SHA-256 `b598514b19f204d973040d9867a7ffc48c949009a8b3dc86b20c9188e721ee45`、
+  `.refs/x86/apm_24592_r325.pdf`（Vol.1 Rev 3.25。フラグ定義の参照）。
+  SHA-256 `aed9236b718ae86cdb49f7d628f4ebb1a4bdce1a012df6cf6aad6735776c8a38`。
+  AMD のアーキテクチャ確認に当たる。
+
+作業指示では AMD の資料として `apm_24593_r346.pdf`（Vol.2 Rev 3.46）が挙げられ
+ていたが、扉と目次を開いて確認したところ同書は System Programming 巻であり、
+GP 命令項と Appendix A の opcode map を持たない。GP 命令の正本は Vol.3
+（Pub 24594、Rev 3.39 が最新）であるため、第一段と同じ `apm_v3_r339.pdf` を
+使った。Vol.2 Rev 3.46 はこのスコープの事実の根拠にしていない。
+
+確認箇所は Intel が Vol.2A の AND（3-60/3-61）、Vol.2B の NEG（4-158）/
+NOT（4-161）/OR（4-163/4-164）/TEST（4-721/4-722）、Vol.2D の XOR（6-40/6-41）
+の各命令項、Vol.2D Appendix A の Table A-2（A-7/A-8）と Table A-6（A-18）、
+Vol.1 の 3.4.3.1（3-16）と Appendix A EFLAGS Cross-Reference（AND は A-1、
+NEG/NOT/OR は A-3、TEST/XOR は A-4）。AMD が v3 の AND（93/94）/NEG（270）/
+NOT（273）/OR（274/275）/TEST（360/361）/XOR（373/374）の各命令項、
+Appendix A の Table A-1（528）/Table A-2（529）と Table A-6（536/537）、
+Appendix F の Table F-1（AND は 685、NEG/OR は 686、TEST/XOR は 688）、
+Vol.1 の 3.1.4（34）である。テキスト抽出は pymupdf で行い、Intel Table A-2 の
+A-7/A-8・Table A-6 と、AMD Table A-1/A-2・Table A-6（536/537 両頁）はページ
+画像として直接読んだ。両社とも one-byte マップが low nibble 0-7h/8-Fh で
+ページ分割されることを確認し、各オペコードの掲載頁を個別に確かめた
+（OR 08-0D と TEST A8/A9 は 8-Fh 頁、AND 20-25・XOR 30-35・TEST 84/85・
+F6/F7 は 0-7h 頁）。
+
+両社の記述の食い違いが 1 件ある。group3（F6/F7）の reg=001 について、AMD の
+Table A-6（537 頁の画像で確認）は /0-/1 の合并セルに TEST Eb,Ib / TEST Ev,Iz
+を載せ、/1 でも TEST がエンコードされるように読める。Intel の Table A-6
+（A-18 の画像で確認）は 000 にだけ TEST Ib/Iz を置き 001 は空欄である。
+§15.5 の規律に従い実装で裁かず、F6/F7 /1 は要件化を保留して調査項目とする。
+silent の記録を持つ要件はない。
+
+- チェックリスト: 非 encoding 領域の確認。
+
+- LOCK の適用可否: 対象外宣言どおり要件化しない。AND/OR/XOR/NOT/NEG は
+  メモリに書く形式が LOCK を受け付け、TEST は LOCK で #UD となる記述が両社の
+  命令項にあるが、LOCK 全体がスコープ外なので行を作らない。
+- メモリアクセス例外（#GP/#PF/#SS/#AC）: 対象外。
+- CPUID 列挙・feature-gate: これらの形式は全モデルで存在し、ゲートはない。
+- 割り込み・特権遷移: 対象外。
+- タイミング: 抽出対象外の方針どおり行を作らない。
+- TEST の形式体系: TEST には方向ビットを持つ Gv,Ev 方向の形式がなく、84/85
+  （Eb,Gb/Ev,Gv）と A8/A9（AL/rAX 即値）と group3 /0 のみであることを両社の
+  命令項と opcode 表で確認した。group1（80/81/83）に TEST は存在しない。
+
+- 監査: 実装側センサス（`target/specreqs/x86/census.jsonl`）との突合では、転記した
+37 形式すべてが x86map で decode=present となった。encodings にあって ISADL に
+ない形式はない。inverse-diff 側では F6/F7 /1（test_eb_i/test_ev_i として
+x86map が持つ）が census 上 present であり、上記の食い違い調査項目と対応する。
+0x82（group1 のエイリアス）は両社の現行 opcode 表で 64 ビットモードでは無効
+（AMD は note 2、Intel は i64 上付き）であり、第一段と同じく分母に入れない。
+
+- レビュー: 抽出時レビューとして operation/flag の全 11 件（100%）と
+decode-form 37 形式のうち 8 件（21.6%。20% 以上・最低 3 件を満たす）を両社の
+本文で確認した。decode-form の標本は 08h（OR Eb,Gb）・25h（AND eAX,Iz）・
+33h（XOR Gv,Ev）・84h（TEST Eb,Gb）・A9h（TEST eAX,Iz）・80h /1・83h /6・
+F7h /3 である。発見と処置は次のとおり。
+
+- AMD Table A-6 の group1 は 82 の行も持ち、82 は全 8 パターンを載せるが注 2 で
+  64 ビットモード無効と明示される。第一段の判断と一致するため分母に入れない。
+- AMD Vol.3 Appendix F は NOT を表に載せない。表の注記に「表にない命令は
+  RFLAGS に影響しない」とあり、NOT 命令項の「rFLAGS Affected: None」と併せて
+  positive 確認とした。Intel 側も命令項の「Flags Affected: None」と Vol.1
+  Appendix A の空欄で一致する。

@@ -1,8 +1,8 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! ADD/SUB/CMP の legacy integer forms のデコード直接テストである。
-//! 27 形式を 64 ビットモードで decode_map に通し、命令種・長さ・
-//! 被演算子幅・ModRM/SIB/変位の消費・即値幅を確認する。
+//! ADD/SUB/CMP と論理群（AND/OR/XOR/TEST/NOT/NEG）の legacy integer forms の
+//! デコード直接テストである。各形式を 64 ビットモードで decode_map に通し、
+//! 命令種・長さ・被演算子幅・ModRM/SIB/変位の消費・即値幅を確認する。
 //! 期待値は仕様のオペコード表と命令項から手で組み立てた。
 //! Ref: SPEC-X86-INTEL-SDM (v093)、SPEC-X86-AMD-APM (Vol.3 Rev 3.39)。
 
@@ -260,4 +260,215 @@ fn decode_rex_byte_register_decode() {
     let d = dec(&[0x40, 0x00, 0xE0]);
     assert_eq!(d.insn, Insn::AddEbGb);
     assert_ne!(d.rex, 0);
+}
+
+// Covers: REQ-X86-0100 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0101 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0102 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0103 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0112 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0113 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_or_forms() {
+    let d = dec(&[0x08, 0xC8]);
+    assert_eq!(d.insn, Insn::OrEbGb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x09, 0xC8]);
+    assert_eq!(d.insn, Insn::OrEvGv);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.osize, 32);
+    let d = dec(&[0x0A, 0xC8]);
+    assert_eq!(d.insn, Insn::OrGbEb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x0B, 0xC8]);
+    assert_eq!(d.insn, Insn::OrGvEv);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x0C, 0x7F]);
+    assert_eq!(d.insn, Insn::OrAlIb);
+    assert_eq!(d.len, 2);
+    assert!(!d.has_modrm);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0x0D, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::OrEaxIz);
+    assert_eq!(d.len, 5);
+    assert_eq!(d.imm, 0x1234_5678);
+    assert_eq!(d.imm_bits, 32);
+}
+
+// Covers: REQ-X86-0104 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0105 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0106 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0107 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0114 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0115 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_and_forms() {
+    let d = dec(&[0x20, 0xC8]);
+    assert_eq!(d.insn, Insn::AndEbGb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x21, 0xC8]);
+    assert_eq!(d.insn, Insn::AndEvGv);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.osize, 32);
+    let d = dec(&[0x22, 0xC8]);
+    assert_eq!(d.insn, Insn::AndGbEb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x23, 0xC8]);
+    assert_eq!(d.insn, Insn::AndGvEv);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x24, 0x7F]);
+    assert_eq!(d.insn, Insn::AndAlIb);
+    assert_eq!(d.len, 2);
+    assert!(!d.has_modrm);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0x25, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::AndEaxIz);
+    assert_eq!(d.len, 5);
+    assert_eq!(d.imm, 0x1234_5678);
+    assert_eq!(d.imm_bits, 32);
+}
+
+// Covers: REQ-X86-0108 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0109 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0110 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0111 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0116 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0117 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_xor_forms() {
+    let d = dec(&[0x30, 0xC8]);
+    assert_eq!(d.insn, Insn::XorEbGb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x31, 0xC8]);
+    assert_eq!(d.insn, Insn::XorEvGv);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.osize, 32);
+    let d = dec(&[0x32, 0xC8]);
+    assert_eq!(d.insn, Insn::XorGbEb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x33, 0xC8]);
+    assert_eq!(d.insn, Insn::XorGvEv);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x34, 0x7F]);
+    assert_eq!(d.insn, Insn::XorAlIb);
+    assert_eq!(d.len, 2);
+    assert!(!d.has_modrm);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0x35, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::XorEaxIz);
+    assert_eq!(d.len, 5);
+    assert_eq!(d.imm, 0x1234_5678);
+    assert_eq!(d.imm_bits, 32);
+}
+
+// Covers: REQ-X86-0118 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0119 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0120 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0121 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_test_forms() {
+    // TEST には Gb,Eb/Gv,Ev 方向の形式がなく、84/85 と A8/A9 だけである。
+    let d = dec(&[0x84, 0xC8]);
+    assert_eq!(d.insn, Insn::TestEbGb);
+    assert_eq!(d.len, 2);
+    let d = dec(&[0x85, 0xC8]);
+    assert_eq!(d.insn, Insn::TestEvGv);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.osize, 32);
+    let d = dec(&[0xA8, 0x7F]);
+    assert_eq!(d.insn, Insn::TestAlIb);
+    assert_eq!(d.len, 2);
+    assert!(!d.has_modrm);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0xA9, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::TestEaxIz);
+    assert_eq!(d.len, 5);
+    assert_eq!(d.imm, 0x1234_5678);
+    assert_eq!(d.imm_bits, 32);
+}
+
+// Covers: REQ-X86-0122 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0123 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0124 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0125 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0126 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0127 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0128 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0129 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0130 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_group1_logic_forms() {
+    // 80 /1・/4・/6 は OR/AND/XOR の Eb,Ib。imm8 で 3 バイト。
+    let d = dec(&[0x80, 0xC8, 0x7F]);
+    assert_eq!(d.insn, Insn::OrEbIb);
+    assert_eq!(d.len, 3);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0x80, 0xE0, 0x7F]);
+    assert_eq!(d.insn, Insn::AndEbIb);
+    assert_eq!(d.len, 3);
+    let d = dec(&[0x80, 0xF0, 0x7F]);
+    assert_eq!(d.insn, Insn::XorEbIb);
+    assert_eq!(d.len, 3);
+    // 81 /1・/4・/6 は Ev,Iz。既定幅 32 では imm32。
+    let d = dec(&[0x81, 0xC8, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::OrEvIz);
+    assert_eq!(d.len, 6);
+    assert_eq!(d.imm_bits, 32);
+    let d = dec(&[0x81, 0xE0, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::AndEvIz);
+    assert_eq!(d.len, 6);
+    let d = dec(&[0x81, 0xF0, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::XorEvIz);
+    assert_eq!(d.len, 6);
+    // 83 /1・/4・/6 は Ev,Ib。imm8 を符号拡張する。
+    let d = dec(&[0x83, 0xC8, 0xFE]);
+    assert_eq!(d.insn, Insn::OrEvIb);
+    assert_eq!(d.len, 3);
+    assert_eq!(d.imm_bits, 8);
+    let d = dec(&[0x83, 0xE0, 0xFE]);
+    assert_eq!(d.insn, Insn::AndEvIb);
+    assert_eq!(d.len, 3);
+    let d = dec(&[0x83, 0xF0, 0xFE]);
+    assert_eq!(d.insn, Insn::XorEvIb);
+    assert_eq!(d.len, 3);
+}
+
+// Covers: REQ-X86-0131 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0132 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0133 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0134 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0135 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0136 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_group3_forms() {
+    // F6 /0 は TEST Eb,Ib。imm8 が続く。
+    let d = dec(&[0xF6, 0xC0, 0x7F]);
+    assert_eq!(d.insn, Insn::TestEbI);
+    assert_eq!(d.len, 3);
+    assert_eq!(d.imm_bits, 8);
+    // F6 /2 は NOT Eb。即値は続かず 2 バイト。
+    let d = dec(&[0xF6, 0xD0]);
+    assert_eq!(d.insn, Insn::NotEb);
+    assert_eq!(d.len, 2);
+    // F6 /3 は NEG Eb。
+    let d = dec(&[0xF6, 0xD8]);
+    assert_eq!(d.insn, Insn::NegEb);
+    assert_eq!(d.len, 2);
+    // F7 /0 は TEST Ev,Iz。既定幅 32 では imm32 で 6 バイト。
+    let d = dec(&[0xF7, 0xC0, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::TestEvI);
+    assert_eq!(d.len, 6);
+    assert_eq!(d.imm_bits, 32);
+    // F7 /2 は NOT Ev。REX.W で 64 ビット幅。
+    let d = dec(&[0xF7, 0xD0]);
+    assert_eq!(d.insn, Insn::NotEv);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.osize, 32);
+    let d = dec(&[0x48, 0xF7, 0xD0]);
+    assert_eq!(d.insn, Insn::NotEv);
+    assert_eq!(d.osize, 64);
+    // F7 /3 は NEG Ev。
+    let d = dec(&[0xF7, 0xD8]);
+    assert_eq!(d.insn, Insn::NegEv);
+    assert_eq!(d.len, 2);
 }
