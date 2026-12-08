@@ -1,0 +1,1009 @@
+// Copyright (c) polyisa contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! VEX／XOP 符号化の FMA・F16C・IFMA・VNNI・BMI および BF16 内積命令の実行テストである。
+
+use crate::harness::{X64Exit, bare_x86_env, w32};
+use polyisa_cli::run_x86::{self, Outcome};
+use polyisa_guest_x86::sem::Gpr;
+use polyisa_mem::{Perms, VirtAddr};
+use polyisa_sem::Backend as _;
+
+#[test]
+fn run64_vex_ifma() {
+    // AVX-IFMA（VEX 形）。52 ビット入力マスク、低位/高位積、
+    // dest の累算入力と ymm レーンを確かめる。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3") | polyisa_guest_x86::FEAT_AVXIFMA;
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2800);
+    env.backend.set(polyisa_guest_x86::sem::fcw_ref(), 0x037F);
+    env.backend.set(polyisa_guest_x86::sem::mxcsr_ref(), 0x1F80);
+    env.backend.set(polyisa_guest_x86::sem::xcr0_ref(), 7);
+    let qv = |a: &[u64]| -> Vec<u8> { a.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let x0 = ((1u64 << 51) + 3) | (1u64 << 63);
+    let y0 = ((1u64 << 50) + 5) | (1u64 << 62);
+    let xv = [x0, 0x12345, x0, 0x12345];
+    let yv = [y0, 0x23456, y0, 0x23456];
+    let av = [7, 0x1000, 7, 0x1000];
+    env.backend.mem.write(VirtAddr(0x2000), &qv(&xv)).unwrap();
+    env.backend.mem.write(VirtAddr(0x2020), &qv(&yv)).unwrap();
+    env.backend.mem.write(VirtAddr(0x2040), &qv(&av)).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xB8, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rax,0x2000
+        0x48, 0xBB, 0x00, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rbx,0x2100
+        0x48, 0xB9, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rcx,0x2020
+        0xC5, 0xFE, 0x6F, 0x00, // vmovdqu ymm0,[rax]
+        0xC5, 0xFE, 0x6F, 0x48, 0x20, // vmovdqu ymm1,[rax+0x20]
+        0xC5, 0xFA, 0x6F, 0x50, 0x40, // vmovdqu xmm2,[rax+0x40]
+        0xC4, 0xE2, 0xF9, 0xB4, 0xD1, // vpmadd52luq xmm2,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x13, // vmovdqu [rbx],xmm2
+        0xC5, 0xFA, 0x6F, 0x58, 0x40, // vmovdqu xmm3,[rax+0x40]
+        0xC4, 0xE2, 0xF9, 0xB5, 0xD9, // vpmadd52huq xmm3,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x5B, 0x10, // vmovdqu [rbx+0x10],xmm3
+        0xC5, 0xFE, 0x6F, 0x60, 0x40, // vmovdqu ymm4,[rax+0x40]
+        0xC4, 0xE2, 0xFD, 0xB4, 0xE1, // vpmadd52luq ymm4,ymm0,ymm1
+        0xC5, 0xFE, 0x7F, 0x63, 0x20, // vmovdqu [rbx+0x20],ymm4
+        0xC5, 0xFE, 0x6F, 0x68, 0x40, // vmovdqu ymm5,[rax+0x40]
+        0xC4, 0xE2, 0xFD, 0xB5, 0x29, // vpmadd52huq ymm5,ymm0,[rcx]
+        0xC5, 0xFE, 0x7F, 0x6B, 0x40, // vmovdqu [rbx+0x40],ymm5
+        0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        100,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut v = [0u8; 0x60];
+    env.backend.mem.read(VirtAddr(0x2100), &mut v, acc).unwrap();
+    let q = |at: usize| u64::from_le_bytes(v[at..at + 8].try_into().unwrap());
+    assert_eq!(q(0), 0x0004_0000_0000_0016, "l xmm q0");
+    assert_eq!(q(8), 0x0000_0002_8215_ed2e, "l xmm q1");
+    assert_eq!(q(16), 0x0002_0000_0000_000a, "h xmm q0");
+    assert_eq!(q(24), 0x1000, "h xmm q1");
+    for at in [32usize, 48] {
+        assert_eq!(q(at), 0x0004_0000_0000_0016, "l ymm q0 at {at}");
+        assert_eq!(q(at + 8), 0x0000_0002_8215_ed2e, "l ymm q1 at {at}");
+    }
+    for at in [64usize, 80] {
+        assert_eq!(q(at), 0x0002_0000_0000_000a, "h ymm mem q0 at {at}");
+        assert_eq!(q(at + 8), 0x1000, "h ymm mem q1 at {at}");
+    }
+}
+
+#[test]
+fn run64_vex_vnni() {
+    // AVX-VNNI と INT8/INT16 拡張の代表形。符号性・ラップと
+    // 符号飽和を dword レーンごとに確かめる。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3")
+        | polyisa_guest_x86::FEAT_AVXVNNI
+        | polyisa_guest_x86::FEAT_AVXVNNIINT8
+        | polyisa_guest_x86::FEAT_AVXVNNIINT16;
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2800);
+    env.backend.set(polyisa_guest_x86::sem::fcw_ref(), 0x037F);
+    env.backend.set(polyisa_guest_x86::sem::mxcsr_ref(), 0x1F80);
+    env.backend.set(polyisa_guest_x86::sem::xcr0_ref(), 7);
+    let bytes = |v: &[u8]| -> Vec<u8> { v.repeat(4) };
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &bytes(&[0xff, 2, 3, 4]))
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2010), &bytes(&[1, 1, 1, 1]))
+        .unwrap();
+    let w10 = [1u8, 0, 0, 0].repeat(4);
+    env.backend.mem.write(VirtAddr(0x2020), &w10).unwrap();
+    env.backend.mem.write(VirtAddr(0x2030), &w10).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2040), &[0xffu8; 16])
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2050), &[0xffu8; 16])
+        .unwrap();
+    let d32 = |x: u32| -> Vec<u8> { x.to_le_bytes().repeat(4) };
+    env.backend.mem.write(VirtAddr(0x2060), &d32(1000)).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2070), &d32(0x7fff_ffff))
+        .unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xB8, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rax,0x2000
+        0x48, 0xBB, 0x00, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rbx,0x2100
+        0xC5, 0xFA, 0x6F, 0x00, // vmovdqu xmm0,[rax]
+        0xC5, 0xFA, 0x6F, 0x48, 0x10, // vmovdqu xmm1,[rax+0x10]
+        0xC5, 0xFA, 0x6F, 0x50, 0x60, // vmovdqu xmm2,[rax+0x60]
+        0xC4, 0xE2, 0x79, 0x50, 0xD1, // vpdpbusd xmm2,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x13, // vmovdqu [rbx],xmm2
+        0xC5, 0xFA, 0x6F, 0x58, 0x70, // vmovdqu xmm3,[rax+0x70]
+        0xC4, 0xE2, 0x79, 0x51, 0xD9, // vpdpbusds xmm3,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x5B, 0x10, // vmovdqu [rbx+0x10],xmm3
+        0xC5, 0xFA, 0x6F, 0x40, 0x20, // vmovdqu xmm0,[rax+0x20]
+        0xC5, 0xFA, 0x6F, 0x48, 0x30, // vmovdqu xmm1,[rax+0x30]
+        0xC5, 0xFA, 0x6F, 0x60, 0x70, // vmovdqu xmm4,[rax+0x70]
+        0xC4, 0xE2, 0x79, 0x52, 0xE1, // vpdpwssd xmm4,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x63, 0x20, // vmovdqu [rbx+0x20],xmm4
+        0xC5, 0xFA, 0x6F, 0x68, 0x70, // vmovdqu xmm5,[rax+0x70]
+        0xC4, 0xE2, 0x79, 0x53, 0xE9, // vpdpwssds xmm5,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x6B, 0x30, // vmovdqu [rbx+0x30],xmm5
+        0xC5, 0xFA, 0x6F, 0x40, 0x40, // vmovdqu xmm0,[rax+0x40]
+        0xC5, 0xFA, 0x6F, 0x48, 0x40, // vmovdqu xmm1,[rax+0x40]
+        0xC5, 0xC9, 0xEF, 0xF6, // vpxor xmm6,xmm6,xmm6
+        0xC4, 0xE2, 0x78, 0x50, 0xF1, // vpdpbuud xmm6,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x73, 0x40, // vmovdqu [rbx+0x40],xmm6
+        0xC5, 0xC1, 0xEF, 0xFF, // vpxor xmm7,xmm7,xmm7
+        0xC4, 0xE2, 0x7B, 0x50, 0xF9, // vpdpbssd xmm7,xmm0,xmm1
+        0xC5, 0xFA, 0x7F, 0x7B, 0x50, // vmovdqu [rbx+0x50],xmm7
+        0xC5, 0xFA, 0x6F, 0x40, 0x50, // vmovdqu xmm0,[rax+0x50]
+        0xC5, 0xFA, 0x6F, 0x48, 0x50, // vmovdqu xmm1,[rax+0x50]
+        0xC4, 0x41, 0x39, 0xEF, 0xC0, // vpxor xmm8,xmm8,xmm8
+        0xC4, 0x62, 0x78, 0xD2, 0xC1, // vpdpwuud xmm8,xmm0,xmm1
+        0xC5, 0x7A, 0x7F, 0x43, 0x60, // vmovdqu [rbx+0x60],xmm8
+        0xC4, 0x41, 0x31, 0xEF, 0xC9, // vpxor xmm9,xmm9,xmm9
+        0xC4, 0x62, 0x7A, 0xD2, 0xC9, // vpdpwsud xmm9,xmm0,xmm1
+        0xC5, 0x7A, 0x7F, 0x4B, 0x70, // vmovdqu [rbx+0x70],xmm9
+        0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut v = [0u8; 0x80];
+    env.backend.mem.read(VirtAddr(0x2100), &mut v, acc).unwrap();
+    for ((base, insn), e) in [
+        (0usize, "vpdpbusd"),
+        (16, "vpdpbusds"),
+        (32, "vpdpwssd"),
+        (48, "vpdpwssds"),
+        (64, "vpdpbuud"),
+        (80, "vpdpbssd"),
+        (96, "vpdpwuud"),
+        (112, "vpdpwsud"),
+    ]
+    .into_iter()
+    .zip([
+        0x0000_04f0,
+        0x7fff_ffff,
+        0x8000_0000,
+        0x7fff_ffff,
+        0x0003_f804,
+        4,
+        0xfffc_0002,
+        0xfffe_0002,
+    ]) {
+        for lane in 0..4 {
+            assert_eq!(w32(&v, base + lane * 4), e, "{insn} lane{lane}");
+        }
+    }
+}
+
+#[test]
+fn run64_vex_bmi() {
+    // BMI1/BMI2（B1c-1）。ANDN・BLS*/BEXTR/BZHI のフラグ
+    // 更新、PDEP/PEXT、MULX、SHLX/SHRX/SARX（フラグ不変）、
+    // RORX、TZCNT（レガシー F3 0F BC）を検査する。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2800);
+    let u32v = |a: &[u32]| -> Vec<u8> { a.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let u64v = |a: &[u64]| -> Vec<u8> { a.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    // [0x2000] = andn のメモリソース。
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &u64v(&[0x00FF_00FF_00FF_00FF]))
+        .unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xbe, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rsi,0x2000
+        0xb9, 0xf0, 0xf0, 0xf0, 0xf0, // mov ecx,0xF0F0F0F0
+        0xbb, 0x00, 0xff, 0x00, 0xff, // mov ebx,0xFF00FF00
+        0xc4, 0xe2, 0x70, 0xf2, 0xc3, // andn eax,ecx,ebx
+        0x89, 0x46, 0x40, // mov [rsi+0x40],eax
+        0xc4, 0x62, 0xf0, 0xf2, 0xc3, // andn r8,rcx,rbx
+        0x4c, 0x89, 0x46, 0x48, // mov [rsi+0x48],r8
+        0xc4, 0xe2, 0x70, 0xf2, 0x16, // andn edx,ecx,[rsi]
+        0x89, 0x56, 0x50, // mov [rsi+0x50],edx
+        0x31, 0xed, // xor ebp,ebp
+        0xc4, 0xe2, 0x40, 0xf3, 0xcd, // blsr edi,ebp
+        0x9c, // pushf
+        0x41, 0x59, // pop r9
+        0x4c, 0x89, 0x4e, 0x58, // mov [rsi+0x58],r9
+        0xbd, 0x28, 0x00, 0x00, 0x00, // mov ebp,0x28
+        0xc4, 0xe2, 0x40, 0xf3, 0xcd, // blsr edi,ebp
+        0x89, 0x7e, 0x60, // mov [rsi+0x60],edi
+        0xc4, 0xe2, 0x40, 0xf3, 0xd5, // blsmsk edi,ebp
+        0x89, 0x7e, 0x64, // mov [rsi+0x64],edi
+        0xc4, 0xe2, 0x40, 0xf3, 0xdd, // blsi edi,ebp
+        0x9c, // pushf
+        0x41, 0x5a, // pop r10
+        0x4c, 0x89, 0x56, 0x68, // mov [rsi+0x68],r10
+        0x89, 0x7e, 0x70, // mov [rsi+0x70],edi
+        0xbb, 0x23, 0xe1, 0xcd, 0xab, // mov ebx,0xABCDE123
+        0xb9, 0x04, 0x0a, 0x00, 0x00, // mov ecx,0x0A04
+        0xc4, 0xe2, 0x70, 0xf7, 0xc3, // bextr eax,ebx,ecx
+        0x89, 0x46, 0x74, // mov [rsi+0x74],eax
+        0xb9, 0x08, 0x00, 0x00, 0x00, // mov ecx,0x0008
+        0xc4, 0xe2, 0x70, 0xf7, 0xc3, // bextr eax,ebx,ecx
+        0x89, 0x46, 0x78, // mov [rsi+0x78],eax
+        0xb9, 0x08, 0x00, 0x00, 0x00, // mov ecx,8
+        0xc4, 0xe2, 0x70, 0xf5, 0xc3, // bzhi eax,ebx,ecx
+        0x89, 0x46, 0x7c, // mov [rsi+0x7c],eax
+        0xb9, 0x28, 0x00, 0x00, 0x00, // mov ecx,40
+        0xc4, 0xe2, 0x70, 0xf5, 0xc3, // bzhi eax,ebx,ecx
+        0x9c, // pushf
+        0x41, 0x5b, // pop r11
+        0x4c, 0x89, 0x9e, 0x80, 0x00, 0x00, 0x00, // mov [rsi+0x80],r11
+        0x89, 0x86, 0x88, 0x00, 0x00, 0x00, // mov [rsi+0x88],eax
+        0xb9, 0x0f, 0x0f, 0x00, 0x00, // mov ecx,0x0F0F
+        0xbb, 0xf0, 0xf0, 0x00, 0x00, // mov ebx,0xF0F0
+        0xc4, 0xe2, 0x73, 0xf5, 0xc3, // pdep eax,ecx,ebx
+        0x89, 0x86, 0x8c, 0x00, 0x00, 0x00, // mov [rsi+0x8c],eax
+        0xbb, 0x00, 0x0f, 0x00, 0x00, // mov ebx,0x0F00
+        0xc4, 0xe2, 0x62, 0xf5, 0xc1, // pext eax,ebx,ecx
+        0x89, 0x86, 0x94, 0x00, 0x00, 0x00, // mov [rsi+0x94],eax
+        0xba, 0x10, 0x00, 0x00, 0x00, // mov edx,0x10
+        0xbb, 0x00, 0x01, 0x00, 0x00, // mov ebx,0x100
+        0xc4, 0xe2, 0x73, 0xf6, 0xc3, // mulx ecx,eax,ebx
+        0x89, 0x8e, 0x98, 0x00, 0x00, 0x00, // mov [rsi+0x98],ecx
+        0x89, 0x86, 0x9c, 0x00, 0x00, 0x00, // mov [rsi+0x9c],eax
+        0x48, 0xba, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rdx,0x100000000
+        0x48, 0xbb, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rbx,0x100
+        0xc4, 0x62, 0xf3, 0xf6, 0xc3, // mulx rcx,r8,rbx
+        0x48, 0x89, 0x8e, 0xa0, 0x00, 0x00, 0x00, // mov [rsi+0xa0],rcx
+        0x4c, 0x89, 0x86, 0xa8, 0x00, 0x00, 0x00, // mov [rsi+0xa8],r8
+        0xbb, 0x00, 0x00, 0x00, 0x80, // mov ebx,0x80000000
+        0xb9, 0x04, 0x00, 0x00, 0x00, // mov ecx,4
+        0x39, 0xc0, // cmp eax,eax（ZF=1 を立てる）
+        0xc4, 0xe2, 0x71, 0xf7, 0xc3, // shlx eax,ebx,ecx
+        0x9c, // pushf
+        0x41, 0x59, // pop r9
+        0x4c, 0x89, 0x8e, 0xb0, 0x00, 0x00, 0x00, // mov [rsi+0xb0],r9
+        0x89, 0x86, 0xb8, 0x00, 0x00, 0x00, // mov [rsi+0xb8],eax
+        0xc4, 0xe2, 0x73, 0xf7, 0xc3, // shrx eax,ebx,ecx
+        0x89, 0x86, 0xbc, 0x00, 0x00, 0x00, // mov [rsi+0xbc],eax
+        0xc4, 0xe2, 0x72, 0xf7, 0xc3, // sarx eax,ebx,ecx
+        0x89, 0x86, 0xc0, 0x00, 0x00, 0x00, // mov [rsi+0xc0],eax
+        0xbb, 0x78, 0x56, 0x34, 0x12, // mov ebx,0x12345678
+        0xc4, 0xe3, 0x7b, 0xf0, 0xc3, 0x07, // rorx eax,ebx,7
+        0x89, 0x86, 0xc4, 0x00, 0x00, 0x00, // mov [rsi+0xc4],eax
+        0xc4, 0xe3, 0xfb, 0xf0, 0xc3, 0x09, // rorx rax,rbx,9
+        0x48, 0x89, 0x86, 0xc8, 0x00, 0x00, 0x00, // mov [rsi+0xc8],rax
+        0xbb, 0x28, 0x00, 0x00, 0x00, // mov ebx,0x28
+        0xf3, 0x0f, 0xbc, 0xc3, // tzcnt eax,ebx
+        0x89, 0x86, 0xd0, 0x00, 0x00, 0x00, // mov [rsi+0xd0],eax
+        0x31, 0xdb, // xor ebx,ebx
+        0xf3, 0x0f, 0xbc, 0xc3, // tzcnt eax,ebx
+        0x9c, // pushf
+        0x41, 0x59, // pop r9
+        0x4c, 0x89, 0x8e, 0xd4, 0x00, 0x00, 0x00, // mov [rsi+0xd4],r9
+        0x89, 0x86, 0xdc, 0x00, 0x00, 0x00, // mov [rsi+0xdc],eax
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        300,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut v = [0u8; 0x40];
+    macro_rules! chk {
+        ($a:expr, $e:expr, $m:expr) => {{
+            env.backend.mem.read(VirtAddr($a), &mut v, acc).unwrap();
+            assert_eq!(&v[..$e.len()], &$e[..], $m);
+        }};
+    }
+    // フラグ比較は CF|ZF|SF|OF（0x8C1）にマスクする。
+    // AF/PF は不定で実装が残している値に依存しない。
+    macro_rules! chkf {
+        ($a:expr, $e:expr, $m:expr) => {{
+            env.backend.mem.read(VirtAddr($a), &mut v, acc).unwrap();
+            let got = u64::from_le_bytes(v[..8].try_into().unwrap()) & 0x8C1;
+            assert_eq!(got, $e, $m);
+        }};
+    }
+    // andn 32: ~0xF0F0F0F0 & 0xFF00FF00 = 0x0F000F00。
+    chk!(0x2040, u32v(&[0x0F00_0F00]), "andn 32");
+    // andn 64: 同上の 64 ビット。
+    chk!(0x2048, u64v(&[0x0000_0000_0F00_0F00]), "andn 64");
+    // andn メモリ形: ~ecx & 0x00FF00FF = 0x000F000F。
+    chk!(0x2050, u32v(&[0x000F_000F]), "andn mem");
+    // blsr src=0: CF=1・ZF=1。
+    chkf!(0x2058, 0x41, "blsr flags");
+    // blsr 0x28 → 0x20。blsmsk → 0x0F。blsi → 0x08・CF=1。
+    chk!(0x2060, u32v(&[0x20]), "blsr val");
+    chk!(0x2064, u32v(&[0x0F]), "blsmsk val");
+    chkf!(0x2068, 0x01, "blsi flags");
+    chk!(0x2070, u32v(&[0x08]), "blsi val");
+    // bextr start=4 len=10: (0xABCDE123>>4)&0x3FF = 0x212。
+    chk!(0x2074, u32v(&[0x212]), "bextr");
+    // bextr len=0 → 0。
+    chk!(0x2078, u32v(&[0]), "bextr len0");
+    // bzhi idx=8: 0xABCDE123 & 0xFF = 0x23。
+    chk!(0x207C, u32v(&[0x23]), "bzhi idx8");
+    // bzhi idx=40 >= 32: CF=1・結果は src（負→SF=1）。
+    chkf!(0x2080, 0x81, "bzhi flags");
+    chk!(0x2088, u32v(&[0xABCD_E123]), "bzhi keep");
+    // pdep src=0x0F0F mask=0xF0F0 → 0x00F0。
+    chk!(0x208C, u32v(&[0x00F0]), "pdep");
+    // pext src=0x0F00 mask=0x0F0F → 0xF0。
+    chk!(0x2094, u32v(&[0xF0]), "pext");
+    // mulx 32: 0x10*0x100 → lo=0x1000 hi=0。
+    chk!(0x2098, u32v(&[0x1000]), "mulx lo");
+    chk!(0x209C, u32v(&[0]), "mulx hi");
+    // mulx 64: 0x100000000*0x100 → lo=0x10000000000 hi=0。
+    chk!(0x20A0, u64v(&[0x0000_0100_0000_0000]), "mulx64 lo");
+    chk!(0x20A8, u64v(&[0]), "mulx64 hi");
+    // shlx はフラグを触らない（cmp の ZF=1 が残る）。
+    chkf!(0x20B0, 0x40, "shlx flags keep");
+    chk!(0x20B8, u32v(&[0]), "shlx val");
+    chk!(0x20BC, u32v(&[0x0800_0000]), "shrx val");
+    chk!(0x20C0, u32v(&[0xF800_0000]), "sarx val");
+    chk!(0x20C4, u32v(&[0xF024_68AC]), "rorx 32");
+    chk!(0x20C8, u64v(&[0x3C00_0000_0009_1A2B]), "rorx 64");
+    chk!(0x20D0, u32v(&[3]), "tzcnt val");
+    // tzcnt src=0: CF=1、結果は幅（32）。
+    chkf!(0x20D4, 0x01, "tzcnt flags");
+    chk!(0x20DC, u32v(&[32]), "tzcnt zero");
+}
+
+#[test]
+fn run64_vex_fma_f16c() {
+    // FMA（132/213/231・パック/スカラ・6 演算）と F16C
+    // （VCVTPH2PS/VCVTPS2PH、imm8 RC・MXCSR.RC の丸め）を検査する。
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3");
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2800);
+    env.backend.set(polyisa_guest_x86::sem::xcr0_ref(), 7);
+    let u32v = |a: &[u32]| -> Vec<u8> { a.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let u64v = |a: &[u64]| -> Vec<u8> { a.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let mut data = Vec::new();
+    // 0x2000: f32 [1..8]、0x2020: 2.0×8、0x2040: 0.5×8。
+    data.extend(u32v(&[
+        0x3F80_0000,
+        0x4000_0000,
+        0x4040_0000,
+        0x4080_0000,
+        0x40A0_0000,
+        0x40C0_0000,
+        0x40E0_0000,
+        0x4100_0000,
+    ]));
+    data.extend(u32v(&[0x4000_0000; 8]));
+    data.extend(u32v(&[0x3F00_0000; 8]));
+    // 0x2060: f64 [1,2,3,4]、0x2080: 0.5×4、0x20A0: 1.0×4。
+    data.extend(u64v(&[
+        0x3FF0_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0x4008_0000_0000_0000,
+        0x4010_0000_0000_0000,
+    ]));
+    data.extend(u64v(&[0x3FE0_0000_0000_0000; 4]));
+    data.extend(u64v(&[0x3FF0_0000_0000_0000; 4]));
+    // 0x20C0: f32 [9,11,12,13]、0x20D0: [10,99,98,97]、0x20E0: [0.25,0,0,0]。
+    data.extend(u32v(&[0x4110_0000, 0x4130_0000, 0x4140_0000, 0x4150_0000]));
+    data.extend(u32v(&[0x4120_0000, 0x42C6_0000, 0x42C4_0000, 0x42C2_0000]));
+    data.extend(u32v(&[0x3E80_0000, 0, 0, 0]));
+    // 0x20F0/0x2100/0x2110: f64 [3,70]/[4,80]/[0.5,60]。
+    data.extend(u64v(&[0x4008_0000_0000_0000, 0x4051_8000_0000_0000]));
+    data.extend(u64v(&[0x4010_0000_0000_0000, 0x4054_0000_0000_0000]));
+    data.extend(u64v(&[0x3FE0_0000_0000_0000, 0x404E_0000_0000_0000]));
+    // 0x2120: 半精度 [1,2,3,4,0.5,1.5,2.5,3.5]。
+    data.extend([
+        0x00, 0x3C, 0x00, 0x40, 0x00, 0x42, 0x00, 0x44, //
+        0x00, 0x38, 0x00, 0x3E, 0x00, 0x41, 0x00, 0x43,
+    ]);
+    // 0x2130: f32 [1.5,2.5,-3.5,1+2^-11]。
+    data.extend(u32v(&[0x3FC0_0000, 0x4020_0000, 0xC060_0000, 0x3F80_1000]));
+    // 0x2140: f32 [同上,16,32,-0.0,1e-8]。
+    data.extend(u32v(&[
+        0x3FC0_0000,
+        0x4020_0000,
+        0xC060_0000,
+        0x3F80_1000,
+        0x4180_0000,
+        0x4200_0000,
+        0x8000_0000,
+        0x322B_CC77,
+    ]));
+    // 0x2160: MXCSR = 既定 + RC=RUP（0x4000）。
+    data.extend(u32v(&[0x5F80]));
+    data.resize(0x164, 0);
+    env.backend.mem.write(VirtAddr(0x2000), &data).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xbe, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rsi,0x2000
+        0xc5, 0xfc, 0x10, 0x06, // vmovups ymm0,[rsi]
+        0xc5, 0xfc, 0x10, 0x4e, 0x20, // vmovups ymm1,[rsi+0x20]
+        0xc5, 0xfc, 0x10, 0x56, 0x40, // vmovups ymm2,[rsi+0x40]
+        0xc4, 0xe2, 0x75, 0x98, 0xc2, // vfmadd132ps ymm0,ymm1,ymm2
+        0xc5, 0xfc, 0x11, 0x86, 0x00, 0x02, 0x00, 0x00, // vmovups [rsi+0x200],ymm0
+        0xc5, 0xfc, 0x10, 0x1e, // vmovups ymm3,[rsi]
+        0xc4, 0xe2, 0x75, 0x96, 0xda, // vfmaddsub132ps ymm3,ymm1,ymm2
+        0xc5, 0xfc, 0x11, 0x9e, 0x20, 0x02, 0x00, 0x00, // vmovups [rsi+0x220],ymm3
+        0xc5, 0xfc, 0x10, 0x26, // vmovups ymm4,[rsi]
+        0xc4, 0xe2, 0x75, 0x97, 0xe2, // vfmsubadd132ps ymm4,ymm1,ymm2
+        0xc5, 0xfc, 0x11, 0xa6, 0x40, 0x02, 0x00, 0x00, // vmovups [rsi+0x240],ymm4
+        0xc5, 0xfc, 0x10, 0x2e, // vmovups ymm5,[rsi]
+        0xc4, 0xe2, 0x75, 0x9a, 0xea, // vfmsub132ps ymm5,ymm1,ymm2
+        0xc5, 0xfc, 0x11, 0xae, 0x60, 0x02, 0x00, 0x00, // vmovups [rsi+0x260],ymm5
+        0xc5, 0xfc, 0x10, 0x36, // vmovups ymm6,[rsi]
+        0xc4, 0xe2, 0x75, 0x9c, 0xf2, // vfnmadd132ps ymm6,ymm1,ymm6
+        0xc5, 0xfc, 0x11, 0xb6, 0x80, 0x02, 0x00, 0x00, // vmovups [rsi+0x280],ymm6
+        0xc5, 0xfc, 0x10, 0x3e, // vmovups ymm7,[rsi]
+        0xc4, 0xe2, 0x75, 0x9e, 0xfa, // vfnmsub132ps ymm7,ymm1,ymm7
+        0xc5, 0xfc, 0x11, 0xbe, 0xa0, 0x02, 0x00, 0x00, // vmovups [rsi+0x2a0],ymm7
+        0xc5, 0x7d, 0x10, 0x46, 0x60, // vmovupd ymm8,[rsi+0x60]
+        0xc5, 0x7d, 0x10, 0x8e, 0x80, 0x00, 0x00, 0x00, // vmovupd ymm9,[rsi+0x80]
+        0xc5, 0x7d, 0x10, 0x96, 0xa0, 0x00, 0x00, 0x00, // vmovupd ymm10,[rsi+0xa0]
+        0xc4, 0x42, 0xb5, 0xa8, 0xc2, // vfmadd213pd ymm8,ymm9,ymm10
+        0xc5, 0x7d, 0x11, 0x86, 0xc0, 0x02, 0x00, 0x00, // vmovupd [rsi+0x2c0],ymm8
+        0xc5, 0x7d, 0x10, 0x5e, 0x60, // vmovupd ymm11,[rsi+0x60]
+        0xc4, 0x42, 0xb5, 0xb8, 0xda, // vfmadd231pd ymm11,ymm9,ymm10
+        0xc5, 0x7d, 0x11, 0x9e, 0xe0, 0x02, 0x00, 0x00, // vmovupd [rsi+0x2e0],ymm11
+        0xc5, 0x7a, 0x6f, 0xa6, 0xc0, 0x00, 0x00, 0x00, // vmovdqu xmm12,[rsi+0xc0]
+        0xc5, 0x7a, 0x6f, 0xae, 0xd0, 0x00, 0x00, 0x00, // vmovdqu xmm13,[rsi+0xd0]
+        0xc5, 0x7a, 0x6f, 0xb6, 0xe0, 0x00, 0x00, 0x00, // vmovdqu xmm14,[rsi+0xe0]
+        0xc4, 0x42, 0x11, 0x99, 0xe6, // vfmadd132ss xmm12,xmm13,xmm14
+        0xc5, 0x7a, 0x7f, 0xa6, 0x00, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x300],xmm12
+        0xc5, 0x7a, 0x6f, 0xa6, 0xc0, 0x00, 0x00, 0x00, // vmovdqu xmm12,[rsi+0xc0]
+        0xc4, 0x42, 0x11, 0xab, 0xe6, // vfmsub213ss xmm12,xmm13,xmm14
+        0xc5, 0x7a, 0x7f, 0xa6, 0x10, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x310],xmm12
+        0xc5, 0x7a, 0x6f, 0xa6, 0xf0, 0x00, 0x00, 0x00, // vmovdqu xmm12,[rsi+0xf0]
+        0xc5, 0x7a, 0x6f, 0xae, 0x00, 0x01, 0x00, 0x00, // vmovdqu xmm13,[rsi+0x100]
+        0xc5, 0x7a, 0x6f, 0xb6, 0x10, 0x01, 0x00, 0x00, // vmovdqu xmm14,[rsi+0x110]
+        0xc4, 0x42, 0x91, 0x99, 0xe6, // vfmadd132sd xmm12,xmm13,xmm14
+        0xc5, 0x7a, 0x7f, 0xa6, 0x20, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x320],xmm12
+        0xc4, 0xe2, 0x79, 0x13, 0x86, 0x20, 0x01, 0x00, 0x00, // vcvtph2ps xmm0,[rsi+0x120]
+        0xc5, 0xfa, 0x7f, 0x86, 0x30, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x330],xmm0
+        0xc4, 0xe2, 0x7d, 0x13, 0x86, 0x20, 0x01, 0x00, 0x00, // vcvtph2ps ymm0,[rsi+0x120]
+        0xc5, 0xfe, 0x7f, 0x86, 0x40, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x340],ymm0
+        0xc5, 0xfa, 0x6f, 0x8e, 0x30, 0x01, 0x00, 0x00, // vmovdqu xmm1,[rsi+0x130]
+        0xc4, 0xe3, 0x79, 0x1d, 0xc8, 0x00, // vcvtps2ph xmm0,xmm1,0
+        0xc5, 0xfa, 0x7f, 0x86, 0x60, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x360],xmm0
+        0xc5, 0xfe, 0x6f, 0x8e, 0x40, 0x01, 0x00, 0x00, // vmovdqu ymm1,[rsi+0x140]
+        0xc4, 0xe3, 0x7d, 0x1d, 0xc8, 0x03, // vcvtps2ph xmm0,ymm1,3
+        0xc5, 0xfa, 0x7f, 0x86, 0x70, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x370],xmm0
+        0xc5, 0xfa, 0x6f, 0x8e, 0x30, 0x01, 0x00, 0x00, // vmovdqu xmm1,[rsi+0x130]
+        0xc4, 0xe3, 0x79, 0x1d, 0xc8, 0x02, // vcvtps2ph xmm0,xmm1,2
+        0xc5, 0xfa, 0x7f, 0x86, 0x80, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x380],xmm0
+        0x0f, 0xae, 0x96, 0x60, 0x01, 0x00, 0x00, // ldmxcsr [rsi+0x160]
+        0xc5, 0xfa, 0x6f, 0x8e, 0x30, 0x01, 0x00, 0x00, // vmovdqu xmm1,[rsi+0x130]
+        0xc4, 0xe3, 0x79, 0x1d, 0xc8, 0x04, // vcvtps2ph xmm0,xmm1,4（MXCSR）
+        0xc5, 0xfa, 0x7f, 0x86, 0x90, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x390],xmm0
+        0xc5, 0xfa, 0x6f, 0x8e, 0x30, 0x01, 0x00, 0x00, // vmovdqu xmm1,[rsi+0x130]
+        0xc4, 0xe3, 0x79, 0x1d, 0xc8,
+        0x11, // vcvtps2ph xmm0,xmm1,0x11（bit4 無視→imm RC=RDN）
+        0xc5, 0xfa, 0x7f, 0x86, 0xb0, 0x03, 0x00, 0x00, // vmovdqu [rsi+0x3b0],xmm0
+        0xc5, 0xfe, 0x6f, 0x8e, 0x40, 0x01, 0x00, 0x00, // vmovdqu ymm1,[rsi+0x140]
+        0xc4, 0xe3, 0x7d, 0x1d, 0x8e, 0xa0, 0x03, 0x00, 0x00,
+        0x01, // vcvtps2ph [rsi+0x3a0],ymm1,1
+        0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xff, // xor rdi,rdi
+        0x0f, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        300,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut v = [0u8; 0x40];
+    macro_rules! chk {
+        ($a:expr, $e:expr, $m:expr) => {{
+            env.backend.mem.read(VirtAddr($a), &mut v, acc).unwrap();
+            assert_eq!(&v[..$e.len()], &$e[..], $m);
+        }};
+    }
+    // vfmadd132ps: A*0.5 + 2 = [2.5,3,3.5,4,4.5,5,5.5,6]。
+    chk!(
+        0x2200,
+        u32v(&[
+            0x4020_0000,
+            0x4040_0000,
+            0x4060_0000,
+            0x4080_0000,
+            0x4090_0000,
+            0x40A0_0000,
+            0x40B0_0000,
+            0x40C0_0000,
+        ]),
+        "fmadd132"
+    );
+    // vfmaddsub132: 偶数 A*0.5-2、奇数 A*0.5+2。
+    chk!(
+        0x2220,
+        u32v(&[
+            0xBFC0_0000,
+            0x4040_0000,
+            0xBF00_0000,
+            0x4080_0000,
+            0x3F00_0000,
+            0x40A0_0000,
+            0x3FC0_0000,
+            0x40C0_0000,
+        ]),
+        "fmaddsub"
+    );
+    // vfmsubadd132: 偶数 +、奇数 −。
+    chk!(
+        0x2240,
+        u32v(&[
+            0x4020_0000,
+            0xBF80_0000,
+            0x4060_0000,
+            0,
+            0x4090_0000,
+            0x3F80_0000,
+            0x40B0_0000,
+            0x4000_0000,
+        ]),
+        "fmsubadd"
+    );
+    // vfmsub132: A*0.5-2。
+    chk!(
+        0x2260,
+        u32v(&[
+            0xBFC0_0000,
+            0xBF80_0000,
+            0xBF00_0000,
+            0,
+            0x3F00_0000,
+            0x3F80_0000,
+            0x3FC0_0000,
+            0x4000_0000,
+        ]),
+        "fmsub132"
+    );
+    // vfnmadd132: -A*0.5+2。
+    chk!(
+        0x2280,
+        u32v(&[
+            0x3FC0_0000,
+            0x3F80_0000,
+            0x3F00_0000,
+            0,
+            0xBF00_0000,
+            0xBF80_0000,
+            0xBFC0_0000,
+            0xC000_0000,
+        ]),
+        "fnmadd132"
+    );
+    // vfnmsub132: -A*0.5-2。
+    chk!(
+        0x22A0,
+        u32v(&[
+            0xC020_0000,
+            0xC040_0000,
+            0xC060_0000,
+            0xC080_0000,
+            0xC090_0000,
+            0xC0A0_0000,
+            0xC0B0_0000,
+            0xC0C0_0000,
+        ]),
+        "fnmsub132"
+    );
+    // vfmadd213pd: vvvv(0.5)*dst + src(1.0) = [1.5,2,2.5,3]。
+    chk!(
+        0x22C0,
+        u64v(&[
+            0x3FF8_0000_0000_0000,
+            0x4000_0000_0000_0000,
+            0x4004_0000_0000_0000,
+            0x4008_0000_0000_0000,
+        ]),
+        "fmadd213pd"
+    );
+    // vfmadd231pd: vvvv(0.5)*src(1.0) + dst = [1.5,2.5,3.5,4.5]。
+    chk!(
+        0x22E0,
+        u64v(&[
+            0x3FF8_0000_0000_0000,
+            0x4004_0000_0000_0000,
+            0x400C_0000_0000_0000,
+            0x4012_0000_0000_0000,
+        ]),
+        "fmadd231pd"
+    );
+    // vfmadd132ss: 9*0.25+10 = 12.25、上位は vvvv 由来 [99,98,97]。
+    chk!(
+        0x2300,
+        u32v(&[0x4144_0000, 0x42C6_0000, 0x42C4_0000, 0x42C2_0000]),
+        "fmadd132ss"
+    );
+    // vfmsub213ss: vvvv(10)*dst(9) - src(0.25) = 89.75。
+    chk!(
+        0x2310,
+        u32v(&[0x42B3_8000, 0x42C6_0000, 0x42C4_0000, 0x42C2_0000]),
+        "fmsub213ss"
+    );
+    // vfmadd132sd: 3*0.5+4 = 5.5、上位 64 は vvvv 由来 80.0。
+    chk!(
+        0x2320,
+        u64v(&[0x4016_0000_0000_0000, 0x4054_0000_0000_0000]),
+        "fmadd132sd"
+    );
+    // vcvtph2ps xmm: [1,2,3,4]。
+    chk!(
+        0x2330,
+        u32v(&[0x3F80_0000, 0x4000_0000, 0x4040_0000, 0x4080_0000]),
+        "ph2ps xmm"
+    );
+    // vcvtph2ps ymm: [1,2,3,4,0.5,1.5,2.5,3.5]。
+    chk!(
+        0x2340,
+        u32v(&[
+            0x3F80_0000,
+            0x4000_0000,
+            0x4040_0000,
+            0x4080_0000,
+            0x3F00_0000,
+            0x3FC0_0000,
+            0x4020_0000,
+            0x4060_0000,
+        ]),
+        "ph2ps ymm"
+    );
+    // vcvtps2ph RNE: [1.5,2.5,-3.5,1+2^-11→1.0(tie-even)]。
+    // 上位 64 ビットはゼロ。
+    chk!(
+        0x2360,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x00, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0
+        ][..],
+        "ps2ph rne"
+    );
+    // vcvtps2ph ymm RTZ: [...,16,32,-0.0,1e-8→0]。
+    chk!(
+        0x2370,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x00, 0x3C, 0x00, 0x4C, 0x00, 0x50, 0x00, 0x80,
+            0x00, 0x00
+        ][..],
+        "ps2ph ymm rtz"
+    );
+    // vcvtps2ph RUP: 1+2^-11 → 0x3C01。
+    chk!(
+        0x2380,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x01, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0
+        ][..],
+        "ps2ph rup"
+    );
+    // vcvtps2ph MXCSR.RC=RUP: 同上。
+    chk!(
+        0x2390,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x01, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0
+        ][..],
+        "ps2ph mxcsr"
+    );
+    // imm8=0x11: bit2=0 なので imm RC=1（RDN）。bit4 は無視
+    // （MXCSR=RUP に引っ張られず 1+2^-11→0x3C00）。
+    chk!(
+        0x23B0,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x00, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0
+        ][..],
+        "ps2ph ignored bits"
+    );
+    // vcvtps2ph メモリ宛先 RDN: ymm1 全 8 要素。
+    chk!(
+        0x23A0,
+        &[
+            0x00, 0x3E, 0x00, 0x41, 0x00, 0xC3, 0x00, 0x3C, 0x00, 0x4C, 0x00, 0x50, 0x00, 0x80,
+            0x00, 0x00
+        ][..],
+        "ps2ph mem"
+    );
+}
+
+#[test]
+fn run64_xop() {
+    // AMD XOP/FMA4/TBM（8F 接頭辞）と VEX.0F3A 形 FMA4。
+    let feats = polyisa_guest_x86::model_feats("x86_64")
+        | polyisa_guest_x86::FEAT_XOP
+        | polyisa_guest_x86::FEAT_FMA4
+        | polyisa_guest_x86::FEAT_TBM;
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 3, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2800);
+    let mut data = Vec::new();
+    let mut qw = |v: u64| data.extend(v.to_le_bytes());
+    // +0x00 D1 {2.0, 4.0}
+    qw(0x4000_0000_0000_0000);
+    qw(0x4010_0000_0000_0000);
+    // +0x10 D2 {3.0, 5.0}
+    qw(0x4008_0000_0000_0000);
+    qw(0x4014_0000_0000_0000);
+    // +0x20 D3 {1.0, -1.0}
+    qw(0x3FF0_0000_0000_0000);
+    qw(0xBFF0_0000_0000_0000);
+    // +0x30 F1 {1.5, -2.25, 3.0, -0.75}
+    qw(0xC010_0000_3FC0_0000);
+    qw(0xBF40_0000_4040_0000);
+    // +0x40 M1、+0x50 M2、+0x60 M3（vpcmov/vpcom のオペランド）。
+    qw(0xFFFF_FFFF_FFFF_FFFF);
+    qw(0x0F0F_0F0F_0F0F_0F0F);
+    qw(0xAAAA_AAAA_AAAA_AAAA);
+    qw(0xBBBB_BBBB_BBBB_BBBB);
+    qw(0xFF00_FF00_FF00_FF00);
+    qw(0xF0F0_F0F0_F0F0_F0F0);
+    // +0x70 CNT（vpsh の符号付きカウント）。
+    qw(0x00FF_FF00_00FF_FF02 | (4u64 << 8)); // bytes [02,FF,04,00,08,F0,00,FF]
+    // → bytes: 02 FF 04 00 08 F0 00 FF —— 後半 8 は次 qw
+    data.truncate(0x70);
+    data.extend([
+        0x02u8, 0xFF, 0x04, 0x00, 0x08, 0xF0, 0x01, 0x03, // CNT lo
+        0x05, 0x07, 0x80, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, // CNT hi
+        // +0x80 SHF
+        0x01, 0x81, 0x10, 0xFF, 0x01, 0x02, 0x03, 0x7F, 0x80, 0xF0, 0x01, 0x02, 0x03, 0x04, 0x05,
+        0x06,
+    ]);
+    env.backend.mem.write(VirtAddr(0x2000), &data).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xB8, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rax,0x2000
+        0x48, 0xBB, 0x00, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rbx,0x2100
+        0x66, 0x0F, 0x6F, 0x08, // movdqa xmm1,[rax] → D1
+        0x66, 0x0F, 0x6F, 0x50, 0x10, // movdqa xmm2,[rax+0x10] → D2
+        0x66, 0x0F, 0x6F, 0x58, 0x20, // movdqa xmm3,[rax+0x20] → D3
+        // FMA4（VEX.0F3A 形、W=0: src2=rm=xmm2・src3=is4=xmm3）。
+        0xC4, 0xE3, 0x71, 0x69, 0xE2, 0x30, // vfmaddpd xmm4,xmm1,xmm2,xmm3 → {7,19}
+        0x66, 0x0F, 0x7F, 0x23, // movdqa [rbx],xmm4
+        // W=1: src2=is4=xmm3・src3=rm=xmm2 → {2*1+3, 4*(-1)+5}={5,1}。
+        0xC4, 0xE3, 0xF1, 0x69, 0xE2, 0x30, // vfmaddpd xmm4,...
+        0x66, 0x0F, 0x7F, 0x63, 0x10, // movdqa [rbx+0x10],xmm4
+        // FMA4 スカラ形（VEX.0F3A 6B）はレーン 0 だけ計算して
+        // 上位を 0 クリアする（src1 上位の継承はしない）。
+        0xC4, 0xE3, 0x71, 0x6B, 0xE2, 0x30, // vfmaddsd xmm4,xmm1,xmm2,xmm3 → {7.0, 0}
+        0x66, 0x0F, 0x7F, 0x63, 0x20, // movdqa [rbx+0x20],xmm4
+        // VPCMOV: dst=(s1&s3)|(s2&~s3)。
+        0x66, 0x0F, 0x6F, 0x48, 0x40, // movdqa xmm1,[rax+0x40] → M1
+        0x66, 0x0F, 0x6F, 0x50, 0x50, // movdqa xmm2,[rax+0x50] → M2
+        0x66, 0x0F, 0x6F, 0x58, 0x60, // movdqa xmm3,[rax+0x60] → M3
+        0x8F, 0xE8, 0x70, 0xA2, 0xE2, 0x30, // vpcmov xmm4,xmm1,xmm2,xmm3
+        0x66, 0x0F, 0x7F, 0x63, 0x30, // movdqa [rbx+0x30],xmm4
+        // VPCOMB eq（xmm2==xmm2）→ 全 1。
+        0x8F, 0xE8, 0x68, 0xCC, 0xEA, 0x04, // vpcomb xmm5,xmm2,xmm2,4
+        0x66, 0x0F, 0x7F, 0x6B, 0x40, // movdqa [rbx+0x40],xmm5
+        // VPcomub lt（M2<M3、符号なしバイト比較）。
+        0x8F, 0xE8, 0x68, 0xEC, 0xF3, 0x00, // vpcomub xmm6,xmm2,xmm3,0
+        0x66, 0x0F, 0x7F, 0x73, 0x50, // movdqa [rbx+0x48],xmm6
+        // VFRCZPS — 小数部抽出。
+        0x66, 0x0F, 0x6F, 0x48, 0x30, // movdqa xmm1,[rax+0x30] → F1
+        0x8F, 0xE9, 0x78, 0x80, 0xF9, // vfrczps xmm7,xmm1
+        0x66, 0x0F, 0x7F, 0x7B, 0x60, // movdqa [rbx+0x50],xmm7
+        // VFRCZSS — スカラ形はレーン 0 のみ、上位は 0 クリア。
+        0x8F, 0xE9, 0x78, 0x82, 0xF9, // vfrczss xmm7,xmm1 → {0.5, 0,0,0}
+        0x66, 0x0F, 0x7F, 0xBB, 0xC0, 0x00, 0x00, 0x00, // movdqa [rbx+0xC0],xmm7
+        // VPSHLB — レーンごとの符号付きシフト（左=論理）。
+        0x66, 0x0F, 0x6F, 0xA0, 0x80, 0x00, 0x00, 0x00, // movdqa xmm4,[rax+0x80] → SHF
+        0x66, 0x0F, 0x6F, 0x50, 0x70, // movdqa xmm2,[rax+0x70] → CNT
+        0x8F, 0xE9, 0x68, 0x94, 0xCC, // vpshlb xmm1,xmm4,xmm2
+        0x66, 0x0F, 0x7F, 0x4B, 0x70, // movdqa [rbx+0x60],xmm1
+        // W=1 は src=vvvv・cnt=r/m（同じ計算を逆配置で書く）。
+        0x8F, 0xE9, 0xD8, 0x94, 0xCA, // vpshlb xmm1,xmm4(SHF),xmm2(CNT)
+        0x66, 0x0F, 0x7F, 0x8B, 0xB0, 0x00, 0x00, 0x00, // movdqa [rbx+0xB0],xmm1
+        // VPROTB — ローテート（負カウントは右回転と同値）。
+        0x8F, 0xE9, 0x68, 0x90, 0xCC, // vprotb xmm1,xmm4,xmm2
+        0x66, 0x0F, 0x7F, 0x8B, 0x80, 0x00, 0x00, 0x00, // movdqa [rbx+0x70],xmm1
+        // VPSHAB — 算術シフト（負カウントで符号拡張の右）。
+        0x8F, 0xE9, 0x68, 0x98, 0xCC, // vpshab xmm1,xmm4,xmm2
+        0x66, 0x0F, 0x7F, 0x8B, 0x90, 0x00, 0x00, 0x00, // movdqa [rbx+0x80],xmm1
+        // TBM（XOP.9 グループ、宛先 vvvv=eax）。
+        0xB9, 0x0A, 0x00, 0x00, 0x00, // mov ecx,0x0A
+        0x8F, 0xE9, 0x78, 0x01, 0xC9, // blcfill eax,ecx → 0xA & 0xB = 0xA
+        0x89, 0x83, 0xA0, 0x00, 0x00, 0x00, // mov [rbx+0xA0],eax
+        0xB9, 0xF0, 0x00, 0x00, 0x00, // mov ecx,0xF0
+        0x8F, 0xE9, 0x78, 0x02, 0xC9, // blcmsk eax,ecx → 0xF0 ^ 0xF1 = 0x01
+        0x89, 0x83, 0xA4, 0x00, 0x00, 0x00, // mov [rbx+0xA4],eax
+        // TBM BEXTR（XOP.A、imm32 [7:0]=start・[15:8]=len）。
+        0xBA, 0xEF, 0xCD, 0xAB, 0x00, // mov edx,0x00ABCDEF
+        0x8F, 0xEA, 0x78, 0x10, 0xC2, 0x04, 0x08, 0x00, 0x00, // bextr eax,edx,start=4,len=8
+        0x89, 0x83, 0xA8, 0x00, 0x00, 0x00, // mov [rbx+0xA8],eax
+        0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05, // syscall → exit(0)
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let acc = polyisa_mem::Access {
+        endian: polyisa_mem::Endian::Le,
+        align: polyisa_mem::Align::Unaligned,
+        kind: polyisa_mem::AccessKind::DataRead,
+    };
+    let mut v = [0u8; 0xD0];
+    env.backend.mem.read(VirtAddr(0x2100), &mut v, acc).unwrap();
+    let q = |i: usize| u64::from_le_bytes(v[i..i + 8].try_into().unwrap());
+    // VEX.0F3A 形 FMA4: {2*3+1, 4*5+(-1)} = {7.0, 19.0}。
+    assert_eq!(q(0x00), 0x401C_0000_0000_0000, "fma4 w0 lo");
+    assert_eq!(q(0x08), 0x4033_0000_0000_0000, "fma4 w0 hi");
+    // W=1: {2*1+3, 4*(-1)+5} = {5.0, 1.0}。
+    assert_eq!(q(0x10), 0x4014_0000_0000_0000, "fma4 w1 lo");
+    assert_eq!(q(0x18), 0x3FF0_0000_0000_0000, "fma4 w1 hi");
+    // スカラ FMA4: レーン 0=7.0、上位 64 ビットは 0 クリア。
+    assert_eq!(q(0x20), 0x401C_0000_0000_0000, "fma4sd lo");
+    assert_eq!(q(0x28), 0, "fma4sd hi");
+    // VPCMOV: (M1&M3)|(M2&~M3)。
+    assert_eq!(q(0x30), 0xFFAA_FFAA_FFAA_FFAA, "vpcmov lo");
+    assert_eq!(q(0x38), 0x0B0B_0B0B_0B0B_0B0B, "vpcmov hi");
+    // VPCOMB eq → 全 1。
+    assert_eq!(q(0x40), 0xFFFF_FFFF_FFFF_FFFF, "vpcomb lo");
+    assert_eq!(q(0x48), 0xFFFF_FFFF_FFFF_FFFF, "vpcomb hi");
+    // VPCOMUB lt: byte i = M2[i]<M3[i] ? 0xFF : 0。
+    assert_eq!(q(0x50), 0xFF00_FF00_FF00_FF00, "vpcomub lo");
+    assert_eq!(q(0x58), 0xFFFF_FFFF_FFFF_FFFF, "vpcomub hi");
+    // VFRCZPS: {0.5,-0.25,0.0,-0.75}。
+    assert_eq!(q(0x60), 0xBE80_0000_3F00_0000, "vfrczps lo");
+    assert_eq!(q(0x68), 0xBF40_0000_0000_0000, "vfrczps hi");
+    // VFRCZSS: レーン 0=0.5、残りは 0 クリア。
+    assert_eq!(q(0xC0), 0x3F00_0000, "vfrczss lo");
+    assert_eq!(q(0xC8), 0, "vfrczss hi");
+    // VPSHLB: bytes [04,40,00,FF,00,00,06,F8 | 00×8]。
+    assert_eq!(q(0x70), 0xF806_0000_FF00_4004, "vpshlb lo");
+    assert_eq!(q(0x78), 0, "vpshlb hi");
+    // W=1 形は src/cnt を交換して同じ結果。
+    assert_eq!(q(0xB0), 0xF806_0000_FF00_4004, "vpshlb w1 lo");
+    assert_eq!(q(0xB8), 0, "vpshlb w1 hi");
+    // VPROTB: bytes [04,C0,01,FF,01,02,06,FB | 10,78,01,04,0C,20,50,C0]。
+    assert_eq!(q(0x80), 0xFB06_0201_FF01_C004, "vprotb lo");
+    assert_eq!(q(0x88), 0xC050_200C_0401_7810, "vprotb hi");
+    // VPSHAB: bytes [04,C0,00,FF,00,00,06,F8 | 00×8]。
+    assert_eq!(q(0x90), 0xF806_0000_FF00_C004, "vpshab lo");
+    assert_eq!(q(0x98), 0, "vpshab hi");
+    // TBM: blcfill=0x0A、blcmsk=0x01、bextr=0xDE。
+    assert_eq!(q(0xA0) & 0xFFFF_FFFF, 0x0A, "blcfill");
+    assert_eq!(q(0xA0) >> 32 & 0xFFFF_FFFF, 0x01, "blcmsk");
+    assert_eq!(q(0xA8) & 0xFFFF_FFFF, 0xDE, "bextr");
+}
+
+/// VDPBF16PS の累積順序・NaN 優先順位・denormal flush。
+/// acc + hi を先に RNE で丸め、次に lo を足す。1.0 + 2^-24 + 2^-24 は
+/// 各ステップの丸めで 1.0 に戻る（単一回の丸めなら 1+2^-23 になる）。
+#[test]
+fn run_vdpbf16ps_accumulation_order_and_nan_priority() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    let feats = polyisa_guest_x86::model_feats("x86_64_v3")
+        | polyisa_guest_x86::FEAT_AVX10_2
+        | polyisa_guest_x86::FEAT_AVX512F
+        | polyisa_guest_x86::FEAT_AVX512VL;
+    // acc: lane0=1.0, lane1=NaN, lane2=0, lane3=denormal
+    let acc: &[u32] = &[0x3F800000, 0x7FC00099, 0x00000000, 0x00000001];
+    // src1 bf16 pairs: lane0=(1.0,1.0), lane1=(hi=1.0,lo=NaN),
+    // lane2=(denormal,denormal), lane3=(0,0)
+    let x: &[u32] = &[0x3F803F80, 0x3F807FC1, 0x00010001, 0x00000000];
+    // src2: lane0=(2^-24,2^-24), lane1=(2.0,2.0), lane2=(2.0,2.0), lane3=(0,0)
+    let y: &[u32] = &[0x33803380, 0x40004000, 0x40004000, 0x00000000];
+    for (i, v) in acc.iter().enumerate() {
+        env.backend
+            .mem
+            .write(VirtAddr(0x2000 + 4 * i as u64), &v.to_le_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2010 + 4 * i as u64), &x[i].to_le_bytes())
+            .unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x2020 + 4 * i as u64), &y[i].to_le_bytes())
+            .unwrap();
+    }
+    let prog: &[u8] = &[
+        0x48, 0xB8, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rax,0x2000
+        0x48, 0xBB, 0x00, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // movabs rbx,0x2100
+        0xC5, 0xFA, 0x6F, 0x00, // vmovdqu xmm0,[rax]
+        0xC5, 0xFA, 0x6F, 0x48, 0x10, // vmovdqu xmm1,[rax+0x10]
+        0xC5, 0xFA, 0x6F, 0x50, 0x20, // vmovdqu xmm2,[rax+0x20]
+        0x62, 0xF2, 0x76, 0x08, 0x52, 0xC2, // vdpbf16ps xmm0,xmm1,xmm2
+        0xC5, 0xFA, 0x7F, 0x03, // vmovdqu [rbx],xmm0
+        0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05, // syscall
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode_ex(
+        &mut env,
+        0x1000,
+        &mut sys,
+        200,
+        true,
+        feats,
+        &polyisa_guest_x86::model_params("x86_64_v3"),
+    );
+    assert_eq!(out, Outcome::Exit(0));
+    let mut buf = [0u8; 16];
+    env.backend
+        .mem
+        .read(VirtAddr(0x2100), &mut buf, polyisa_mem::Access::DATA_LE)
+        .unwrap();
+    let lane = |i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+    assert_eq!(
+        lane(0),
+        0x3F800000,
+        "1.0+2^-24+2^-24 は各 step で 1.0 へ丸まる"
+    );
+    assert_eq!(lane(1), 0x7FC10000, "NaN は src1lo 優先で quiet 伝播");
+    assert_eq!(lane(2), 0x00000000, "denormal 入力は zero 扱い");
+    assert_eq!(lane(3), 0x00000000, "denormal の acc は zero 扱い");
+}
