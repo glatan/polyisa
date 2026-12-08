@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! エミュレーション内セルフテスト基盤（実行・分割・集計・比較）。
 //!
-//! 以下のサブコマンドを提供する:
-//! - `compare`（`selftest:compare`）: ネイティブ基準結果とエミュレーション実行結果の比較
-//! - `run`（`selftest:run`）: リリース版 `polyisa-cli` 配下でのコマンド実行とログ保存
-//! - `shard`（`selftest:shard`）: テストバイナリの列挙と並列分割実行
-//! - `summarize`（`selftest:summarize`）: shard 出力ディレクトリの集計と対称性報告
+//! 以下のサブコマンドを提供する：
+//! - `compare`（`selftest:compare`）：ネイティブ基準結果とエミュレーション実行結果の比較
+//! - `run`（`selftest:run`）：リリース版 `polyisa-cli` 配下でのコマンド実行とログ保存
+//! - `shard`（`selftest:shard`）：テストバイナリの列挙と並列分割実行
+//! - `summarize`（`selftest:summarize`）：shard 出力ディレクトリの集計と対称性報告
 
 mod compare;
 mod run;

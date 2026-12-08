@@ -90,6 +90,36 @@ pub(crate) fn workspace_root() -> std::path::PathBuf {
     }
 }
 
+/// `dir` 配下の `.rs` ファイルを再帰的に収集する。
+pub(crate) fn collect_rs_recursive(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_dir() {
+            collect_rs_recursive(&p, out);
+        } else if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// `<parent>/<name>.rs` と `<parent>/<name>/**/*.rs` をすべて収集する。
+pub(crate) fn module_rs_files(parent: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let root_file = parent.join(format!("{name}.rs"));
+    if root_file.is_file() {
+        files.push(root_file);
+    }
+    let sub_dir = parent.join(name);
+    if sub_dir.is_dir() {
+        collect_rs_recursive(&sub_dir, &mut files);
+    }
+    files.sort();
+    files
+}
+
 fn cmd_status(arg: Option<&str>) -> i32 {
     let root = workspace_root();
     if arg == Some("--dump") {

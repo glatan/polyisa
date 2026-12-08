@@ -405,7 +405,7 @@ fn cfg_violations(root: &Path) -> Vec<String> {
             continue;
         }
         let mut files = Vec::new();
-        collect_rs(&dir, &mut files);
+        crate::collect_rs_recursive(&dir, &mut files);
         files.sort();
         for f in files {
             let text = match std::fs::read_to_string(&f) {
@@ -428,20 +428,6 @@ fn cfg_violations(root: &Path) -> Vec<String> {
         }
     }
     out
-}
-
-fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            collect_rs(&p, out);
-        } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            out.push(p);
-        }
-    }
 }
 
 /// ルートの `Cargo.toml` から `(dir, package)` を集める。

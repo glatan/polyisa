@@ -242,10 +242,14 @@ fn detect_os_personalities(root: &Path, isa: &str) -> String {
 }
 
 fn has_jit_runner(root: &Path, isa: &str) -> bool {
-    let path = root.join(format!("crates/cli/src/run_{isa}.rs"));
-    std::fs::read_to_string(path)
-        .map(|s| s.contains("polyisa_jit::Jit"))
-        .unwrap_or(false)
+    let cli_src = root.join("crates/cli/src");
+    crate::module_rs_files(&cli_src, &format!("run_{isa}"))
+        .into_iter()
+        .any(|p| {
+            std::fs::read_to_string(p)
+                .map(|s| s.contains("polyisa_jit::Jit"))
+                .unwrap_or(false)
+        })
 }
 
 fn detect_timing(root: &Path, isa: &str, model: &Model) -> String {
@@ -386,6 +390,22 @@ fn os_linux_test_matches_isa(test: &str, isa: &str) -> bool {
     }
 }
 
+fn linux_sys_uses_common(root: &Path, dir: &str) -> (bool, bool) {
+    let mut has_sock = false;
+    let mut has_wait = false;
+    for path in crate::module_rs_files(&root.join(format!("crates/os-linux/src/{dir}")), "sys") {
+        let Ok(src) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        has_sock |= src.contains("crate::sock");
+        has_wait |= src.contains("crate::wait");
+        if has_sock && has_wait {
+            break;
+        }
+    }
+    (has_sock, has_wait)
+}
+
 fn collect_linux_abi_rows(
     root: &Path,
     cli_tests: &[String],
@@ -411,18 +431,9 @@ fn collect_linux_abi_rows(
     ];
     let mut rows = Vec::new();
     for &(dir, label) in LINUX_ISAS {
-        let sys_path = root.join(format!("crates/os-linux/src/{dir}/sys.rs"));
-        let src = std::fs::read_to_string(&sys_path).unwrap_or_default();
-        let sock = if src.contains("crate::sock") {
-            "接続済み"
-        } else {
-            "—"
-        };
-        let wait = if src.contains("crate::wait") {
-            "接続済み"
-        } else {
-            "—"
-        };
+        let (has_sock, has_wait) = linux_sys_uses_common(root, dir);
+        let sock = if has_sock { "接続済み" } else { "—" };
+        let wait = if has_wait { "接続済み" } else { "—" };
         let isa_key = if dir == "rv64" { "riscv" } else { dir };
         let abi_test = os_linux_tests
             .iter()
@@ -860,6 +871,54 @@ mod tests {
             list_test_stems(&dir),
             vec!["bare_vax".to_string(), "model_diff".to_string()]
         );
+    }
+
+    #[test]
+    fn has_jit_runner_scans_submodules_recursively() {
+        let root = std::env::temp_dir().join(format!("devtool-status-jit-{}", std::process::id()));
+        let _guard = std::mem::DropGuard::new(root.clone(), |p| {
+            let _ = std::fs::remove_dir_all(p);
+        });
+        std::fs::create_dir_all(root.join("crates/cli/src/run_foo/nested")).unwrap();
+        std::fs::write(root.join("crates/cli/src/run_foo.rs"), "mod nested;\n").unwrap();
+        std::fs::write(
+            root.join("crates/cli/src/run_foo/nested/jit.rs"),
+            "fn f(_j: &mut polyisa_jit::Jit) {}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("crates/cli/src/run_baz.rs"),
+            "fn f(_j: &mut polyisa_jit::Jit) {}\n",
+        )
+        .unwrap();
+
+        assert!(has_jit_runner(&root, "foo"));
+        assert!(has_jit_runner(&root, "baz"));
+        assert!(!has_jit_runner(&root, "bar"));
+    }
+
+    #[test]
+    fn linux_sys_uses_common_scans_submodules_recursively() {
+        let root =
+            std::env::temp_dir().join(format!("devtool-status-linux-sys-{}", std::process::id()));
+        let _guard = std::mem::DropGuard::new(root.clone(), |p| {
+            let _ = std::fs::remove_dir_all(p);
+        });
+        std::fs::create_dir_all(root.join("crates/os-linux/src/foo/sys/sub")).unwrap();
+        std::fs::write(root.join("crates/os-linux/src/foo/sys.rs"), "mod sub;\n").unwrap();
+        std::fs::write(
+            root.join("crates/os-linux/src/foo/sys/net.rs"),
+            "use crate::sock;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("crates/os-linux/src/foo/sys/sub/poll.rs"),
+            "use crate::wait;\n",
+        )
+        .unwrap();
+
+        assert_eq!(linux_sys_uses_common(&root, "foo"), (true, true));
+        assert_eq!(linux_sys_uses_common(&root, "missing"), (false, false));
     }
 
     #[test]

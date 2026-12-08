@@ -75,20 +75,6 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn collect_rs_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for ent in rd.flatten() {
-        let p = ent.path();
-        if p.is_dir() {
-            collect_rs_recursive(&p, out);
-        } else if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("rs") {
-            out.push(p);
-        }
-    }
-}
-
 /// `tests/` 配下から `(テストターゲット名, .rs ファイル)` を集める。
 /// 単一ファイル形式（`tests/<stem>.rs`）とディレクトリ形式（`tests/<stem>/main.rs`）の両方を認識する。
 fn test_target_files(dir: &Path) -> Vec<(String, PathBuf)> {
@@ -108,7 +94,7 @@ fn test_target_files(dir: &Path) -> Vec<(String, PathBuf)> {
             && let Some(stem) = p.file_name().and_then(|s| s.to_str())
         {
             let mut sub = Vec::new();
-            collect_rs_recursive(&p, &mut sub);
+            crate::collect_rs_recursive(&p, &mut sub);
             for f in sub {
                 out.push((stem.to_string(), f));
             }
@@ -116,6 +102,23 @@ fn test_target_files(dir: &Path) -> Vec<(String, PathBuf)> {
     }
     out.sort();
     out
+}
+
+fn has_encode_roundtrip_gate(src_dir: &Path) -> bool {
+    let mut files = Vec::new();
+    crate::collect_rs_recursive(src_dir, &mut files);
+    files.sort();
+    let mut has_roundtrip = false;
+    let mut has_skipped_empty = false;
+    for file in files {
+        let Some(text) = read(&file) else { continue };
+        has_roundtrip |= text.contains("ENCODE_ROUNDTRIP");
+        has_skipped_empty |= text.contains("ENCODE_SKIPPED.is_empty()");
+        if has_roundtrip && has_skipped_empty {
+            return true;
+        }
+    }
+    false
 }
 
 fn mnemonic_of(syntax: &str) -> &str {
@@ -312,11 +315,8 @@ pub(crate) fn write_coverage(root: &Path) -> Result<Vec<PathBuf>, String> {
                 .push(mi.name.clone());
         }
 
-        let lib = root.join(format!("guests/{}/src/lib.rs", spec.isa));
-        if let Some(text) = read(&lib)
-            && text.contains("ENCODE_ROUNDTRIP")
-            && text.contains("ENCODE_SKIPPED.is_empty()")
-        {
+        let src_dir = root.join(format!("guests/{}/src", spec.isa));
+        if has_encode_roundtrip_gate(&src_dir) {
             for insn in &model.insns {
                 cov.entry(insn.name.clone())
                     .or_default()
@@ -499,5 +499,24 @@ mod tests {
                 ("bare_vax".to_string(), dir.join("bare_vax/main.rs")),
             ]
         );
+    }
+
+    #[test]
+    fn encode_roundtrip_gate_scans_guest_src_recursively() {
+        let dir =
+            std::env::temp_dir().join(format!("devtool-cov-roundtrip-{}", std::process::id()));
+        let _guard = std::mem::DropGuard::new(dir.clone(), |p| {
+            let _ = std::fs::remove_dir_all(p);
+        });
+        std::fs::create_dir_all(dir.join("tests_sub")).unwrap();
+        std::fs::write(dir.join("lib.rs"), "const ENCODE_ROUNDTRIP: &[()] = &[];\n").unwrap();
+        assert!(!has_encode_roundtrip_gate(&dir));
+
+        std::fs::write(
+            dir.join("tests_sub/encode.rs"),
+            "fn check() { assert!(ENCODE_SKIPPED.is_empty()); }\n",
+        )
+        .unwrap();
+        assert!(has_encode_roundtrip_gate(&dir));
     }
 }

@@ -34,7 +34,7 @@ struct Level {
 }
 
 fn level_of(name: &str) -> Option<Level> {
-    // v2/v3/v4 の feature 名は run_x86.rs の ISA_V2/V3/V4 に合わせる。
+    // v2/v3/v4 の feature 名は run_x86/elf_run.rs の ISA_V2/V3/V4 に合わせる。
     let v2 = "+cx16,+lahf_lm,+popcnt,+sse3,+ssse3,+sse4_1,+sse4_2";
     let v3f = "+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+lzcnt,+movbe,+xsave";
     let v4f = "+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl";
