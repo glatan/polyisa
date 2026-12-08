@@ -7,8 +7,9 @@
 //! データはリポジトリに含めない（`.testdata/sst-8088`）。プリフェッチ
 //! キューとバスサイクルは比較しない（サイクル一致は S13-4）。
 //!
-//! MOO v2 の形式:
-//!   ヘッダ: 'MOO ' + u32 + u32 + u32(テスト数) + cpu(4B)
+//! MOO v2 の形式（v2 系はハーネス側の呼称で、上流仕様の版番号とは別物。
+//! ヘッダの版バイトは 1.0 と読める）:
+//!   ヘッダ: 'MOO ' + u32 長 + {u8 主版, u8 副版, 2B 予約} + u32(テスト数) + cpu(4B)
 //!   各テスト: 'TEST' + u32 len + {NAME, BYTS, INIT, FINA, CYCL, HASH}
 //!   NAME: u32 名長 + 名。BYTS/QUEU/RAM: u32 個数 + 配列。
 //!   REGS: u16 ビットマスク + 立っているビット分の u16 値。
@@ -80,9 +81,25 @@ impl<'a> Rd<'a> {
     }
 }
 
-/// 'TEST' チャンク列を `tests` へ読む。戻り値はテスト数。
-fn parse(data: &[u8], max: usize, tests: &mut Vec<Sst>) {
+/// 'TEST' チャンク列を `tests` へ読む。
+/// 戻り値は読んだ版 (major, minor) とヘッダのテスト総数。
+fn parse(data: &[u8], max: usize, tests: &mut Vec<Sst>) -> (u8, u8, usize) {
     assert_eq!(&data[..4], b"MOO ");
+    let mut hd = Rd::new(&data[8..]);
+    let major = hd.u8();
+    let minor = hd.u8();
+    // 8088 コーパスはヘッダの版バイトが 1.0 と読める「v2 系」の系統
+    // （台帳 SPEC-X86-MOO。上流仕様の版番号 v1.2 とは別物）。v1.2 では
+    // CYCL の bus status がピン値の直接表現に変わるので、版を判定しない
+    // まま読むとバス証拠を誤読する。扱える版だけを受理する。
+    assert!(
+        matches!((major, minor), (1, 0)),
+        "MOO v{major}.{minor} は未対応（このハーネスは 8088 コーパスの版だけを扱う）"
+    );
+    hd.u8();
+    hd.u8(); // reserved
+    let count = hd.u32() as usize;
+    assert_eq!(&hd.tag(), b"88  ");
     let mut rd = Rd::new(&data[20..]);
     while rd.p + 8 <= rd.d.len() && tests.len() < max {
         assert_eq!(rd.tag(), *b"TEST");
@@ -176,6 +193,7 @@ fn parse(data: &[u8], max: usize, tests: &mut Vec<Sst>) {
         rd.p = end;
         tests.push(t);
     }
+    (major, minor, count)
 }
 
 fn get(env: &mut BareEnv, i: usize) -> u32 {
@@ -305,17 +323,31 @@ fn testdata() -> PathBuf {
 #[test]
 fn sst8088_conformance() {
     let dir = testdata();
-    if !dir.is_dir() {
-        eprintln!("sst-8088 のデータがない。スキップ");
-        return;
-    }
+    // データがない環境では test:plan がこのバイナリを除外する。ここに
+    // 到達したのにデータがないのは環境の不備なので失敗にする
+    // （docs/guides/testing.md「オラクルやテストデータがない場合の扱い」）。
+    assert!(
+        dir.is_dir(),
+        "{} がない。testdata:fetch で取得するか、test:plan 経由の実行で除外すること",
+        dir.display()
+    );
     // 1 ファイルあたりの実行数。0 は全件。
-    let max: usize = std::env::var("POLYISA_SST_MAX")
+    let max_raw: usize = std::env::var("POLYISA_SST_MAX")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(100);
-    let max = if max == 0 { usize::MAX } else { max };
+    let max = if max_raw == 0 { usize::MAX } else { max_raw };
     let only: Option<String> = std::env::var("POLYISA_SST_FILE").ok();
+
+    // 構造化出力。証拠として受理するのは全件実行（POLYISA_SST_MAX=0、
+    // full=true）のレポートだけ。既定の先頭 100 件は開発時の
+    // スクリーニング。
+    let mut report = polyisa_testkit::report::Jsonl::from_env("POLYISA_SST_REPORT");
+    // 全件実行かつ全ファイルのときだけ証拠たり得る（full=true）。
+    let full = max_raw == 0 && only.is_none();
+    report.line(&format!(
+        "{{\"kind\":\"run\",\"suite\":\"sst8088\",\"max_per_file\":{max_raw},\"full\":{full}}}"
+    ));
 
     let mut env = BareEnv::new(core::mem::size_of::<CpuState>());
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
@@ -345,8 +377,9 @@ fn sst8088_conformance() {
         }
         let data = std::fs::read(dir.join(format!("{name}.MOO"))).unwrap();
         let mut tests = Vec::new();
-        parse(&data, max, &mut tests);
+        let (major, minor, count) = parse(&data, max, &mut tests);
         let mut diffs = 0usize;
+        let n_tests = tests.len();
         let mut touched: Vec<u32> = Vec::new();
         for (i, t) in tests.iter().enumerate() {
             let d = run_one(&mut env, t);
@@ -356,6 +389,19 @@ fn sst8088_conformance() {
                 if diffs <= 5 {
                     eprintln!("{name}#{i} [{}]: {}", t.name, d.join(", "));
                 }
+                // case の安定 ID はファイルステム+序数。差分の内訳は
+                // 先頭 8 件まで残す。
+                let msgs: Vec<String> = d
+                    .iter()
+                    .take(8)
+                    .map(|m| polyisa_testkit::report::json_str(m))
+                    .collect();
+                report.line(&format!(
+                    "{{\"kind\":\"case\",\"suite\":\"sst8088\",\"id\":{},\"file\":{},\"ordinal\":{i},\"diffs\":[{}]}}",
+                    polyisa_testkit::report::json_str(&format!("{name}#{i}")),
+                    polyisa_testkit::report::json_str(name),
+                    msgs.join(",")
+                ));
             }
             // このテストが触れた番地を 0 に戻す（次のテストの初期化）。
             for &(a, _) in t.ram.iter().chain(t.fina_ram.iter()) {
@@ -368,6 +414,10 @@ fn sst8088_conformance() {
                 touched.clear();
             }
         }
+        report.line(&format!(
+            "{{\"kind\":\"file\",\"suite\":\"sst8088\",\"file\":{},\"moo\":\"{major}.{minor}\",\"total\":{count},\"parsed\":{n_tests},\"executed\":{n_tests},\"skipped\":0,\"diffs\":{diffs}}}",
+            polyisa_testkit::report::json_str(name)
+        ));
         if diffs > 0 {
             failed_files.push((name.clone(), diffs, tests.len()));
         }
