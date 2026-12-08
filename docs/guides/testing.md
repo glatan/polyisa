@@ -38,6 +38,8 @@
 3. テスト終了後に `devtool test:plan` が、除外したバイナリと不足理由を「未実行」として一覧表示します。
 4. テスト本体の中でツールやデータが見つからない場合は、成功にせず失敗させます。
 
+`.testdata/` 配下のテストデータは `task testdata:fetch` で取得します。`tools/testdata/manifest.txt` が台帳 ID・取得元・版・配置先の正本で、SingleStepTests x86（8088・80286・80386）のような gzip 固まりのデータは `moo-gz` 形式の行が部分複製と解凍まで行います。手で配置したデータには版印 `.fetch-rev` がないため、fetcher は再取得を促す失敗を返します。
+
 ## 構造化された証拠出力
 
 重いテストのうち検証の証拠として使うものは、実行の内訳を機械可読な JSONL（1 行 1 JSON オブジェクト、外部クレートを使わない手書き出力。`crates/testkit/src/report.rs`）で残します。出力先は環境変数で指定し、未設定なら出力しません。
@@ -47,6 +49,16 @@
   - `{"kind":"file",...}`: ファイルごとの内訳。`file`（ファイルステム）、`moo`（読んだ MOO 形式の版）、`total`（ヘッダのテスト総数）・`parsed`・`executed`・`skipped`・`diffs` のカウントを持ちます。
   - `{"kind":"case",...}`: 差分のあった case。安定 ID はファイルステム+序数の `<stem>#<ordinal>` です。
 - **`POLYISA_DIFF_REPORT`**: オラクル差分のハーネス（`heavy_diff_sde*`、`heavy_oracle_xed`）。`{"kind":"tools",...}` レコードに使った外部ツールと版（`--version` 出力の先頭行、そのまま記録）を残します。オラクルの版で結果の意味が変わり得るため、版のない実行は証拠として弱いものと扱います。
+
+### Intel SDE の最低版
+
+`heavy_diff_sde*` が使う CPU knob ごとの最低版です（Intel 公開リリースノート、2026-07-28 時点の版 10.13.1 までの記載が根拠）。
+
+- **`-future`**（`heavy_diff_sde`、`heavy_diff_sde_sse`、`heavy_diff_sde_amx*`）：SSE・AMX 系。AMX のエミュレーションは 9.x 系初期からあり、版の依存は弱いです。
+- **`-dmr`**（`heavy_diff_sde_apx*`、`heavy_diff_sde_avx10`）：Diamond Rapids のエミュレーション（knob 自体）は 9.48（2024-11-25）で追加されました。ただし APX のエミュレーションは 10.8（2026-03-15）まで、AVX10.2 は 10.13.1（2026-07-28）まで更新が続いており、古い版は仕様の最新版とずれます。差分証拠はプロジェクトで検証済みの **10.13.1** で取ってください。
+- **`-future-ag`**（`heavy_diff_sde_ace`）：ACE のエミュレーションは 10.13.1 で初めて追加されたため、最低版は厳密に **10.13.1** です。
+
+古い SDE では knob の解釈自体に失敗してテストが失敗するため、静かに無検証になることはありません。
 
 SST の既定（`POLYISA_SST_MAX` 未設定）はファイル先頭 100 件のスクリーニングです。**証拠として受理するのは全件実行（`POLYISA_SST_MAX=0`、レポートで `full=true`）だけ**とします。全件実行はファイルあたり 8088 で 10,000・80286 で 5,000・80386 で 2,500 件あるため、開発時の `task test:full` は既定のままにし、証拠を取る実行では明示的に `POLYISA_SST_MAX=0` と `POLYISA_SST_REPORT` を指定してください。この JSONL を仕様要件の検証状態へ連結する手順は「仕様要件台帳との連結」を参照してください。
 
@@ -81,7 +93,7 @@ fn add_raxrbx_width64() {}
 
 JUnit の正しい入力は `task test:full` が書き出す `target/nextest/full/junit.xml` です。`default` プロファイルの `task test` では JUnit を書きません。`task test:full` で `test:plan` により除外された重いバイナリは JUnit に現れず、report では not-run として残ります。また `task test:layer` やフィルタ付きの full プロファイル実行も同じパスを上書きするため、層実行後の JUnit は全件の結果ではありません。SST の証拠実行を挟むときは、先に全件 JUnit を退避するか、最後に `task test:full` をやり直してください。24 時間以上古い入力や testcase 0 件の入力は report 生成時に警告されます。
 
-SST を証拠化するには、開発時の先頭 100 件スクリーニングではなく全件実行が必要です。`POLYISA_SST_FILE` を外し、`POLYISA_SST_MAX=0` を指定するとレポートの `full` が true になります。x86 SST データがない環境ではこの実行は失敗するため、データをそろえてから証拠実行してください。JSONL は追記なので、新しい証拠を取るときは古い出力を消してから実行します。例えば次の順序で、全件 JUnit を保存してから SST 全件実行の証拠を作れます。
+SST を証拠化するには、開発時の先頭 100 件スクリーニングではなく全件実行が必要です。`POLYISA_SST_FILE` を外し、`POLYISA_SST_MAX=0` を指定するとレポートの `full` が true になります。x86 SST データがない環境ではこの実行は失敗するため、`task testdata:fetch` でデータをそろえてから証拠実行してください。JSONL は追記なので、新しい証拠を取るときは古い出力を消してから実行します。例えば次の順序で、全件 JUnit を保存してから SST 全件実行の証拠を作れます。
 
 ```sh
 task test:full
