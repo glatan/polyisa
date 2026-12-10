@@ -179,3 +179,83 @@ fn decode_xchg_nop_xlat_forms() {
     assert_eq!(d.len, 1);
     assert!(!d.has_modrm);
 }
+
+// Covers: REQ-X86-0323 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0324 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0325 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0326 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0327 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0328 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0329 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0330 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0331 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0332 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0333 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0334 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0335 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0336 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0337 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0338 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0339 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0340 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0341 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0342 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0343 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0344 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0345 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0346 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn decode_stack_operation_forms() {
+    let push = [
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+        Insn::PushRv,
+    ];
+    for (i, insn) in push.iter().enumerate() {
+        let d = dec(&[0x50 + i as u8]);
+        assert_eq!(&d.insn, insn);
+        assert_eq!(d.len, 1);
+        assert!(!d.has_modrm);
+    }
+    let d = dec(&[0x41, 0x57]);
+    assert_eq!(d.insn, Insn::PushRv);
+    assert_eq!(d.rex & 1, 1);
+    for op in 0x58..=0x5f {
+        let d = dec(&[op]);
+        assert_eq!(d.insn, Insn::PopRv);
+        assert_eq!(d.len, 1);
+    }
+    let d = dec(&[0x68, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(d.insn, Insn::PushIz);
+    assert_eq!(d.len, 5);
+    assert_eq!(d.imm, 0xffff_ffff);
+    let d = dec(&[0x66, 0x68, 0x34, 0x12]);
+    assert_eq!(d.insn, Insn::PushIz);
+    assert_eq!(d.len, 4);
+    assert_eq!(d.imm, 0x1234);
+    let d = dec(&[0x6a, 0x80]);
+    assert_eq!(d.insn, Insn::PushIb);
+    assert_eq!(d.len, 2);
+    assert_eq!(d.imm, 0x80);
+    let d = dec(&[0xff, 0x74, 0x24, 0x08]);
+    assert_eq!(d.insn, Insn::PushEv);
+    assert_eq!(d.len, 4);
+    assert!(d.has_sib);
+    let d = dec(&[0x8f, 0x47, 0x40]);
+    assert_eq!(d.insn, Insn::PopEv);
+    assert_eq!(d.len, 3);
+    assert_eq!(d.modrm & 7, 7);
+    assert_eq!(dec(&[0x9c]).insn, Insn::Pushf);
+    assert_eq!(dec(&[0x9d]).insn, Insn::Popf);
+    let d = dec(&[0xc8, 0x10, 0x00, 0x02]);
+    assert_eq!(d.insn, Insn::EnterIwIb);
+    assert_eq!(d.len, 4);
+    assert_eq!(d.imm, 0x10);
+    assert_eq!(d.imm2, 2);
+    assert_eq!(dec(&[0xc9]).insn, Insn::Leave);
+}

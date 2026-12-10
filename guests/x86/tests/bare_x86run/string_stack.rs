@@ -4,6 +4,7 @@
 
 use super::harness::{ExitOne, X64Exit, bare_x86_env, run32};
 use polyisa_cli::run_x86::{self, Outcome};
+use polyisa_engine::bare::BareEnv;
 use polyisa_guest_x86::sem::Gpr;
 use polyisa_mem::{Perms, VirtAddr};
 use polyisa_sem::Backend as _;
@@ -550,5 +551,177 @@ fn run_movs_lods_scas_single() {
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(6)),
         0x3002
+    );
+}
+
+fn read_q(env: &mut BareEnv, a: u64) -> u64 {
+    let mut x = [0u8; 8];
+    env.backend
+        .mem
+        .read(VirtAddr(a), &mut x, polyisa_mem::Access::DATA_LE)
+        .unwrap();
+    u64::from_le_bytes(x)
+}
+
+fn one64(prog: &[u8], rsp: u64) -> BareEnv {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), rsp);
+    env
+}
+
+// Covers: REQ-X86-0303 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0304 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0308 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_push_imm32_sign_extends64() {
+    let mut env = one64(&[0x68, 0xff, 0xff, 0xff, 0xff], 0x2100);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1005 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x20f8
+    );
+    assert_eq!(read_q(&mut env, 0x20f8), u64::MAX);
+}
+
+// Covers: REQ-X86-0307 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_push_imm8_sign_extends64() {
+    let mut env = one64(&[0x6a, 0x80], 0x2100);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(read_q(&mut env, 0x20f8), 0xffff_ffff_ffff_ff80);
+}
+
+// Covers: REQ-X86-0303 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0303 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_push_66_and_rexw_widths() {
+    let mut env = one64(&[0x66, 0x50], 0x2100);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x20fe
+    );
+    let mut env = one64(&[0x66, 0x48, 0x50], 0x2100);
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x20f8
+    );
+}
+
+// Covers: REQ-X86-0305 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0311 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_push_pop_rsp_ordering() {
+    let mut env = one64(&[0x54], 0x2100);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    assert_eq!(read_q(&mut env, 0x20f8), 0x2100);
+
+    let mut env = one64(&[0x5c], 0x2100);
+    env.backend
+        .mem
+        .write(VirtAddr(0x2100), &0xdeadu64.to_le_bytes())
+        .unwrap();
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x2108
+    );
+}
+
+// Covers: REQ-X86-0312 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_pop_mem_rsp_base_uses_postincrement_rsp() {
+    // 8F 44 24 10 = pop qword [rsp+0x10]。POP は RSP 加算後に EA を求める。
+    let mut env = one64(&[0x8f, 0x44, 0x24, 0x10], 0x2100);
+    env.backend
+        .mem
+        .write(VirtAddr(0x2100), &0x1122_3344_5566_7788u64.to_le_bytes())
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1004 });
+    assert_eq!(read_q(&mut env, 0x2118), 0x1122_3344_5566_7788);
+}
+
+// Covers: REQ-X86-0314 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0315 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_pushfq_clears_vm_rf_and_keeps_flags() {
+    let mut env = one64(&[0x9c], 0x2100);
+    let flags = 0x3_0000 | 0x8d5;
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), flags);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    assert_eq!(read_q(&mut env, 0x20f8), 0x8d5);
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), flags);
+}
+
+// Covers: REQ-X86-0316 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0317 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_popfq_user_mode_flag_boundaries() {
+    let mut env = one64(&[0x9d], 0x2100);
+    // bit1(reserved)、VIP/VIF/VM は現在値を保つ。IOPL=0 なので IF は積まれた値に変わらない。
+    let cur = 0x2 | 0x2_0000 | 0x8_0000 | 0x10_0000;
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), cur);
+    env.backend
+        .mem
+        .write(VirtAddr(0x2100), &u64::MAX.to_le_bytes())
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    let got = env.backend.get(polyisa_guest_x86::sem::eflags_ref());
+    assert_eq!(got, 0x3e4dd7);
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x2108
+    );
+}
+
+// Covers: REQ-X86-0319 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0321 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_enter_leave_level0_64() {
+    // enter 0x10,0; leave。ENTER は push rbp; rbp=rsp; rsp-=0x10 と同じ配置を作る。
+    let mut env = one64(&[0xc8, 0x10, 0x00, 0x00, 0xc9], 0x2200);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(5), 0x1122_3344_5566_7788);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1004 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(5)),
+        0x21f8
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x21e8
+    );
+    assert_eq!(read_q(&mut env, 0x21f8), 0x1122_3344_5566_7788);
+    let out = run_x86::run_mode(&mut env, 0x1004, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1005 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(5)),
+        0x1122_3344_5566_7788
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x2200
     );
 }

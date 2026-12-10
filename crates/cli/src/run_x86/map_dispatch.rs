@@ -890,12 +890,24 @@ fn dispatch_map_inner<B: Backend>(
                 sem_ea::push_v(b, sw, v, sa, sseg)
             }
             Insn::PopRv => {
+                let r = decode::op_reg(d);
                 let v = sem_ea::pop_v(b, sw, sa, sseg)?;
-                put64(b, decode::op_reg(d), sw, v, d);
+                // POP rSP は加算後の値が最終結果になる。pop_v が既に
+                // rSP を進めているので、積まれていた値の書き戻しはしない。
+                if r.0 != 4 {
+                    put64(b, r, sw, v, d);
+                }
                 Ok(())
             }
             Insn::PushIz => {
-                let v = b.konst::<W64>(iz);
+                // PUSH の既定は 64 ビットモードで 64。`w`（汎用の osize）は
+                // 32 のままなので、imm32 はここで 64 ビットへ符号拡張する。
+                let x = if sw == 64 {
+                    d.imm as u32 as i32 as i64 as u64
+                } else {
+                    d.imm
+                };
+                let v = b.konst::<W64>(x);
                 sem_ea::push_v(b, sw, v, sa, sseg)
             }
             Insn::PushIb => {
@@ -923,7 +935,10 @@ fn dispatch_map_inner<B: Backend>(
                 // `pop [mem]` で EA が esp を参照するとき（a32 の SIB
                 // base=esp）386 は SP 更新後の値で EA を計算する
                 // （SST 80386 実測）。
-                let ea2 = if mode == 16 && d.asize == 32 && (d.modrm & 7) == 4 && (d.sib & 7) == 4 {
+                let rsp_base64 = mode == 64 && d.has_sib && (d.sib & 7) == 4 && d.rex & 1 == 0;
+                let ea2 = if (mode == 16 && d.asize == 32 && (d.modrm & 7) == 4 && (d.sib & 7) == 4)
+                    || rsp_base64
+                {
                     match &ea {
                         Rm::Mem { a, wseg } => {
                             let inc = b.konst::<W64>(sz);
@@ -961,13 +976,22 @@ fn dispatch_map_inner<B: Backend>(
                     }
                 }
                 let v = sem_ea::pop_v(b, sw, sa, sseg)?;
-                wr_any(b, sw, ea2, d, v)
+                if matches!(ea2, Rm::Reg(g) if g.0 == 4) {
+                    Ok(())
+                } else {
+                    wr_any(b, sw, ea2, d, v)
+                }
             }
             Insn::Pushf => {
                 let f = b.get(eflags_ref());
                 let mut v = if mode == 16 {
                     let f16: B::V<W16> = b.trunc::<W32, W16>(f);
                     b.zext::<W16, W64>(f16)
+                } else if sw == 64 {
+                    // PUSHFQ のイメージでは VM(bit17) と RF(bit16) を落とす。
+                    let m = b.konst::<W32>(!0x3_0000u32);
+                    let x = b.and::<W32>(f, m);
+                    b.zext::<W32, W64>(x)
                 } else {
                     b.zext::<W32, W64>(f)
                 };
@@ -1004,9 +1028,29 @@ fn dispatch_map_inner<B: Backend>(
                     let merged = b.or::<W32>(hi, low);
                     b.set(eflags_ref(), merged);
                 } else {
-                    let km = b.konst::<W32>(!0xcd5u32);
-                    let keep = b.and::<W32>(cur, km);
-                    let merged = b.or::<W32>(keep, v32);
+                    // CPL=3（hosted user）では IOPL/VIP/VIF/VM/reserved は
+                    // 保ち、RF は 0 になる。IF は IOPL=3 のときだけ更新する。
+                    // operand64 では ID/AC/NT/OF/DF/TF と 6 旗が更新対象、
+                    // operand16 では下位 16 ビット内の NT/OF/DF/TF/IF と 6 旗。
+                    let upd = if sw == 64 { 0x24_4dd5u32 } else { 0x4dd5u32 };
+                    let iom = b.konst::<W32>(0x3000);
+                    let io = b.and::<W32>(cur, iom);
+                    let eq = b.cmp::<W32>(Cmp::Eq, io, iom);
+                    let yes = b.konst::<W32>(0x200);
+                    let no = b.konst::<W32>(0);
+                    let im = b.select::<W32>(eq, yes, no);
+                    let um = b.konst::<W32>(upd);
+                    let mut taken = b.and::<W32>(v32, um);
+                    let vi = b.and::<W32>(v32, im);
+                    taken = b.or::<W32>(taken, vi);
+                    // reserved を含む非更新ビットは現在値を使う。RF(bit16)は
+                    // 明示的に 0。IF は更新が許されない場合に現在値を残す。
+                    let nifm = b.xor::<W32>(im, yes);
+                    let ci = b.and::<W32>(cur, nifm);
+                    let km = b.konst::<W32>(!(upd | 0x1_0200u32));
+                    let keep0 = b.and::<W32>(cur, km);
+                    let keep = b.or::<W32>(keep0, ci);
+                    let merged = b.or::<W32>(keep, taken);
                     b.set(eflags_ref(), merged);
                 }
                 Ok(())
