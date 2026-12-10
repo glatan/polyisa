@@ -19,6 +19,8 @@ fn dec(bytes: &[u8]) -> MapDec {
 // Covers: REQ-X86-0383 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0384 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0385 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0395 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0396 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn decode_flag_operation_forms() {
     let want = [
@@ -27,6 +29,8 @@ fn decode_flag_operation_forms() {
         (0xf5, Insn::Cmc),
         (0xf8, Insn::Clc),
         (0xf9, Insn::Stc),
+        (0xfa, Insn::Cli),
+        (0xfb, Insn::Sti),
         (0xfc, Insn::Cld),
         (0xfd, Insn::Std),
     ];

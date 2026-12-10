@@ -58,7 +58,7 @@ x86 の実装状態は既定の map decode を先に試す実行経路につい�
 
 ## encodings.jsonl
 
-encoding 分母は opcode 表の位置を構造化 key で列挙する。必須キーは `key`、`class`、`sources`。任意キーは `reqs`、`decode`、`oracles`。
+encoding 分母は opcode 表の位置を構造化 key で列挙する。必須キーは `key`、`class`、`sources`。任意キーは `reqs`、`decode`、`decode-note`、`oracles`。
 
 `key` は `space` と 2 桁 16 進文字列の `opcode` を必須とする。仕様上の分裂を区別する必要がある場合だけ `group`、`layer`、`mandatory-prefix`、`w`、`l`、`modrm`、`mode` を足す。`layer` は `legacy`/`vex`/`evex`/`xop`、`mandatory-prefix` は `np`/`66`/`f2`/`f3` とする。
 
@@ -70,7 +70,7 @@ encoding 分母は opcode 表の位置を構造化 key で列挙する。必須�
 - `vendor-specific`: ベンダ限定の encoding。
 - `not-applicable`: 確認できた全モードで命令を encode しないと仕様に明記された位置。positive な `sources` が必須。
 
-`decode` は `present` / `absent` / `conditional` で、手で書かず `devtool specreqs:census` が x86map モデルとの突合結果を転写する。これは decode の有無だけであり、意味論が実装済みであること、legacy fallback がないこと、no-op でないことは示さない。実装状態は `implementation.jsonl` の `status` で別に管理する。
+`decode` は `present` / `absent` / `conditional` で、手で書かず `devtool specreqs:census` が x86map モデルとの突合結果を転写する。これは decode の有無だけであり、意味論が実装済みであること、legacy fallback がないこと、no-op でないことは示さない。census の集計は宣言済み CPU モデル×モードの範囲であり、利用者が `--cpu` で機能を削除した場合まで展開しない。集計では見えない decode 条件は `decode-note` に記録する。実装状態は `implementation.jsonl` の `status` で別に管理する。
 
 `oracles` は利用可能な外部オラクルを `kind` と `version` で記録する。`kind` は `xed`/`sde`/`sst`/`host`。工具版が証拠適格性に関わる `xed` と `sde` では `version` を必須とする。
 

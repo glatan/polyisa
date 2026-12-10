@@ -373,7 +373,15 @@ fn validate_encodings(
     warnings: &mut Vec<String>,
 ) {
     const REQUIRED: &[&str] = &["key", "class", "sources"];
-    const ALLOWED: &[&str] = &["key", "class", "reqs", "decode", "oracles", "sources"];
+    const ALLOWED: &[&str] = &[
+        "key",
+        "class",
+        "reqs",
+        "decode",
+        "decode-note",
+        "oracles",
+        "sources",
+    ];
     let mut keys = BTreeMap::new();
     let mut narrowed = 0usize;
     for row in &ledger.encodings.rows {
@@ -393,6 +401,9 @@ fn validate_encodings(
         }
         if let Some(decode) = row.value.get("decode") {
             check_enum_value_json(decode, DECODE_STATES, &format!("{at}.decode"), errors);
+        }
+        if let Some(note) = row.value.get("decode-note") {
+            nonempty_str(note, &format!("{at}.decode-note"), errors);
         }
         let reqs = row.value.get("reqs");
         if class == "requirementized" && reqs.and_then(Json::as_arr).is_none_or(|a| a.is_empty()) {

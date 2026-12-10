@@ -1,6 +1,6 @@
 // Copyright (c) polyisa contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! フラグ操作命令（CLC/STC/CMC・CLD/STD・LAHF/SAHF）の実行テストである。
+//! フラグ操作命令（CLC/STC/CMC・CLD/STD・CLI/STI・LAHF/SAHF）の実行テストである。
 
 use super::harness::{X64Exit, bare_x86_env};
 use polyisa_cli::run_x86::{self, Outcome};
@@ -35,11 +35,23 @@ fn run_one(prog: &[u8], flags: u32, rax: u64) -> (u32, u64) {
     )
 }
 
+const PRESERVED_IOPL_NT_AC_ID_BITS: u32 = 0x3000 | 0x4000 | 0x4_0000 | 0x20_0000;
+
 // Covers: REQ-X86-0386 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0387 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0400 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_carry_flag_operations() {
-    let base = 0x2 | 0x800 | 0x400 | 0x200 | 0x100 | 0x80 | 0x40 | 0x10 | 0x4;
+    let base = PRESERVED_IOPL_NT_AC_ID_BITS
+        | 0x2
+        | 0x800
+        | 0x400
+        | 0x200
+        | 0x100
+        | 0x80
+        | 0x40
+        | 0x10
+        | 0x4;
     assert_eq!(run_one(&[0xf9], base, 0).0, base | 1);
     assert_eq!(run_one(&[0xf8], base | 1, 0).0, base);
     assert_eq!(run_one(&[0xf5], base, 0).0, base | 1);
@@ -48,11 +60,23 @@ fn run_carry_flag_operations() {
 
 // Covers: REQ-X86-0388 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0389 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0401 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_direction_flag_operations() {
-    let base = 0x2 | 0x800 | 0x200 | 0x100 | 0x80 | 0x40 | 0x10 | 0x4 | 0x1;
+    let base =
+        PRESERVED_IOPL_NT_AC_ID_BITS | 0x2 | 0x800 | 0x200 | 0x100 | 0x80 | 0x40 | 0x10 | 0x4 | 0x1;
     assert_eq!(run_one(&[0xfd], base, 0).0, base | 0x400);
     assert_eq!(run_one(&[0xfc], base | 0x400, 0).0, base);
+}
+
+// Covers: REQ-X86-0397 in=point out=full obs=direct oracle=spec ctx=modes:64;privilege:cpl3
+// Covers: REQ-X86-0398 in=point out=full obs=direct oracle=spec ctx=modes:64;privilege:cpl3
+#[test]
+fn run_cli_sti_update_if_when_iopl_allows() {
+    let base =
+        PRESERVED_IOPL_NT_AC_ID_BITS | 0x2 | 0x800 | 0x400 | 0x100 | 0x80 | 0x40 | 0x10 | 0x4 | 0x1;
+    assert_eq!(run_one(&[0xfa], base | 0x200, 0).0, base);
+    assert_eq!(run_one(&[0xfb], base, 0).0, base | 0x200);
 }
 
 // Covers: REQ-X86-0390 in=point out=full obs=direct oracle=spec ctx=modes:64;extensions:lahf-sahf-64
