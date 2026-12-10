@@ -440,6 +440,7 @@ fn run_shrd_r64_cl_rexwr() {
     assert_eq!(rbp, 0x7ffe_fcf0);
 }
 
+// Covers: REQ-X86-0501 in=point out=partial obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_bt_r32_rm_rexr() {
     // run 経由で 44 0F A3 E8 (BT EAX,R13D) を回す。wc の停止点 0x5b380d に対応。
@@ -492,6 +493,8 @@ fn run_sar_rm64_cl() {
     assert_eq!(out, Outcome::Exit(0x3C));
 }
 
+// Covers: REQ-X86-0500 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0503 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_bts_r64_imm() {
     // 48 0F BA EA 34 (BTS RDX,0x34 REX.W)。RDX=0 -> RDX=1<<52、exit(0)。
@@ -1369,4 +1372,105 @@ fn run_shxd_one_bit_flags_sign_change() {
             flags
         );
     }
+}
+
+// Covers: REQ-X86-0502 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0504 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0509 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_bt_memory_negative_register_offset() {
+    // bt [rdi],esi。RDI=0x2004、ESI=-1 なら 32 ビット幅のビット列では
+    // 1 要素手前（0x2000）の bit31 を選ぶ。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x0F, 0xA3, 0x37])
+        .unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x2000), &0x8000_0000u32.to_le_bytes())
+        .unwrap();
+    env.backend.set(Gpr(7).state(), 0x2004);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(6), u64::MAX);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x202);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 1);
+}
+
+// Covers: REQ-X86-0503 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_bt_imm_modulo_width() {
+    // bt ebx,0x21。32 ビット幅では imm8 は modulo 32 で bit1 を選ぶ。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x0F, 0xBA, 0xE3, 0x21])
+        .unwrap();
+    env.backend.set(Gpr(3).state(), 2);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x202);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1004 });
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 1, 1);
+}
+
+// Covers: REQ-X86-0505 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0506 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_bsf_bsr_nonzero_64mode() {
+    let prog: &[u8] = &[
+        0xB9, 0x01, 0x00, 0x00, 0x80, // mov ecx,0x80000001
+        0x0F, 0xBC, 0xC1, // bsf eax,ecx -> 0
+        0x89, 0xC6, // mov esi,eax
+        0x0F, 0xBD, 0xD1, // bsr edx,ecx -> 31
+        0x89, 0xD7, // mov edi,edx
+        0xB8, 0x3C, 0x00, 0x00, 0x00, // mov eax,60
+        0x0F, 0x05, // syscall
+    ];
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(31));
+    assert_eq!(env.backend.get(Gpr(6).state()), 0);
+    assert_eq!(env.backend.get(Gpr(2).state()), 31);
+    assert_eq!(
+        env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 0x40,
+        0
+    );
+}
+
+// Covers: REQ-X86-0507 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_bsf_zero_keeps_low_destination_64mode() {
+    // 32 ビット形でソース 0。ZF=1、少なくとも operand-width の下位32ビットは
+    // スキャン番号で上書きされない。上位32ビットの扱いは実装状態 partial。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x0F, 0xBC, 0xC1])
+        .unwrap();
+    env.backend.set(Gpr(1).state(), 0);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0xAAAA_0000_0000_1234);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x202);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(env.backend.get(Gpr(0).state()), 0x1234);
+    assert_ne!(
+        env.backend.get(polyisa_guest_x86::sem::eflags_ref()) & 0x40,
+        0
+    );
 }

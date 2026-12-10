@@ -210,6 +210,7 @@ fn run_cmovae_reg_direct() {
     assert_eq!(out, Outcome::Exit(2));
 }
 
+// Covers: REQ-X86-0494 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_cmovne_r64_sibd() {
     // run 経由で REX.W 0F 45 44 24 50 (CMOVNE RAX,0x50(%rsp)) を回す。
@@ -258,6 +259,7 @@ fn run_nopl_mem8() {
     assert_eq!(out, Outcome::Exit(0));
 }
 
+// Covers: REQ-X86-0497 in=point out=partial obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_sete_m8_mem32() {
     // run 経由で 0F 94 85 0B FB FF FF (SETE -0x4F5(%rbp)) を回す。
@@ -1249,4 +1251,77 @@ fn run_nop90_and_xchg_accumulator_rexb() {
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
         0x22
     );
+}
+
+// Covers: REQ-X86-0494 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0496 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:32
+// Covers: REQ-X86-0498 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_cmov_false_upper32_zero_flags_unchanged() {
+    // cmovne edx,eax。ZF=1 で条件は偽。EDX 下位は保ち、RDX 上位32は0になる。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x0F, 0x45, 0xD0])
+        .unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(2), 0xAAAA_BBBB_0000_1234);
+    env.backend.set(Gpr(0).state(), 5);
+    let flags = 0x202 | 0x40 | 1 | 0x80;
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), flags);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(2)),
+        0x1234
+    );
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), flags);
+}
+
+// Covers: REQ-X86-0495 in=point out=full obs=indirect oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_cmov_false_memory_source_is_read() {
+    // cmovne eax,[rdi]。ZF=1 で条件は偽だが、dword ソースは read 権のないページにある。
+    // 読み飛ばす実装なら1ステップで進み、仕様どおり読む実装ではメモリ故障が
+    // ユーザーモード例外未配送の VM 境界に出る。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::W).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x0F, 0x45, 0x07])
+        .unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(7), 0x2000);
+    env.backend
+        .set(polyisa_guest_x86::sem::eflags_ref(), 0x202 | 0x40);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert!(matches!(out, Outcome::Unimplemented { .. }), "{out:?}");
+}
+
+// Covers: REQ-X86-0497 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0498 in=point out=partial obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_setcc_byte_and_flags_unchanged() {
+    // setnz al。ZF=1 なら 0、ZF=0 なら 1 を書き、フラグは保つ。
+    for (zf, want) in [(0x40u32, 0u8), (0u32, 1u8)] {
+        let mut env = bare_x86_env();
+        let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+        env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+        env.backend
+            .mem
+            .write(VirtAddr(0x1000), &[0x0F, 0x95, 0xC0])
+            .unwrap();
+        polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0xAA);
+        let flags = 0x202 | zf | 1 | 0x80;
+        env.backend.set(polyisa_guest_x86::sem::eflags_ref(), flags);
+        let mut sys = X64Exit;
+        let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+        assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+        assert_eq!(env.backend.get(Gpr(0).state()) & 0xff, u32::from(want));
+        assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), flags);
+    }
 }

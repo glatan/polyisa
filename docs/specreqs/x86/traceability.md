@@ -8,11 +8,11 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 425 |
-| implementation | 421 |
-| encodings | 261 |
+| requirements | 485 |
+| implementation | 481 |
+| encodings | 303 |
 | suite-map cases | 130 |
-| Covers 注記 | 756 |
+| Covers 注記 | 816 |
 | #[ignore] で除外 | 0 |
 
 
@@ -445,6 +445,66 @@
 | `REQ-X86-0449` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOVSXD Gv,Ez にデコードされる |
 | `REQ-X86-0450` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | A0-A3のmoffsはaddress-size幅である |
 | `REQ-X86-0451` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | REX.Wなしの63は64ビットへの符号拡張をしない |
+| `REQ-X86-0452` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 40 /r は CMOVO の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0453` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 41 /r は CMOVNO の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0454` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 42 /r は CMOVB の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0455` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 43 /r は CMOVAE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0456` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 44 /r は CMOVE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0457` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 45 /r は CMOVNE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0458` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 46 /r は CMOVBE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0459` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 47 /r は CMOVA の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0460` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 48 /r は CMOVS の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0461` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 49 /r は CMOVNS の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0462` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4a /r は CMOVP の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0463` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4b /r は CMOVNP の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0464` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4c /r は CMOVL の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0465` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4d /r は CMOVGE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0466` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4e /r は CMOVLE の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0467` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 4f /r は CMOVG の Gv,Ev 形式にデコードされる |
+| `REQ-X86-0468` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 90 /r は SETO の Eb 形式にデコードされる |
+| `REQ-X86-0469` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 91 /r は SETNO の Eb 形式にデコードされる |
+| `REQ-X86-0470` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 92 /r は SETB の Eb 形式にデコードされる |
+| `REQ-X86-0471` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 93 /r は SETAE の Eb 形式にデコードされる |
+| `REQ-X86-0472` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 94 /r は SETE の Eb 形式にデコードされる |
+| `REQ-X86-0473` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 95 /r は SETNE の Eb 形式にデコードされる |
+| `REQ-X86-0474` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 96 /r は SETBE の Eb 形式にデコードされる |
+| `REQ-X86-0475` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 97 /r は SETA の Eb 形式にデコードされる |
+| `REQ-X86-0476` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 98 /r は SETS の Eb 形式にデコードされる |
+| `REQ-X86-0477` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 99 /r は SETNS の Eb 形式にデコードされる |
+| `REQ-X86-0478` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9a /r は SETP の Eb 形式にデコードされる |
+| `REQ-X86-0479` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9b /r は SETNP の Eb 形式にデコードされる |
+| `REQ-X86-0480` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9c /r は SETL の Eb 形式にデコードされる |
+| `REQ-X86-0481` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9d /r は SETGE の Eb 形式にデコードされる |
+| `REQ-X86-0482` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9e /r は SETLE の Eb 形式にデコードされる |
+| `REQ-X86-0483` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 9f /r は SETG の Eb 形式にデコードされる |
+| `REQ-X86-0484` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F A3 /r は BT Ev,Gv 形式にデコードされる |
+| `REQ-X86-0485` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F AB /r は BTS Ev,Gv 形式にデコードされる |
+| `REQ-X86-0486` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F B3 /r は BTR Ev,Gv 形式にデコードされる |
+| `REQ-X86-0487` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BB /r は BTC Ev,Gv 形式にデコードされる |
+| `REQ-X86-0488` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BA /4 ib は BT Ev,Ib 形式にデコードされる |
+| `REQ-X86-0489` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BA /5 ib は BTS Ev,Ib 形式にデコードされる |
+| `REQ-X86-0490` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BA /6 ib は BTR Ev,Ib 形式にデコードされる |
+| `REQ-X86-0491` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BA /7 ib は BTC Ev,Ib 形式にデコードされる |
+| `REQ-X86-0492` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BC /r は BSF Gv,Ev 形式にデコードされる |
+| `REQ-X86-0493` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F BD /r は BSR Gv,Ev 形式にデコードされる |
+| `REQ-X86-0494` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | CMOVccは下位ニブルの条件が真ならソースを宛先へ写し偽なら写さない |
+| `REQ-X86-0495` | active | memory | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CMOVccは条件が偽でもメモリソースを読み得る |
+| `REQ-X86-0496` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64ビットモードで32ビット operand のCMOVccは条件に関係なく宛先上位32ビットをゼロにする |
+| `REQ-X86-0497` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | SETccは下位ニブルの条件が真なら1・偽なら0をバイト宛先へ書く |
+| `REQ-X86-0498` | active | flag | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | CMOVccとSETccはrFLAGSを変更しない |
+| `REQ-X86-0499` | active | operation | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | BTは選択ビットをCFへ写すだけでビット列を変えない |
+| `REQ-X86-0500` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | BTS/BTR/BTCは選択ビットの旧値をCFへ入れてset/clear/complementする |
+| `REQ-X86-0501` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | レジスタビット列基底ではビットオフセットをoperand-sizeで法として選ぶ |
+| `REQ-X86-0502` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | メモリビット列基底ではレジスタオフセットを符号付きの広域ビット番号として選ぶ |
+| `REQ-X86-0503` | active | composition | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | 即値ビットオフセットはoperand-sizeを法として使う |
+| `REQ-X86-0504` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | BT系はCFを選択前ビットにしZFは保ちOF/SF/AF/PFは未定義にできる |
+| `REQ-X86-0505` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | BSFは非ゼロソースの最下位セットビット番号を宛先へ書きZFを0にする |
+| `REQ-X86-0506` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | BSRは非ゼロソースの最上位セットビット番号を宛先へ書きZFを0にする |
+| `REQ-X86-0507` | active | operation | mandatory | in | partial | test 1 / encoding 0 / suite 0 | BSF/BSRはソースが0ならZFを1にしスキャン結果を宛先へ書かない |
+| `REQ-X86-0508` | active | flag | mandatory | in | missing | test 0 / encoding 0 / suite 0 | IntelのBSF/BSRはCF/OF/SF/AFを0にしPFをソースの偶奇パリティにする |
+| `REQ-X86-0509` | active | memory | implementation-defined | in | implemented | test 1 / encoding 0 / suite 0 | BT系のメモリアクセスはoperand-size幅の要素単位で行われ得る |
+| `REQ-X86-0510` | active | exception | mandatory | in | missing | test 0 / encoding 0 / suite 0 | LOCK付きのCMOVcc/SETcc/BT/BSF/BSRは#UDになる |
+| `REQ-X86-0511` | active | exception | mandatory | in | missing | test 0 / encoding 0 / suite 0 | LOCK付きBTS/BTR/BTCはメモリ宛先でのみ有効でレジスタ宛先なら#UDになる |
 
 
 ## encoding 分母
@@ -712,6 +772,48 @@
 | `{"opcode":"b7","space":"0f"}` | requirementized | conditional | `REQ-X86-0431` |
 | `{"opcode":"be","space":"0f"}` | requirementized | conditional | `REQ-X86-0432` |
 | `{"opcode":"bf","space":"0f"}` | requirementized | conditional | `REQ-X86-0433` |
+| `{"opcode":"40","space":"0f"}` | requirementized | conditional | `REQ-X86-0452` |
+| `{"opcode":"41","space":"0f"}` | requirementized | conditional | `REQ-X86-0453` |
+| `{"opcode":"42","space":"0f"}` | requirementized | conditional | `REQ-X86-0454` |
+| `{"opcode":"43","space":"0f"}` | requirementized | conditional | `REQ-X86-0455` |
+| `{"opcode":"44","space":"0f"}` | requirementized | conditional | `REQ-X86-0456` |
+| `{"opcode":"45","space":"0f"}` | requirementized | conditional | `REQ-X86-0457` |
+| `{"opcode":"46","space":"0f"}` | requirementized | conditional | `REQ-X86-0458` |
+| `{"opcode":"47","space":"0f"}` | requirementized | conditional | `REQ-X86-0459` |
+| `{"opcode":"48","space":"0f"}` | requirementized | conditional | `REQ-X86-0460` |
+| `{"opcode":"49","space":"0f"}` | requirementized | conditional | `REQ-X86-0461` |
+| `{"opcode":"4a","space":"0f"}` | requirementized | conditional | `REQ-X86-0462` |
+| `{"opcode":"4b","space":"0f"}` | requirementized | conditional | `REQ-X86-0463` |
+| `{"opcode":"4c","space":"0f"}` | requirementized | conditional | `REQ-X86-0464` |
+| `{"opcode":"4d","space":"0f"}` | requirementized | conditional | `REQ-X86-0465` |
+| `{"opcode":"4e","space":"0f"}` | requirementized | conditional | `REQ-X86-0466` |
+| `{"opcode":"4f","space":"0f"}` | requirementized | conditional | `REQ-X86-0467` |
+| `{"opcode":"90","space":"0f"}` | requirementized | conditional | `REQ-X86-0468` |
+| `{"opcode":"91","space":"0f"}` | requirementized | conditional | `REQ-X86-0469` |
+| `{"opcode":"92","space":"0f"}` | requirementized | conditional | `REQ-X86-0470` |
+| `{"opcode":"93","space":"0f"}` | requirementized | conditional | `REQ-X86-0471` |
+| `{"opcode":"94","space":"0f"}` | requirementized | conditional | `REQ-X86-0472` |
+| `{"opcode":"95","space":"0f"}` | requirementized | conditional | `REQ-X86-0473` |
+| `{"opcode":"96","space":"0f"}` | requirementized | conditional | `REQ-X86-0474` |
+| `{"opcode":"97","space":"0f"}` | requirementized | conditional | `REQ-X86-0475` |
+| `{"opcode":"98","space":"0f"}` | requirementized | conditional | `REQ-X86-0476` |
+| `{"opcode":"99","space":"0f"}` | requirementized | conditional | `REQ-X86-0477` |
+| `{"opcode":"9a","space":"0f"}` | requirementized | conditional | `REQ-X86-0478` |
+| `{"opcode":"9b","space":"0f"}` | requirementized | conditional | `REQ-X86-0479` |
+| `{"opcode":"9c","space":"0f"}` | requirementized | conditional | `REQ-X86-0480` |
+| `{"opcode":"9d","space":"0f"}` | requirementized | conditional | `REQ-X86-0481` |
+| `{"opcode":"9e","space":"0f"}` | requirementized | conditional | `REQ-X86-0482` |
+| `{"opcode":"9f","space":"0f"}` | requirementized | conditional | `REQ-X86-0483` |
+| `{"opcode":"a3","space":"0f"}` | requirementized | conditional | `REQ-X86-0484` |
+| `{"opcode":"ab","space":"0f"}` | requirementized | conditional | `REQ-X86-0485` |
+| `{"opcode":"b3","space":"0f"}` | requirementized | conditional | `REQ-X86-0486` |
+| `{"opcode":"bb","space":"0f"}` | requirementized | conditional | `REQ-X86-0487` |
+| `{"group":4,"opcode":"ba","space":"0f"}` | requirementized | conditional | `REQ-X86-0488` |
+| `{"group":5,"opcode":"ba","space":"0f"}` | requirementized | conditional | `REQ-X86-0489` |
+| `{"group":6,"opcode":"ba","space":"0f"}` | requirementized | conditional | `REQ-X86-0490` |
+| `{"group":7,"opcode":"ba","space":"0f"}` | requirementized | conditional | `REQ-X86-0491` |
+| `{"opcode":"bc","space":"0f"}` | requirementized | conditional | `REQ-X86-0492` |
+| `{"opcode":"bd","space":"0f"}` | requirementized | conditional | `REQ-X86-0493` |
 
 
 `decode` は x86map の実装側センサスからの転写で、命令意味論の実装状態ではない。
@@ -925,6 +1027,48 @@
 | `REQ-X86-0134` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:439` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0135` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:440` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0136` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:441` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0452` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:13` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0453` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:14` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0454` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:15` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0455` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:16` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0456` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0457` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0458` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0459` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:20` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0460` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:21` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0461` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:22` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0462` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:23` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0463` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:24` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0464` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:25` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0465` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:26` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0466` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:27` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0467` | `decode_cmovcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:28` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0468` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:59` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0469` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:60` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0470` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:61` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0471` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:62` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0472` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:63` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0473` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:64` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0474` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:65` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0475` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:66` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0476` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:67` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0477` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:68` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0478` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:69` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0479` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:70` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0480` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:71` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0481` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:72` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0482` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:73` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0483` | `decode_setcc_forms` | `guests/x86/src/decode_bitcond_tests.rs:74` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0484` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:104` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0485` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:105` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0486` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:106` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0487` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:107` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0488` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:108` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0489` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:109` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0490` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:110` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0491` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:111` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0492` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:112` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0493` | `decode_bit_test_and_scan_forms` | `guests/x86/src/decode_bitcond_tests.rs:113` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0248` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:15` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0249` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:16` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0250` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
@@ -1141,37 +1285,55 @@
 | `REQ-X86-0139` | `shl_rm32_cl_basic` | `guests/x86/tests/bare_x86min/shift_bit.rs:335` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0138` | `shld_count_mask_32_and_64` | `guests/x86/tests/bare_x86min/shift_bit.rs:474` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32,64 |
 | `REQ-X86-0146` | `shld_count_mask_32_and_64` | `guests/x86/tests/bare_x86min/shift_bit.rs:475` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32,64 |
-| `REQ-X86-0241` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:729` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0245` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:730` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0144` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1274` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0154` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1275` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0145` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1296` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0155` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1297` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0151` | `run_sar_rm32_by1_flags` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1318` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0156` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1342` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0157` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1343` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0501` | `run_bt_r32_rm_rexr` | `guests/x86/tests/bare_x86run/bit_atomic.rs:443` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0500` | `run_bts_r64_imm` | `guests/x86/tests/bare_x86run/bit_atomic.rs:496` | in=point out=partial obs=direct oracle=spec | modes:64;widths:64 |
+| `REQ-X86-0503` | `run_bts_r64_imm` | `guests/x86/tests/bare_x86run/bit_atomic.rs:497` | in=point out=partial obs=direct oracle=spec | modes:64;widths:64 |
+| `REQ-X86-0241` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:732` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0245` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:733` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0144` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1277` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0154` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1278` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0145` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1299` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0155` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1300` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0151` | `run_sar_rm32_by1_flags` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1321` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0156` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1345` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0157` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1346` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0502` | `run_bt_memory_negative_register_offset` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1377` | in=point out=full obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0504` | `run_bt_memory_negative_register_offset` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1378` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0509` | `run_bt_memory_negative_register_offset` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1379` | in=point out=full obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0503` | `run_bt_imm_modulo_width` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1405` | in=point out=full obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0505` | `run_bsf_bsr_nonzero_64mode` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1424` | in=point out=full obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0506` | `run_bsf_bsr_nonzero_64mode` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1425` | in=point out=full obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0507` | `run_bsf_zero_keeps_low_destination_64mode` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1453` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0234` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:61` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0240` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:62` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0247` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:63` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0243` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:238` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0245` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:239` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0236` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:464` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0240` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:465` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0247` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:466` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0235` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:497` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0240` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:498` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0247` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:499` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0238` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1088` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0239` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1089` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0240` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1090` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0246` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1091` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0238` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1165` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0246` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1166` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0236` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1188` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0237` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1189` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1226` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1227` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1228` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0494` | `run_cmovne_r64_sibd` | `guests/x86/tests/bare_x86run/control_flow.rs:213` | in=point out=partial obs=direct oracle=spec | modes:64;widths:64 |
+| `REQ-X86-0243` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:239` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0245` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:240` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0497` | `run_sete_m8_mem32` | `guests/x86/tests/bare_x86run/control_flow.rs:262` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0236` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:466` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:467` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0247` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:468` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0235` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:499` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:500` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0247` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:501` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0238` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1090` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0239` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1091` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1092` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0246` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1093` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0238` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1167` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0246` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1168` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0236` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1190` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0237` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1191` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1228` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1229` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1230` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0494` | `run_cmov_false_upper32_zero_flags_unchanged` | `guests/x86/tests/bare_x86run/control_flow.rs:1256` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0496` | `run_cmov_false_upper32_zero_flags_unchanged` | `guests/x86/tests/bare_x86run/control_flow.rs:1257` | in=point out=full obs=direct oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0498` | `run_cmov_false_upper32_zero_flags_unchanged` | `guests/x86/tests/bare_x86run/control_flow.rs:1258` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0495` | `run_cmov_false_memory_source_is_read` | `guests/x86/tests/bare_x86run/control_flow.rs:1283` | in=point out=full obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0497` | `run_setcc_byte_and_flags_unchanged` | `guests/x86/tests/bare_x86run/control_flow.rs:1305` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0498` | `run_setcc_byte_and_flags_unchanged` | `guests/x86/tests/bare_x86run/control_flow.rs:1306` | in=point out=partial obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0386` | `run_carry_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:40` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0387` | `run_carry_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:41` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0400` | `run_carry_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:42` | in=point out=full obs=direct oracle=spec | modes:64 |

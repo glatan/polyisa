@@ -420,3 +420,63 @@
 {"req":"REQ-X86-0446","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs","crates/cli/src/run_x86/map_dispatch.rs","guests/x86/tests/bare_x86run/integer_mov_ea.rs"],"note":"lea は宛先幅への truncate/零拡張を行い、decode側はasizeに従ってEAを作る"}
 {"req":"REQ-X86-0447","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs","guests/x86/tests/bare_x86run/integer_mov_ea.rs"],"note":"LEA は mmem 被演算子で宣言され、mod=11 は map decode に残らない"}
 {"req":"REQ-X86-0448","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs","crates/cli/src/run_x86/map_dispatch.rs","guests/x86/tests/bare_x86run/integer_mov_ea.rs"],"note":"mov/movzx/lea の意味論はフラグ更新関数を呼ばない"}
+{"req":"REQ-X86-0452","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0453","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0454","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0455","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0456","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0457","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0458","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0459","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0460","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0461","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0462","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0463","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0464","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0465","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0466","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0467","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0468","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0469","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0470","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0471","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0472","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0473","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0474","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0475","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0476","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0477","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0478","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0479","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0480","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0481","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0482","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0483","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0484","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0485","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0486","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0487","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0488","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0489","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0490","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0491","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0492","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0493","scope":"in","status":"implemented","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86/map_dispatch.rs"],"note":"x86map の 0F 表と group8 拡張が64ビットモードで該当形式を生成する"}
+{"req":"REQ-X86-0494","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"sem_ea::cmov が cc 述語で選択し、偽では宛先低幅を書かない"}
+{"req":"REQ-X86-0495","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"cmov は条件評価と独立に rd_w でソースを読むため、メモリ形は偽でも読む"}
+{"req":"REQ-X86-0496","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs","guests/x86/src/decode.rs"],"note":"W32 書込み規則が上位32ビットを常に0にする"}
+{"req":"REQ-X86-0497","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"sem_ea::setcc が cc 述語で 0/1 のバイトを書く"}
+{"req":"REQ-X86-0498","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"cmov/setcc はフラグ更新を行わない"}
+{"req":"REQ-X86-0499","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bt_w は CF だけを更新し、op=bt では基底へ書き戻さない"}
+{"req":"REQ-X86-0500","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bts/btr/btc は旧ビットを CF に入れ、選択ビットだけを書き換える"}
+{"req":"REQ-X86-0501","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"レジスタ基底ではオフセットを幅-1でマスクする"}
+{"req":"REQ-X86-0502","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"mod_at_ea=false のレジスタオフセット形では符号付きオフセットを幅で割ってアクセス単位を移す"}
+{"req":"REQ-X86-0503","scope":"in","status":"implemented","refs":["crates/cli/src/run_x86/map_dispatch.rs","guests/x86/src/sem_ea/gpr_alu.rs"],"note":"0F BA 形は mod_at_ea=true でEAを移さず、immオフセットを幅-1でマスクする"}
+{"req":"REQ-X86-0504","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bt_flags は CF を選択ビットにしZF/SF/AF/PFを保持する。OFを0にするのは未定義旗の固定化"}
+{"req":"REQ-X86-0505","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bsfx は非ゼロで最下位セットビット番号を書きZFを0にする"}
+{"req":"REQ-X86-0506","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bsfx は非ゼロで最上位セットビット番号を書きZFを0にする"}
+{"req":"REQ-X86-0507","scope":"in","status":"partial","refs":["guests/x86/src/sem_ea/gpr_alu.rs","guests/x86/src/decode.rs"],"note":"既定パラメータではスキャン番号は保持するが、32ビット形でも W32 書込み経路のため上位32ビットは0になる","partial_scope":"operand-widthの下位部分は unchanged を満たす。64ビット形は全幅を保つ"}
+{"req":"REQ-X86-0508","scope":"in","status":"missing","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"bsfx は ZF だけを更新し、CF/OF/SF/AF/PF を Intel の記述どおり定義しない"}
+{"req":"REQ-X86-0509","scope":"in","status":"implemented","refs":["guests/x86/src/sem_ea/gpr_alu.rs"],"note":"実装は operand-size 幅の load/store 単位でアクセスする実装選択を固定している"}
+{"req":"REQ-X86-0510","scope":"in","status":"missing","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86.rs"],"note":"LOCK禁止のdecode穴として落ちる経路はあるが、ユーザーモード例外として#UDを配送する実装はない"}
+{"req":"REQ-X86-0511","scope":"in","status":"missing","refs":["guests/x86/spec/x86map.rs","crates/cli/src/run_x86.rs"],"note":"BTS/BTR/BTCはlock_okでdecodeされるが、レジスタ基底のLOCK#UDを配送しない"}
