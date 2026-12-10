@@ -882,9 +882,14 @@ pub fn loopcc<B: Backend>(
     let dec = b.sub::<W64>(c0m, one);
     let c1 = b.and::<W64>(dec, mm);
     if kind != 3 {
-        let nmm = b.konst::<W64>(!m);
-        let rest = b.and::<W64>(c0, nmm);
-        let nv2 = b.or::<W64>(rest, c1);
+        // 32 ビットのカウンタ結果は 64 ビットへゼロ拡張し、16 ビットでは上位を残す。
+        let nv2 = if m == 0xffff {
+            let nmm = b.konst::<W64>(!m);
+            let rest = b.and::<W64>(c0, nmm);
+            b.or::<W64>(rest, c1)
+        } else {
+            c1
+        };
         sem::write64(b, Gpr(1), nv2);
     }
     let nz = b.cmp::<W64>(Cmp::Ne, c1, zero64);

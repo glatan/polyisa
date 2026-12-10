@@ -12,7 +12,7 @@
 | implementation | 276 |
 | encodings | 186 |
 | suite-map cases | 130 |
-| Covers 注記 | 600 |
+| Covers 注記 | 602 |
 | #[ignore] で除外 | 0 |
 
 
@@ -227,19 +227,19 @@
 | `REQ-X86-0231` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 69h は三項 IMUL の Gv,Ev,Iz 形式にデコードされる |
 | `REQ-X86-0232` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 98h は CBW/CWDE/CDQE にデコードされる |
 | `REQ-X86-0233` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 99h は CWD/CDQ/CQO にデコードされる |
-| `REQ-X86-0234` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | Jcc は条件が真なら次の命令の RIP に符号拡張した変位を加えて分岐し、偽なら次の命令へ進む |
-| `REQ-X86-0235` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | near JMP は戻り情報を保存せず、相対目標または r/m64 の絶対目標へ RIP を移す |
-| `REQ-X86-0236` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | near CALL は次の命令の RIPをスタックにpushしてからnear目標へ移す |
+| `REQ-X86-0234` | active | operation | mandatory | in | partial | test 1 / encoding 0 / suite 0 | Jcc は条件が真なら次の命令の RIP に符号拡張した変位を加えて分岐し、偽なら次の命令へ進む |
+| `REQ-X86-0235` | active | operation | mandatory | in | partial | test 1 / encoding 0 / suite 0 | near JMP は戻り情報を保存せず、相対目標または r/m64 の絶対目標へ RIP を移す |
+| `REQ-X86-0236` | active | operation | mandatory | in | partial | test 2 / encoding 0 / suite 0 | near CALL は次の命令の RIPをスタックにpushしてからnear目標へ移す |
 | `REQ-X86-0237` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | near RET は64ビットの戻りアドレスをpopし、imm16形式ではさらにRSPへimm16を加える |
-| `REQ-X86-0238` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LOOP/LOOPE/LOOPNEはアドレスサイズで選んだカウンタを先に1減らし、カウンタとZF条件で短い相対分岐をする |
-| `REQ-X86-0239` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | JRCXZ/JECXZ/JCXZはカウンタを減らさず、カウンタが0なら短い相対分岐をする |
+| `REQ-X86-0238` | active | operation | mandatory | in | partial | test 2 / encoding 0 / suite 0 | LOOP/LOOPE/LOOPNEはアドレスサイズで選んだカウンタを先に1減らし、カウンタとZF条件で短い相対分岐をする |
+| `REQ-X86-0239` | active | operation | mandatory | in | partial | test 1 / encoding 0 / suite 0 | JRCXZ/JECXZ/JCXZはカウンタを減らさず、カウンタが0なら短い相対分岐をする |
 | `REQ-X86-0240` | active | flag | mandatory | in | implemented | test 4 / encoding 0 / suite 0 | near JMP/Jcc/CALL/RET/LOOP/JrCXZはrFLAGSを変更しない |
 | `REQ-X86-0241` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | XCHGは2つの被演算子の内容を入れ替える |
-| `REQ-X86-0242` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64ビットモードで90hはrAX同士を交換する場合に限り真のNOPになり、REX.B付きではr8との交換に使える |
+| `REQ-X86-0242` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64ビットモードで90hはrAX同士を交換する場合に限り真のNOPになり、REX.B付きでは実効幅のr8との交換に使える |
 | `REQ-X86-0243` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | NOPは命令ポインタを次へ進める以外の建築状態を変更せず、複合バイトNOPはメモリを読まない |
 | `REQ-X86-0244` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | XLATはALを符号なし索引としてrBXベースの表から読んだバイトでALだけを更新する |
 | `REQ-X86-0245` | active | flag | mandatory | in | implemented | test 3 / encoding 0 / suite 0 | XCHG・NOP・XLATはrFLAGSを変更しない |
-| `REQ-X86-0246` | active | prefix-mode | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | 64ビットモードで67hは非スタックメモリの実効アドレスサイズを32にし、暗黙カウンタ/ポインタも32ビット幅にする |
+| `REQ-X86-0246` | active | prefix-mode | mandatory | in | implemented | test 3 / encoding 0 / suite 0 | 64ビットモードで67hは非スタックメモリの実効アドレスサイズを32にし、暗黙カウンタ/ポインタも32ビット幅にする |
 | `REQ-X86-0247` | active | prefix-mode | mandatory | in | implemented | test 3 / encoding 0 / suite 0 | 64ビットモードのnear branchはREX.Wなしで64ビット動作を既定とし、FF /2とFF /4ではREX.Wは不要である |
 | `REQ-X86-0248` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 70hはJOの短い相対分岐にデコードされる |
 | `REQ-X86-0249` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 71hはJNOの短い相対分岐にデコードされる |
@@ -857,11 +857,13 @@
 | `REQ-X86-0239` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1089` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0240` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1090` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0246` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1091` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0236` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1165` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0237` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1166` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1203` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1204` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1205` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0238` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1165` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0246` | `run_loop_asize32_zero_extends_count64` | `guests/x86/tests/bare_x86run/control_flow.rs:1166` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0236` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1188` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0237` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1189` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1226` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1227` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1228` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0001` | `run_add_and_exit` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:11` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0002` | `run_sub_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:38` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0001` | `run_add_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:65` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:64 |

@@ -1162,6 +1162,29 @@ fn run_jrcxz64() {
     assert_eq!(out, Outcome::Exit(42));
 }
 
+// Covers: REQ-X86-0238 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0246 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_loop_asize32_zero_extends_count64() {
+    // 67h 付き LOOP は ECX を使い、書き戻しで RCX[63:32] をゼロにする。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    let prog: &[u8] = &[
+        0x48, 0xB9, 0x02, 0x00, 0x00, 0x00, 0xAA, 0xBB, 0xCC,
+        0xDD, // mov rcx,0xddccbbaa00000002
+        0x67, 0xE2, 0xFD, // a32 loop -3（prefix 込みの先頭へ）
+        0x48, 0xC7, 0xC7, 0x2A, 0x00, 0x00, 0x00, // mov rdi,42
+        0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+        0x0F, 0x05, // syscall → exit(42)
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 100, true);
+    assert_eq!(out, Outcome::Exit(42));
+    assert_eq!(polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(1)), 0);
+}
+
 // Covers: REQ-X86-0236 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0237 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
@@ -1208,21 +1231,22 @@ fn run_nop90_and_xchg_accumulator_rexb() {
     let mut env = bare_x86_env();
     let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
     env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
-    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0x11);
-    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(8), 0x22);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0x1122_3344_0000_0011);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(8), 0x5566_7788_0000_0022);
     env.backend
         .mem
-        .write(VirtAddr(0x1000), &[0x90, 0x49, 0x90])
+        .write(VirtAddr(0x1000), &[0x90, 0x49, 0x90, 0x41, 0x90])
         .unwrap();
     let mut sys = X64Exit;
-    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 2, true);
-    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 3, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1005 });
+    // 2 回交換すると低 32 ビットは元に戻るが、REX.W なしの交換では上位 32 ビットが残らない。
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(0)),
-        0x22
+        0x11
     );
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
-        0x11
+        0x22
     );
 }
