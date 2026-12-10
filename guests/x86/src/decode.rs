@@ -136,9 +136,9 @@ pub fn rm_of<B: Backend>(
     } else {
         ea_base_disp(b, d.asize, rm, d.rex, d.rex2, d.disp)
     };
-    if real16 && d.asize == 32 {
-        // 0x67 の 32 ビット EA は 2^32 で折り返す（折り返し前の
-        // 生オフセットとしてもこの値を使う）。
+    if d.asize == 32 {
+        // 32 ビット EA はモードにかかわらず 2^32 で折り返す。
+        // 実モードの限界検査でもこの値を生オフセットとして使う。
         let m32 = b.konst::<W64>(0xFFFF_FFFF);
         let t = b.and::<W64>(a, m32);
         raw32 = Some(t);

@@ -1759,3 +1759,184 @@ fn run_0f38_movbe() {
     // movbe st: BE として格納 → メモリ LE 読みで元の 0x12345678。
     assert_eq!(out, Outcome::Exit(0x1234_5678));
 }
+
+// Covers: REQ-X86-0434 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0435 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0437 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+#[test]
+fn run_mov_imm64_and_c7_signext64() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let prog: &[u8] = &[
+        0x49, 0xB8, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // mov r8,imm64
+        0x48, 0xC7, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, // mov rbx,-1 (imm32 sign-extended)
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
+        0x1122_3344_5566_7788
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(3)),
+        u64::MAX
+    );
+}
+
+// Covers: REQ-X86-0439 in=point out=partial obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_mov_moffs64_load_store() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let prog: &[u8] = &[
+        0x48, 0xB8, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // mov rax,imm64
+        0x48, 0xA3, 0x00, 0x20, 0, 0, 0, 0, 0, 0, // mov [0x2000],rax
+        0x48, 0x31, 0xC0, // xor rax,rax
+        0x48, 0xA1, 0x00, 0x20, 0, 0, 0, 0, 0, 0, // mov rax,[0x2000]
+        0x49, 0x89, 0xC0, // mov r8,rax
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
+        0x1122_3344_5566_7788
+    );
+}
+
+// Covers: REQ-X86-0440 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0441 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0442 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0443 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0444 in=point out=partial obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_mov_extension_kernels() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let prog: &[u8] = &[
+        0xBB, 0x80, 0, 0, 0x80, // mov ebx,0x80000080
+        0x44, 0x0F, 0xB6, 0xC3, // movzx r8d,bl
+        0x44, 0x0F, 0xBE, 0xCB, // movsx r9d,bl
+        0x48, 0x63, 0xD3, // movsxd rdx,ebx
+        0x63, 0xDB, // movsxd ebx,ebx (32-bit copy zeroes upper)
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
+        0x80
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(9)),
+        0xFFFF_FF80
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(2)),
+        0xFFFF_FFFF_8000_0080
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(3)),
+        0x8000_0080
+    );
+}
+
+// Covers: REQ-X86-0445 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0446 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
+#[test]
+fn run_lea_address_size32_zero_extension() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let prog: &[u8] = &[
+        0x31, 0xDB, // xor ebx,ebx
+        0x48, 0x8D, 0x43, 0xFF, // lea rax,[rbx-1] (64-bit wrap)
+        0x67, 0x48, 0x8D, 0x53, 0xFF, // lea rdx,[ebx-1] (32-bit wrap, zero-extended)
+        0x49, 0x89, 0xC0, // mov r8,rax
+        0x49, 0x89, 0xD1, // mov r9,rdx
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
+        u64::MAX
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(9)),
+        0xFFFF_FFFF
+    );
+}
+
+// Covers: REQ-X86-0448 in=point out=partial obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_mov_extension_lea_flags_unchanged() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    let flags: u32 =
+        0x202 | 1 | 4 | 0x10 | 0x40 | 0x80 | 0x800 | 0x200 | 0x400 | 0x4000 | 0x100000 | 0x200000;
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), flags);
+    let prog: &[u8] = &[
+        0xBB, 0x80, 0, 0, 0x80, // mov ebx,0x80000080
+        0x44, 0x0F, 0xB6, 0xC3, // movzx r8d,bl
+        0x44, 0x0F, 0xBE, 0xCB, // movsx r9d,bl
+        0x48, 0x63, 0xD3, // movsxd rdx,ebx
+        0x48, 0x8D, 0x43, 0xFF, // lea rax,[rbx-1]
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0xC7, 0xC7, 0, 0, 0, 0, // mov rdi,0
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(env.backend.get(polyisa_guest_x86::sem::eflags_ref()), flags);
+}
+
+// Covers: REQ-X86-0447 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+#[test]
+fn run_lea_register_direct_is_invalid() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x8D, 0xC0])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 3, true);
+    assert!(matches!(out, Outcome::Unimplemented { .. }));
+}
