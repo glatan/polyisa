@@ -16,6 +16,7 @@ mod avx_vex_core;
 mod bit_atomic;
 mod control_flow;
 mod crypto;
+mod flag_ops;
 mod harness;
 mod integer_add_sub;
 mod integer_and;

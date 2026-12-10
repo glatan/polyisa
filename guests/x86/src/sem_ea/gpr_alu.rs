@@ -1025,20 +1025,24 @@ pub fn sahf<B: Backend>(b: &mut B) -> Flow<B> {
     let mask = b.konst::<W8>(0xd5); // SF|ZF|AF|PF|CF
     let bits = b.and::<W8>(ah, mask);
     let f = b.get(eflags_ref());
-    let kmask = b.konst::<W32>(!0xd5u32 | 0x2);
+    let kmask = b.konst::<W32>(!0xffu32);
     let keep = b.and::<W32>(f, kmask);
-    let v = b.zext::<W8, W32>(bits);
+    let low = b.zext::<W8, W32>(bits);
     let two = b.konst::<W32>(0x2);
-    let fixed = b.or::<W32>(v, two);
+    let fixed = b.or::<W32>(low, two);
     let merged = b.or::<W32>(keep, fixed);
     b.set(eflags_ref(), merged);
     Ok(())
 }
 
-/// LAHF：旗の低8ビットを AH に入れる。
+/// LAHF：SF/ZF/AF/PF/CF と低8ビットの固定値を AH に入れる。
 pub fn lahf<B: Backend>(b: &mut B) -> Flow<B> {
     let f = b.get(eflags_ref());
-    let v = b.trunc::<W32, W8>(f);
+    let mask = b.konst::<W32>(0xd5);
+    let low = b.and::<W32>(f, mask);
+    let two = b.konst::<W32>(0x2);
+    let fixed = b.or::<W32>(low, two);
+    let v = b.trunc::<W32, W8>(fixed);
     sem::write8(b, Gpr(0), true, v);
     Ok(())
 }

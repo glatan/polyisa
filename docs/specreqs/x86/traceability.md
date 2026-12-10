@@ -8,11 +8,11 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 352 |
-| implementation | 351 |
-| encodings | 220 |
+| requirements | 368 |
+| implementation | 367 |
+| encodings | 229 |
 | suite-map cases | 130 |
-| Covers 注記 | 684 |
+| Covers 注記 | 700 |
 | #[ignore] で除外 | 0 |
 
 
@@ -372,6 +372,22 @@
 | `REQ-X86-0376` | active | flag | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | REP/REPE/REPNE接頭辞自体はフラグを変更しない |
 | `REQ-X86-0377` | active | composition | mandatory | in | partial | test 0 / encoding 0 / suite 0 | 中断された反復文字列操作は次要素のポインタ・残りカウント・命令先頭への復帰で再開できる状態を残す |
 | `REQ-X86-0378` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | F3はMOVS/STOS/LODSではREP・CMPS/SCASではREPE/REPZ、F2はCMPS/SCASではREPNE/REPNZとして意味を持つ |
+| `REQ-X86-0379` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 9E SAHF |
+| `REQ-X86-0380` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 9F LAHF |
+| `REQ-X86-0381` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | F5 CMC |
+| `REQ-X86-0382` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | F8 CLC |
+| `REQ-X86-0383` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | F9 STC |
+| `REQ-X86-0384` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | FC CLD |
+| `REQ-X86-0385` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | FD STD |
+| `REQ-X86-0386` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLC/STC/CMCはCFを0・1・反転にする |
+| `REQ-X86-0387` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLC/STC/CMCはCF以外の状態フラグを変えない |
+| `REQ-X86-0388` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLD/STDはDFを0または1にする |
+| `REQ-X86-0389` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLD/STDは状態フラグを変えない |
+| `REQ-X86-0390` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LAHFはSF/ZF/AF/PF/CFと低8ビットの固定値をAHへ写す |
+| `REQ-X86-0391` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LAHFはフラグを変更しない |
+| `REQ-X86-0392` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | SAHFはAHの対応ビットをSF/ZF/AF/PF/CFへ写し低8ビットの予約値を固定する |
+| `REQ-X86-0393` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | SAHFはSF/ZF/AF/PF/CFと予約低ビット以外のフラグを変えない |
+| `REQ-X86-0394` | active | feature-gate | mandatory | in | missing | test 1 / encoding 0 / suite 0 | LAHF/SAHFは64ビットモードではLAHF/SAHF feature列挙時だけ有効で非列挙なら#UD |
 
 
 ## encoding 分母
@@ -598,6 +614,15 @@
 | `{"opcode":"ad","space":"one-byte"}` | requirementized | present | `REQ-X86-0355` |
 | `{"opcode":"ae","space":"one-byte"}` | requirementized | present | `REQ-X86-0356` |
 | `{"opcode":"af","space":"one-byte"}` | requirementized | present | `REQ-X86-0357` |
+| `{"opcode":"9e","space":"one-byte"}` | requirementized | present | `REQ-X86-0379` |
+| `{"opcode":"9f","space":"one-byte"}` | requirementized | present | `REQ-X86-0380` |
+| `{"opcode":"f5","space":"one-byte"}` | requirementized | present | `REQ-X86-0381` |
+| `{"opcode":"f8","space":"one-byte"}` | requirementized | present | `REQ-X86-0382` |
+| `{"opcode":"f9","space":"one-byte"}` | requirementized | present | `REQ-X86-0383` |
+| `{"opcode":"fc","space":"one-byte"}` | requirementized | present | `REQ-X86-0384` |
+| `{"opcode":"fd","space":"one-byte"}` | requirementized | present | `REQ-X86-0385` |
+| `{"opcode":"fa","space":"one-byte"}` | out-of-scope | present | — |
+| `{"opcode":"fb","space":"one-byte"}` | out-of-scope | present | — |
 
 
 `decode` は x86map の実装側センサスからの転写で、命令意味論の実装状態ではない。
@@ -890,6 +915,14 @@
 | `REQ-X86-0344` | `decode_stack_operation_forms` | `guests/x86/src/decode_control_tests.rs:204` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0345` | `decode_stack_operation_forms` | `guests/x86/src/decode_control_tests.rs:205` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0346` | `decode_stack_operation_forms` | `guests/x86/src/decode_control_tests.rs:206` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0379` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:15` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
+| `REQ-X86-0380` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:16` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
+| `REQ-X86-0381` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0382` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0383` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0384` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:20` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0385` | `decode_flag_operation_forms` | `guests/x86/src/decode_flag_tests.rs:21` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0394` | `decode_lahf_sahf_feature_gate` | `guests/x86/src/decode_flag_tests.rs:41` | in=point out=partial obs=indirect oracle=spec | modes:64 |
 | `REQ-X86-0221` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0222` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0223` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
@@ -1012,6 +1045,14 @@
 | `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1226` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1227` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1228` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0386` | `run_carry_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:38` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0387` | `run_carry_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:39` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0388` | `run_direction_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:49` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0389` | `run_direction_flag_operations` | `guests/x86/tests/bare_x86run/flag_ops.rs:50` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0390` | `run_lahf_loads_status_byte_with_fixed_bits` | `guests/x86/tests/bare_x86run/flag_ops.rs:58` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
+| `REQ-X86-0391` | `run_lahf_loads_status_byte_with_fixed_bits` | `guests/x86/tests/bare_x86run/flag_ops.rs:59` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
+| `REQ-X86-0392` | `run_sahf_restores_af_and_forces_reserved_low_bits` | `guests/x86/tests/bare_x86run/flag_ops.rs:69` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
+| `REQ-X86-0393` | `run_sahf_restores_af_and_forces_reserved_low_bits` | `guests/x86/tests/bare_x86run/flag_ops.rs:70` | in=point out=full obs=direct oracle=spec | modes:64;extensions:lahf-sahf-64 |
 | `REQ-X86-0001` | `run_add_and_exit` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:11` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0002` | `run_sub_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:38` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0001` | `run_add_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:65` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:64 |

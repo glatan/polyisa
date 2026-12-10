@@ -37,6 +37,8 @@ mod decode_control_tests;
 #[cfg(test)]
 mod decode_ext_tests;
 #[cfg(test)]
+mod decode_flag_tests;
+#[cfg(test)]
 mod decode_muldiv_tests;
 #[cfg(test)]
 mod decode_shift_tests;
