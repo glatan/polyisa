@@ -8,11 +8,11 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 207 |
-| implementation | 207 |
-| encodings | 131 |
+| requirements | 276 |
+| implementation | 276 |
+| encodings | 186 |
 | suite-map cases | 130 |
-| Covers 注記 | 520 |
+| Covers 注記 | 600 |
 | #[ignore] で除外 | 0 |
 
 
@@ -227,6 +227,75 @@
 | `REQ-X86-0231` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 69h は三項 IMUL の Gv,Ev,Iz 形式にデコードされる |
 | `REQ-X86-0232` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 98h は CBW/CWDE/CDQE にデコードされる |
 | `REQ-X86-0233` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 99h は CWD/CDQ/CQO にデコードされる |
+| `REQ-X86-0234` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | Jcc は条件が真なら次の命令の RIP に符号拡張した変位を加えて分岐し、偽なら次の命令へ進む |
+| `REQ-X86-0235` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | near JMP は戻り情報を保存せず、相対目標または r/m64 の絶対目標へ RIP を移す |
+| `REQ-X86-0236` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | near CALL は次の命令の RIPをスタックにpushしてからnear目標へ移す |
+| `REQ-X86-0237` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | near RET は64ビットの戻りアドレスをpopし、imm16形式ではさらにRSPへimm16を加える |
+| `REQ-X86-0238` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LOOP/LOOPE/LOOPNEはアドレスサイズで選んだカウンタを先に1減らし、カウンタとZF条件で短い相対分岐をする |
+| `REQ-X86-0239` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | JRCXZ/JECXZ/JCXZはカウンタを減らさず、カウンタが0なら短い相対分岐をする |
+| `REQ-X86-0240` | active | flag | mandatory | in | implemented | test 4 / encoding 0 / suite 0 | near JMP/Jcc/CALL/RET/LOOP/JrCXZはrFLAGSを変更しない |
+| `REQ-X86-0241` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | XCHGは2つの被演算子の内容を入れ替える |
+| `REQ-X86-0242` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 64ビットモードで90hはrAX同士を交換する場合に限り真のNOPになり、REX.B付きではr8との交換に使える |
+| `REQ-X86-0243` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | NOPは命令ポインタを次へ進める以外の建築状態を変更せず、複合バイトNOPはメモリを読まない |
+| `REQ-X86-0244` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | XLATはALを符号なし索引としてrBXベースの表から読んだバイトでALだけを更新する |
+| `REQ-X86-0245` | active | flag | mandatory | in | implemented | test 3 / encoding 0 / suite 0 | XCHG・NOP・XLATはrFLAGSを変更しない |
+| `REQ-X86-0246` | active | prefix-mode | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | 64ビットモードで67hは非スタックメモリの実効アドレスサイズを32にし、暗黙カウンタ/ポインタも32ビット幅にする |
+| `REQ-X86-0247` | active | prefix-mode | mandatory | in | implemented | test 3 / encoding 0 / suite 0 | 64ビットモードのnear branchはREX.Wなしで64ビット動作を既定とし、FF /2とFF /4ではREX.Wは不要である |
+| `REQ-X86-0248` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 70hはJOの短い相対分岐にデコードされる |
+| `REQ-X86-0249` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 71hはJNOの短い相対分岐にデコードされる |
+| `REQ-X86-0250` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 72hはJBの短い相対分岐にデコードされる |
+| `REQ-X86-0251` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 73hはJAEの短い相対分岐にデコードされる |
+| `REQ-X86-0252` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 74hはJZの短い相対分岐にデコードされる |
+| `REQ-X86-0253` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 75hはJNEの短い相対分岐にデコードされる |
+| `REQ-X86-0254` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 76hはJBEの短い相対分岐にデコードされる |
+| `REQ-X86-0255` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 77hはJAの短い相対分岐にデコードされる |
+| `REQ-X86-0256` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 78hはJSの短い相対分岐にデコードされる |
+| `REQ-X86-0257` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 79hはJNSの短い相対分岐にデコードされる |
+| `REQ-X86-0258` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7ahはJPの短い相対分岐にデコードされる |
+| `REQ-X86-0259` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7bhはJNPの短い相対分岐にデコードされる |
+| `REQ-X86-0260` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7chはJLの短い相対分岐にデコードされる |
+| `REQ-X86-0261` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7dhはJGEの短い相対分岐にデコードされる |
+| `REQ-X86-0262` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7ehはJLEの短い相対分岐にデコードされる |
+| `REQ-X86-0263` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 7fhはJGの短い相対分岐にデコードされる |
+| `REQ-X86-0264` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 80hはJOのnear相対分岐にデコードされる |
+| `REQ-X86-0265` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 81hはJNOのnear相対分岐にデコードされる |
+| `REQ-X86-0266` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 82hはJBのnear相対分岐にデコードされる |
+| `REQ-X86-0267` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 83hはJAEのnear相対分岐にデコードされる |
+| `REQ-X86-0268` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 84hはJZのnear相対分岐にデコードされる |
+| `REQ-X86-0269` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 85hはJNEのnear相対分岐にデコードされる |
+| `REQ-X86-0270` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 86hはJBEのnear相対分岐にデコードされる |
+| `REQ-X86-0271` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 87hはJAのnear相対分岐にデコードされる |
+| `REQ-X86-0272` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 88hはJSのnear相対分岐にデコードされる |
+| `REQ-X86-0273` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 89hはJNSのnear相対分岐にデコードされる |
+| `REQ-X86-0274` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8AhはJPのnear相対分岐にデコードされる |
+| `REQ-X86-0275` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8BhはJNPのnear相対分岐にデコードされる |
+| `REQ-X86-0276` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8ChはJLのnear相対分岐にデコードされる |
+| `REQ-X86-0277` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8DhはJGEのnear相対分岐にデコードされる |
+| `REQ-X86-0278` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8EhはJLEのnear相対分岐にデコードされる |
+| `REQ-X86-0279` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 8FhはJGのnear相対分岐にデコードされる |
+| `REQ-X86-0280` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | EBhはJMP rel8にデコードされる |
+| `REQ-X86-0281` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E9hはJMP rel32にデコードされる |
+| `REQ-X86-0282` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | FFh /4はnear JMP r/m64にデコードされる |
+| `REQ-X86-0283` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E8hはCALL rel32にデコードされる |
+| `REQ-X86-0284` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | FFh /2はnear CALL r/m64にデコードされる |
+| `REQ-X86-0285` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | C2hはRET imm16にデコードされる |
+| `REQ-X86-0286` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | C3hはRETにデコードされる |
+| `REQ-X86-0287` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E0hはLOOPNE/LOOPNZ rel8にデコードされる |
+| `REQ-X86-0288` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E1hはLOOPE/LOOPZ rel8にデコードされる |
+| `REQ-X86-0289` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E2hはLOOP rel8にデコードされる |
+| `REQ-X86-0290` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | E3hはJrCXZ rel8にデコードされる |
+| `REQ-X86-0291` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 86h /rはXCHG Eb,Gbにデコードされる |
+| `REQ-X86-0292` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 87h /rはXCHG Ev,Gvにデコードされる |
+| `REQ-X86-0293` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 91hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0294` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 92hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0295` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 93hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0296` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 94hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0297` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 95hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0298` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 96hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0299` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 97hはXCHG accumulator-register形式にデコードされる |
+| `REQ-X86-0300` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 90hはREX.Bなしでaccumulator同士のXCHG形式としてデコードされ、実行は真のNOPになる |
+| `REQ-X86-0301` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 0F 1Fh /0は複合バイトNOPにデコードされる |
+| `REQ-X86-0302` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | D7hはXLAT/XLATBにデコードされる |
 
 
 ## encoding 分母
@@ -364,6 +433,61 @@
 | `{"opcode":"69","space":"one-byte"}` | requirementized | conditional | `REQ-X86-0231` |
 | `{"opcode":"98","space":"one-byte"}` | requirementized | present | `REQ-X86-0232` |
 | `{"opcode":"99","space":"one-byte"}` | requirementized | present | `REQ-X86-0233` |
+| `{"opcode":"70","space":"one-byte"}` | requirementized | — | `REQ-X86-0248` |
+| `{"opcode":"71","space":"one-byte"}` | requirementized | — | `REQ-X86-0249` |
+| `{"opcode":"72","space":"one-byte"}` | requirementized | — | `REQ-X86-0250` |
+| `{"opcode":"73","space":"one-byte"}` | requirementized | — | `REQ-X86-0251` |
+| `{"opcode":"74","space":"one-byte"}` | requirementized | — | `REQ-X86-0252` |
+| `{"opcode":"75","space":"one-byte"}` | requirementized | — | `REQ-X86-0253` |
+| `{"opcode":"76","space":"one-byte"}` | requirementized | — | `REQ-X86-0254` |
+| `{"opcode":"77","space":"one-byte"}` | requirementized | — | `REQ-X86-0255` |
+| `{"opcode":"78","space":"one-byte"}` | requirementized | — | `REQ-X86-0256` |
+| `{"opcode":"79","space":"one-byte"}` | requirementized | — | `REQ-X86-0257` |
+| `{"opcode":"7a","space":"one-byte"}` | requirementized | — | `REQ-X86-0258` |
+| `{"opcode":"7b","space":"one-byte"}` | requirementized | — | `REQ-X86-0259` |
+| `{"opcode":"7c","space":"one-byte"}` | requirementized | — | `REQ-X86-0260` |
+| `{"opcode":"7d","space":"one-byte"}` | requirementized | — | `REQ-X86-0261` |
+| `{"opcode":"7e","space":"one-byte"}` | requirementized | — | `REQ-X86-0262` |
+| `{"opcode":"7f","space":"one-byte"}` | requirementized | — | `REQ-X86-0263` |
+| `{"opcode":"80","space":"0f"}` | requirementized | — | `REQ-X86-0264` |
+| `{"opcode":"81","space":"0f"}` | requirementized | — | `REQ-X86-0265` |
+| `{"opcode":"82","space":"0f"}` | requirementized | — | `REQ-X86-0266` |
+| `{"opcode":"83","space":"0f"}` | requirementized | — | `REQ-X86-0267` |
+| `{"opcode":"84","space":"0f"}` | requirementized | — | `REQ-X86-0268` |
+| `{"opcode":"85","space":"0f"}` | requirementized | — | `REQ-X86-0269` |
+| `{"opcode":"86","space":"0f"}` | requirementized | — | `REQ-X86-0270` |
+| `{"opcode":"87","space":"0f"}` | requirementized | — | `REQ-X86-0271` |
+| `{"opcode":"88","space":"0f"}` | requirementized | — | `REQ-X86-0272` |
+| `{"opcode":"89","space":"0f"}` | requirementized | — | `REQ-X86-0273` |
+| `{"opcode":"8a","space":"0f"}` | requirementized | — | `REQ-X86-0274` |
+| `{"opcode":"8b","space":"0f"}` | requirementized | — | `REQ-X86-0275` |
+| `{"opcode":"8c","space":"0f"}` | requirementized | — | `REQ-X86-0276` |
+| `{"opcode":"8d","space":"0f"}` | requirementized | — | `REQ-X86-0277` |
+| `{"opcode":"8e","space":"0f"}` | requirementized | — | `REQ-X86-0278` |
+| `{"opcode":"8f","space":"0f"}` | requirementized | — | `REQ-X86-0279` |
+| `{"opcode":"eb","space":"one-byte"}` | requirementized | — | `REQ-X86-0280` |
+| `{"opcode":"e9","space":"one-byte"}` | requirementized | — | `REQ-X86-0281` |
+| `{"group":4,"opcode":"ff","space":"one-byte"}` | requirementized | — | `REQ-X86-0282` |
+| `{"opcode":"e8","space":"one-byte"}` | requirementized | — | `REQ-X86-0283` |
+| `{"group":2,"opcode":"ff","space":"one-byte"}` | requirementized | — | `REQ-X86-0284` |
+| `{"opcode":"c2","space":"one-byte"}` | requirementized | — | `REQ-X86-0285` |
+| `{"opcode":"c3","space":"one-byte"}` | requirementized | — | `REQ-X86-0286` |
+| `{"opcode":"e0","space":"one-byte"}` | requirementized | — | `REQ-X86-0287` |
+| `{"opcode":"e1","space":"one-byte"}` | requirementized | — | `REQ-X86-0288` |
+| `{"opcode":"e2","space":"one-byte"}` | requirementized | — | `REQ-X86-0289` |
+| `{"opcode":"e3","space":"one-byte"}` | requirementized | — | `REQ-X86-0290` |
+| `{"opcode":"86","space":"one-byte"}` | requirementized | — | `REQ-X86-0291` |
+| `{"opcode":"87","space":"one-byte"}` | requirementized | — | `REQ-X86-0292` |
+| `{"opcode":"91","space":"one-byte"}` | requirementized | — | `REQ-X86-0293` |
+| `{"opcode":"92","space":"one-byte"}` | requirementized | — | `REQ-X86-0294` |
+| `{"opcode":"93","space":"one-byte"}` | requirementized | — | `REQ-X86-0295` |
+| `{"opcode":"94","space":"one-byte"}` | requirementized | — | `REQ-X86-0296` |
+| `{"opcode":"95","space":"one-byte"}` | requirementized | — | `REQ-X86-0297` |
+| `{"opcode":"96","space":"one-byte"}` | requirementized | — | `REQ-X86-0298` |
+| `{"opcode":"97","space":"one-byte"}` | requirementized | — | `REQ-X86-0299` |
+| `{"opcode":"90","space":"one-byte"}` | requirementized | — | `REQ-X86-0300` |
+| `{"group":0,"opcode":"1f","space":"0f"}` | requirementized | — | `REQ-X86-0301` |
+| `{"opcode":"d7","space":"one-byte"}` | requirementized | — | `REQ-X86-0302` |
 
 
 `decode` は x86map の実装側センサスからの転写で、命令意味論の実装状態ではない。
@@ -577,6 +701,61 @@
 | `REQ-X86-0134` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:439` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0135` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:440` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0136` | `decode_group3_forms` | `guests/x86/src/decode_alu_tests.rs:441` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0248` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:15` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0249` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:16` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0250` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0251` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0252` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0253` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:20` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0254` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:21` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0255` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:22` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0256` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:23` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0257` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:24` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0258` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:25` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0259` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:26` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0260` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:27` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0261` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:28` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0262` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:29` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0263` | `decode_jcc_rel8_forms` | `guests/x86/src/decode_control_tests.rs:30` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0264` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:60` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0265` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:61` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0266` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:62` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0267` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:63` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0268` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:64` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0269` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:65` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0270` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:66` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0271` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:67` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0272` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:68` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0273` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:69` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0274` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:70` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0275` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:71` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0276` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:72` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0277` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:73` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0278` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:74` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0279` | `decode_jcc_rel32_forms` | `guests/x86/src/decode_control_tests.rs:75` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0280` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:105` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0281` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:106` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0282` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:107` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0283` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:108` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0284` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:109` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0285` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:110` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0286` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:111` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0287` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:112` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0288` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:113` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0289` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:114` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0290` | `decode_control_flow_fixed_forms` | `guests/x86/src/decode_control_tests.rs:115` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0291` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:146` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0292` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:147` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0293` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:148` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0294` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:149` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0295` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:150` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0296` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:151` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0297` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:152` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0298` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:153` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0299` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:154` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0300` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:155` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0301` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:156` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0302` | `decode_xchg_nop_xlat_forms` | `guests/x86/src/decode_control_tests.rs:157` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0221` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0222` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0223` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
@@ -654,13 +833,35 @@
 | `REQ-X86-0139` | `shl_rm32_cl_basic` | `guests/x86/tests/bare_x86min/shift_bit.rs:335` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0138` | `shld_count_mask_32_and_64` | `guests/x86/tests/bare_x86min/shift_bit.rs:474` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32,64 |
 | `REQ-X86-0146` | `shld_count_mask_32_and_64` | `guests/x86/tests/bare_x86min/shift_bit.rs:475` | in=point out=partial obs=direct oracle=spec | modes:64;widths:32,64 |
-| `REQ-X86-0144` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1272` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0154` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1273` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0145` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1294` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0155` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1295` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0151` | `run_sar_rm32_by1_flags` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1316` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0156` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1340` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
-| `REQ-X86-0157` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1341` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0241` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:729` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0245` | `run_xchg_r8_swaps_bytes` | `guests/x86/tests/bare_x86run/bit_atomic.rs:730` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0144` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1274` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0154` | `run_rcl_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1275` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0145` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1296` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0155` | `run_rcr_rm32_by1_through_cf` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1297` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0151` | `run_sar_rm32_by1_flags` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1318` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0156` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1342` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0157` | `run_shxd_one_bit_flags_sign_change` | `guests/x86/tests/bare_x86run/bit_atomic.rs:1343` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
+| `REQ-X86-0234` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:61` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:62` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0247` | `run_signed_branch` | `guests/x86/tests/bare_x86run/control_flow.rs:63` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0243` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:238` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0245` | `run_nopl_mem8` | `guests/x86/tests/bare_x86run/control_flow.rs:239` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0236` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:464` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:465` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0247` | `run_call_r_sibabs` | `guests/x86/tests/bare_x86run/control_flow.rs:466` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0235` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:497` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:498` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0247` | `run_jmp_r_sib` | `guests/x86/tests/bare_x86run/control_flow.rs:499` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0238` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1088` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0239` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1089` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0240` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1090` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0246` | `run_loop_and_jcxz` | `guests/x86/tests/bare_x86run/control_flow.rs:1091` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0236` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1165` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0237` | `run_call_rel_and_ret_iw64` | `guests/x86/tests/bare_x86run/control_flow.rs:1166` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0241` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1203` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0242` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1204` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0243` | `run_nop90_and_xchg_accumulator_rexb` | `guests/x86/tests/bare_x86run/control_flow.rs:1205` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0001` | `run_add_and_exit` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:11` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0002` | `run_sub_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:38` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0001` | `run_add_r_sibd` | `guests/x86/tests/bare_x86run/integer_add_sub.rs:65` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:64 |
@@ -999,6 +1200,9 @@
 | `REQ-X86-0089` | `run_xor_rm_imm8_sibd_rsp` | `guests/x86/tests/bare_x86run/integer_xor.rs:502` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:64 |
 | `REQ-X86-0095` | `run_xor_rm_imm8_sibd_rsp` | `guests/x86/tests/bare_x86run/integer_xor.rs:503` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:64 |
 | `REQ-X86-0130` | `run_xor_rm_imm8_sibd_rsp` | `guests/x86/tests/bare_x86run/integer_xor.rs:504` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0244` | `run_xlat` | `guests/x86/tests/bare_x86run/string_stack.rs:379` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0245` | `run_xlat` | `guests/x86/tests/bare_x86run/string_stack.rs:380` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0246` | `run_xlat` | `guests/x86/tests/bare_x86run/string_stack.rs:381` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0080` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:90` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0074` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:91` | in=point out=partial obs=indirect oracle=spec | modes:64 |
 | `REQ-X86-0086` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:92` | in=point out=full obs=direct oracle=spec | modes:64 |

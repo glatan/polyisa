@@ -58,6 +58,9 @@ fn run_lea_and_logic_branch() {
     assert_eq!(out, Outcome::Exit(0x10));
 }
 
+// Covers: REQ-X86-0234 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0240 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0247 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_signed_branch() {
     // CMP+JL を run 経由で回す。-5 < 0 で taken、exit(7)。
@@ -232,6 +235,8 @@ fn run_cmovne_r64_sibd() {
     assert_eq!(out, Outcome::Exit(0x78));
 }
 
+// Covers: REQ-X86-0243 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0245 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_nopl_mem8() {
     // run 経由で 0F 1F 40 00 (NOPL [rax]) を回す。
@@ -456,6 +461,9 @@ fn run_nopl_mem32() {
     assert_eq!(out, Outcome::Exit(0));
 }
 
+// Covers: REQ-X86-0236 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0240 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0247 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_call_r_sibabs() {
     // 42 FF 14 E5 00 20 00 00: callq *0x2000(,%r12,8)。true 0x403f86 と同形。
@@ -486,6 +494,9 @@ fn run_call_r_sibabs() {
     assert_eq!(out, Outcome::Exit(0));
 }
 
+// Covers: REQ-X86-0235 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0240 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0247 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_jmp_r_sib() {
     // run 経由で FF 24 CA (JMP [RDX+RCX*8]) を回す。seq の停止点 0x40c83b に対応。
@@ -1074,6 +1085,10 @@ fn run_cmovl_r32_sib_rsp() {
     assert_eq!(run(0x800), 0x99);
 }
 
+// Covers: REQ-X86-0238 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0239 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0240 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0246 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_loop_and_jcxz() {
     // mov ecx,2; loop $ (E2 FE); jcxz +1; int3; mov ebx,7; exit(ebx)。
@@ -1145,4 +1160,69 @@ fn run_jrcxz64() {
     let mut sys = X64Exit;
     let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 100, true);
     assert_eq!(out, Outcome::Exit(42));
+}
+
+// Covers: REQ-X86-0236 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0237 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_call_rel_and_ret_iw64() {
+    // call +9 が 0x100a の関数へ進み、ret 8 で戻る。戻り値 push と imm16 調整を見る。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(4), 0x2100);
+    let prog: &[u8] = &[
+        0xE8, 0x12, 0x00, 0x00, 0x00, // call +18 -> 0x1017
+        0x0F, 0x0B, 0x0F, 0x0B, 0x0F, 0x0B, 0x0F, 0x0B, // 戻り系列との隙間
+        0x0F, 0x0B, 0x0F, 0x0B, 0x0F, 0x0B, 0x0F, 0x0B, 0x0F, 0x0B, // 0x1015
+        0x48, 0xC7, 0xC7, 0x2A, 0x00, 0x00, 0x00, // mov rdi,42
+        0xC2, 0x08, 0x00, // ret 8
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    // 関数から戻った先が壊れているので、戻りアドレスを exit 系列へ向ける。
+    env.backend
+        .mem
+        .write(
+            VirtAddr(0x1005),
+            &[
+                0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, // mov rax,60
+                0x0F, 0x05,
+            ],
+        )
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 100, true);
+    assert_eq!(out, Outcome::Exit(42));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0x2100 + 8
+    );
+}
+
+// Covers: REQ-X86-0241 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0242 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0243 in=point out=full obs=direct oracle=spec ctx=modes:64
+#[test]
+fn run_nop90_and_xchg_accumulator_rexb() {
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0x11);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(8), 0x22);
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x90, 0x49, 0x90])
+        .unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 2, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(0)),
+        0x22
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(8)),
+        0x11
+    );
 }

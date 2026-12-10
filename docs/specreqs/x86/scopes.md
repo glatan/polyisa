@@ -311,6 +311,27 @@ silent の記録を持つ要件は 1 件ある。REQ-X86-0220（#DE 時に商・
 - AMD IMUL 項は CF/OF=Mod・SF/ZF/AF/PF=U を rFLAGS 表で示す（print 187、画像確認）。MUL も同じ配置（print 264、画像確認）。DIV/IDIV は 6 フラグすべて U（print 181、画像確認）。
 - Intel の IMUL operation 擬似コードでは CF/OF の判定が SignExtend(切り詰め結果) と全幅積の比較であり、一項形では「上位半分の有意ビット」と同じ条件になることを確認した。二項/三項形は切り詰めで失われる値の有無になる。
 
+
+## scope:m1-control-flow
+
+- 宣言: x86-64 ユーザーモードの near 制御転送（JMP rel8/rel32・Jcc rel8/rel32・CALL rel32/r/m64・RET/RET imm16）、LOOP/LOOPE/LOOPNE・JrCXZ、および XCHG/NOP/XLAT。対象は Jcc 32 形式、JMP 3、CALL 2、RET 2、LOOP/JrCXZ 4、XCHG 9（86/87/91-97）、90、0F 1F /0、D7 の計 55 形式。far JMP/CALL/RET（9A/EA/CB/CA/FF /3/FF /5）、IRET、INT/INTO、LOCK、メモリ/スタック例外、特権遷移、タイミングは対象外。抽出日は 2026-12-09。
+
+- 資料: Intel `.refs/x86/sdm-combined-093.pdf`（v093、SHA-256 `a4a62e6a7ba11a76c7753a195b825087306812aac39b930973f9168ee599f321`）と AMD `.refs/x86/apm_v3_r339.pdf`（Vol.3 Rev 3.39、SHA-256 `b598514b19f204d973040d9867a7ffc48c949009a8b3dc86b20c9188e721ee45`）。AMD Vol.2 は使わない。確認箇所は Intel Jcc 3-499〜3-503、JMP 3-504〜3-512、CALL 3-121〜3-127、RET 4-569〜4-580、LOOP 3-570/571、XCHG 6-32/33、NOP 4-160、XLAT 6-38、Tables A-2/A-3/A-6。AMD は Jcc 203-205、JMP 208、CALL 136-138、RET 311/312、LOOP 227/228、JrCXZ 207、XCHG 370/371、NOP 272、XLAT 372、Tables A-1/A-3/A-4/A-6/B-1/B-5/B-6。opcode/group 表と AMD rFLAGS 表はページ画像でも確認した。AMD/Intel とも one-byte・secondary map は low nibble で頁が分かれるため、70-7F と 0F 80-87/88-8F の loc を分けた。
+
+- 判断: FF group では /2・/4 だけを near CALL/JMP とし、/3・/5 は far として分母に入れない。direct far 9A/EA と INTO は 64 ビットモード invalid だが本スコープ外なので encoding 行を作らない。Jcc rel16 は 64 ビットモードで not supported。66h なしを前提に、near branch は REX.W なしで 64 ビット動作を既定とし、FF /2・/4 の r/m 幅に REX.W は不要とした。REX.B/R/X の拡張は独立。66h 付きは別スライズで扱う。
+
+- 67h: 既存台帳に一般要件がなかったため、64 ビットモードで address size を 32 にする直交要件を追加した。LOOP/JrCXZ のカウンタと XLAT/string の暗黙ポインタも 32 ビット幅になり、スタックアクセスは 64 ビットのままであることを Intel Vol.1/2A と AMD 1.2.3 で確認した。
+
+- XCHG/NOP: 90 は REX.B なしでは accumulator 同士の XCHG encoding だが、AMD B.6 と Intel NOP 項に従い実行は真の NOP とした。REX.B 付き 90 は r8 との XCHG に使える。デコード分母では 90 を 1 行だけ数え、91-97 を accumulator-register XCHG、0F 1F /0 を multibyte NOP とした。2 バイト ModRM 形 XCHG には 90 の NOP 特例を適用しない。
+
+- チェックリスト: LOCK・例外・CPUID/feature-gate・特権遷移・タイミングは対象外。これらの形式は 64 ビットモードでゲートなし。セグメントオーバーライドは XLAT の既定 DS へ適用されるが、FS/GS 等の選択そのものは既存の直交領域に委ねる。
+
+- silent/食い違い: 本スコープで観測可能な AMD/Intel の食い違いは見つからなかった。Intel は LOOP が REX.W を無視すると述べ、AMD Table B-1 は count register を address-sized とする。これは REX.W がカウンタ幅を 64 にする手段ではなく address size が選ぶという両立する記述と判断した。branch/call/ret の flags 欄は各項で None を確認した。
+
+- 監査: 55 形式は x86map に decode 経路があり、implementation status は既定 map decode/dispatch で判定した。legacy 経路は診断 fallback とし status に使わない。0F 1F /0 はメモリを読まず、XCHG/NOP/XLAT は flags を変えない。relative control transfer の PC 内部表現が 32 ビットへ切り詰められる実装上の近似は、現行 harness が低位アドレスで動く範囲では露出しないが、高位 canonical アドレスの検証は後続課題とする。
+
+- レビュー: operation/prefix/flag の 14 件（REQ-X86-0234〜0247）を両社本文で確認した。decode-form 55 件を opcode/group 表で照合し、Jcc 70-7F・0F 80-8F、FF group、XCHG 90-97、0F 1F、D7 の掲載位置を画像確認した。重点確認は Jcc 条件式、LOOP の decrement-first と counter 幅、JrCXZ が decrement しないこと、RET imm16 のスタック加算、90/REX.B、XLAT が AL のみ更新すること。
+
 ### 既存スコープの保守記録（2026-12-09）
 
 - scope:m1-alu-logic の REQ-X86-0094/0095 は、レビュー指摘どおり given の「AND 結果 r」をそれぞれ「OR 結果 r」「XOR 結果 r」に修正した。then 句と出典は変わらない。

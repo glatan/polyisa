@@ -376,6 +376,9 @@ fn run_pusha_popa() {
     assert_eq!(env.backend.get(Gpr(4).state()), 0x2000);
 }
 
+// Covers: REQ-X86-0244 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0245 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0246 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_xlat() {
     // al=[ebx+al]。テーブルを 0x3000 に置く。

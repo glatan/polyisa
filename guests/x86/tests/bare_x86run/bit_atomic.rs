@@ -726,6 +726,8 @@ fn run_bt_r64_rm_rexw() {
     );
 }
 
+// Covers: REQ-X86-0241 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0245 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_xchg_r8_swaps_bytes() {
     // 86 E9 = xchg %ch, %cl。86 D8 = xchg %bl, %al。フラグは残す。base64 0x4bd97a。
