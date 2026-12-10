@@ -1115,12 +1115,8 @@ fn sptr<B: Backend>(b: &mut B, g: Gpr, asize: u8) -> B::V<W64> {
 
 fn sptr_put<B: Backend>(b: &mut B, g: Gpr, asize: u8, v: B::V<W64>) {
     let m = asize_mask(asize);
-    let cur = sem::read64(b, g);
-    let nm = b.konst::<W64>(!m);
-    let hi = b.and::<W64>(cur, nm);
     let mm = b.konst::<W64>(m);
-    let lo = b.and::<W64>(v, mm);
-    let nv = b.or::<W64>(hi, lo);
+    let nv = b.and::<W64>(v, mm);
     sem::write64(b, g, nv);
 }
 
@@ -1149,10 +1145,7 @@ fn rep_dec<B: Backend>(b: &mut B, d: &MapDec) {
     let c0m = b.and::<W64>(c0, mm);
     let one = b.konst::<W64>(1);
     let dec = b.sub::<W64>(c0m, one);
-    let c1 = b.and::<W64>(dec, mm);
-    let nm = b.konst::<W64>(!m);
-    let hi = b.and::<W64>(c0, nm);
-    let nv = b.or::<W64>(hi, c1);
+    let nv = b.and::<W64>(dec, mm);
     sem::write64(b, Gpr(1), nv);
 }
 

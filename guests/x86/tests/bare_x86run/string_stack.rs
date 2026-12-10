@@ -80,6 +80,7 @@ fn run_rep_movsb() {
     assert_eq!(back, [7, 8, 9]);
 }
 
+// Covers: REQ-X86-0375 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_rep_stosb_zero_count() {
     // run 経由で F3 AA (REP STOSB) を RCX=0 で回す。od 0x5ad076 対応。
@@ -402,6 +403,11 @@ fn run_xlat() {
     assert_eq!(out, Outcome::Exit(7));
 }
 
+// Covers: REQ-X86-0363 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0368 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0369 in=point out=partial obs=indirect oracle=spec ctx=modes:64
+// Covers: REQ-X86-0372 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0376 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_rep_movsb64() {
     // F3 A4 = rep movsb。rcx 回だけ [rsi]→[rdi]。
@@ -440,6 +446,9 @@ fn run_rep_movsb64() {
     );
 }
 
+// Covers: REQ-X86-0364 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0368 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0372 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_rep_stosb64() {
     // F3 AA = rep stosb。al を [rdi] に rcx 回。
@@ -464,6 +473,10 @@ fn run_rep_stosb64() {
     assert_eq!(got, [0x5A; 4]);
 }
 
+// Covers: REQ-X86-0366 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0370 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0373 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0376 in=point out=partial obs=indirect oracle=spec ctx=modes:64
 #[test]
 fn run_repe_cmpsb() {
     // F3 A6 = repe cmpsb。等しい間続ける。src="abcx", dst="abcz"。
@@ -495,6 +508,9 @@ fn run_repe_cmpsb() {
     );
 }
 
+// Covers: REQ-X86-0367 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0371 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0374 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_repne_scasb() {
     // F2 AE = repne scasb。al と違う間続ける。al='x'、buf="aaxb"。
@@ -520,6 +536,9 @@ fn run_repne_scasb() {
     );
 }
 
+// Covers: REQ-X86-0363 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0365 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0368 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
 #[test]
 fn run_movs_lods_scas_single() {
     // 単発 movsb + lodsb。rsi=0x3000('Q'), rdi=0x3100。
@@ -551,6 +570,120 @@ fn run_movs_lods_scas_single() {
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(6)),
         0x3002
+    );
+}
+
+// Covers: REQ-X86-0360 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0361 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0372 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+#[test]
+fn run_rep_movsb_a32_zero_extends_pointers_and_count() {
+    // 67 F3 A4 = a32 rep movsb。ECX/ESI/EDI を使い、更新は上位32ビットを0にする。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 4, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x3000), 1, Perms::RW).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x67u8, 0xF3, 0xA4])
+        .unwrap();
+    env.backend.mem.write(VirtAddr(0x3000), &[9u8, 8]).unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(6), 0x5555_0000_0000_3000);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(7), 0x6666_0000_0000_3100);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(1), 0x7777_0000_0000_0002);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 2, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1003 });
+    assert_eq!(polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(1)), 0);
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(6)),
+        0x3002
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(7)),
+        0x3102
+    );
+}
+
+// Covers: REQ-X86-0358 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0364 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+// Covers: REQ-X86-0368 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:64
+#[test]
+fn run_stosq_rexw() {
+    // 48 AB = stosq。RAX の 8 バイトを書き RDI を 8 進める。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 4, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x3000), 1, Perms::RW).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x1000), &[0x48u8, 0xAB])
+        .unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), 0x1122_3344_5566_7788);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(7), 0x3100);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(read_q(&mut env, 0x3100), 0x1122_3344_5566_7788);
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(7)),
+        0x3108
+    );
+}
+
+// Covers: REQ-X86-0365 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:32
+#[test]
+fn run_lodsd_zero_extends_rax() {
+    // AD = lodsd。32ビット書き込みは RAX 上位32ビットを0にする。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 4, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x3000), 1, Perms::RW).unwrap();
+    env.backend.mem.write(VirtAddr(0x1000), &[0xADu8]).unwrap();
+    env.backend
+        .mem
+        .write(VirtAddr(0x3000), &0x8899_aabcu32.to_le_bytes())
+        .unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(0), u64::MAX);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(6), 0x3000);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(0)),
+        0x8899_aabc
+    );
+}
+
+// Covers: REQ-X86-0366 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0368 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+// Covers: REQ-X86-0370 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:8
+#[test]
+fn run_cmpsb_direction_and_df_down() {
+    // A6 = cmpsb。rSI側 - rDI側なので 1-2 は CF=1/ZF=0。DF=1 では両ポインタが戻る。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 4, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x3000), 1, Perms::RW).unwrap();
+    env.backend.mem.write(VirtAddr(0x1000), &[0xA6u8]).unwrap();
+    env.backend.mem.write(VirtAddr(0x3000), &[1u8]).unwrap();
+    env.backend.mem.write(VirtAddr(0x3100), &[2u8]).unwrap();
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(6), 0x3000);
+    polyisa_guest_x86::sem::write64(&mut env.backend, Gpr(7), 0x3100);
+    env.backend.set(polyisa_guest_x86::sem::eflags_ref(), 0x402);
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
+    let f = env.backend.get(polyisa_guest_x86::sem::eflags_ref());
+    assert_eq!(f & 1, 1);
+    assert_eq!(f & 0x40, 0);
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(6)),
+        0x2fff
+    );
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(7)),
+        0x30ff
     );
 }
 

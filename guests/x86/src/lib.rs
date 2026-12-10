@@ -45,4 +45,6 @@ mod decode_simd_tests;
 #[cfg(test)]
 mod decode_spot_tests;
 #[cfg(test)]
+mod decode_string_tests;
+#[cfg(test)]
 mod model_tests;
