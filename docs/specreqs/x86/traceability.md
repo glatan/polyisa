@@ -8,11 +8,11 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 422 |
+| requirements | 425 |
 | implementation | 421 |
 | encodings | 261 |
 | suite-map cases | 130 |
-| Covers 注記 | 755 |
+| Covers 注記 | 756 |
 | #[ignore] で除外 | 0 |
 
 
@@ -395,7 +395,7 @@
 | `REQ-X86-0399` | active | exception | mandatory | in | missing | test 0 / encoding 0 / suite 0 | CPL3でIOPL不足のCLI/STIはvirtual interrupt代替がなければ#GP |
 | `REQ-X86-0400` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLC/STC/CMCは非対象の制御・特権フラグを変えない |
 | `REQ-X86-0401` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | CLD/STDは非対象の制御・特権フラグを変えない |
-| `REQ-X86-0402` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOVSXD Gv,Ed にデコードされる |
+| `REQ-X86-0402` | superseded | decode-form | mandatory | — | — | test 0 / encoding 0 / suite 0 | MOVSXD Gv,Ed にデコードされる |
 | `REQ-X86-0403` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOV Eb,Gb にデコードされる |
 | `REQ-X86-0404` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOV Ev,Gv にデコードされる |
 | `REQ-X86-0405` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOV Gb,Eb にデコードされる |
@@ -431,17 +431,20 @@
 | `REQ-X86-0435` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REX.W+B8+rdはimm64をr64へ転送する |
 | `REQ-X86-0436` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | B8+rdの即値幅はoperand-size選択に従う |
 | `REQ-X86-0437` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REX.W+C7 /0はimm32を64ビットへ符号拡張する |
-| `REQ-X86-0438` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | A0-A3のmoffsはaddress-size幅である |
+| `REQ-X86-0438` | superseded | prefix-mode | mandatory | — | — | test 0 / encoding 0 / suite 0 | A0-A3のmoffsはaddress-size幅である |
 | `REQ-X86-0439` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | MOV moffs形は累算器と絶対オフセット間で転送する |
 | `REQ-X86-0440` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | MOVZXはソースをゼロ拡張する |
 | `REQ-X86-0441` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | MOVSXはソースを符号拡張する |
 | `REQ-X86-0442` | active | prefix-mode | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | MOVZX/MOVSXの宛先幅はoperand-sizeに従う |
 | `REQ-X86-0443` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REX.W+63はdwordをqwordへ符号拡張する |
-| `REQ-X86-0444` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REX.Wなしの63は64ビットへの符号拡張をしない |
+| `REQ-X86-0444` | superseded | operation | mandatory | — | — | test 0 / encoding 0 / suite 0 | REX.Wなしの63は64ビットへの符号拡張をしない |
 | `REQ-X86-0445` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LEAは実効アドレスを置きメモリを読まない |
 | `REQ-X86-0446` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LEAの幅はaddress sizeとoperand sizeで合成される |
 | `REQ-X86-0447` | active | exception | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | LEAのレジスタ直接形は#UDである |
 | `REQ-X86-0448` | active | flag | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 対象MOV/MOVZX/MOVSX/MOVSXD/LEAはrFLAGSを変更しない |
+| `REQ-X86-0449` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | MOVSXD Gv,Ez にデコードされる |
+| `REQ-X86-0450` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | A0-A3のmoffsはaddress-size幅である |
+| `REQ-X86-0451` | active | operation | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | REX.Wなしの63は64ビットへの符号拡張をしない |
 
 
 ## encoding 分母
@@ -677,7 +680,7 @@
 | `{"opcode":"fd","space":"one-byte"}` | requirementized | present | `REQ-X86-0385` |
 | `{"opcode":"fa","space":"one-byte"}` | requirementized | present | `REQ-X86-0395` |
 | `{"opcode":"fb","space":"one-byte"}` | requirementized | present | `REQ-X86-0396` |
-| `{"opcode":"63","space":"one-byte"}` | requirementized | conditional | `REQ-X86-0402` |
+| `{"opcode":"63","space":"one-byte"}` | requirementized | conditional | `REQ-X86-0449` |
 | `{"opcode":"88","space":"one-byte"}` | requirementized | present | `REQ-X86-0403` |
 | `{"opcode":"89","space":"one-byte"}` | requirementized | present | `REQ-X86-0404` |
 | `{"opcode":"8a","space":"one-byte"}` | requirementized | present | `REQ-X86-0405` |
@@ -1021,7 +1024,7 @@
 | `REQ-X86-0409` | `decode_mov_moffs_forms` | `guests/x86/src/decode_mov_tests.rs:45` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0410` | `decode_mov_moffs_forms` | `guests/x86/src/decode_mov_tests.rs:46` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0411` | `decode_mov_moffs_forms` | `guests/x86/src/decode_mov_tests.rs:47` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0438` | `decode_mov_moffs_forms` | `guests/x86/src/decode_mov_tests.rs:48` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0450` | `decode_mov_moffs_forms` | `guests/x86/src/decode_mov_tests.rs:48` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0412` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:73` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0413` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:74` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0414` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:75` | in=point out=full obs=direct oracle=spec | modes:64 |
@@ -1039,14 +1042,14 @@
 | `REQ-X86-0426` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:87` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0427` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:88` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0436` | `decode_mov_opreg_immediate_forms` | `guests/x86/src/decode_mov_tests.rs:89` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0402` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:112` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0449` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:112` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0430` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:113` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0431` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:114` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0432` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:115` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0433` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:116` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0442` | `decode_extension_forms` | `guests/x86/src/decode_mov_tests.rs:117` | in=point out=partial obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0407` | `decode_lea_memory_only` | `guests/x86/src/decode_mov_tests.rs:141` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0447` | `decode_lea_memory_only` | `guests/x86/src/decode_mov_tests.rs:142` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0407` | `decode_lea_memory_only` | `guests/x86/src/decode_mov_tests.rs:146` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0447` | `decode_lea_memory_only` | `guests/x86/src/decode_mov_tests.rs:147` | in=point out=partial obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0221` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:17` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0222` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:18` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0223` | `decode_group3_f6_muldiv_forms` | `guests/x86/src/decode_muldiv_tests.rs:19` | in=point out=full obs=direct oracle=spec | modes:64 |
@@ -1368,11 +1371,12 @@
 | `REQ-X86-0441` | `run_mov_extension_kernels` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1823` | in=point out=partial obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0442` | `run_mov_extension_kernels` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1824` | in=point out=partial obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0443` | `run_mov_extension_kernels` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1825` | in=point out=full obs=direct oracle=spec | modes:64;widths:64 |
-| `REQ-X86-0444` | `run_mov_extension_kernels` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1826` | in=point out=partial obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0445` | `run_lea_address_size32_zero_extension` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1866` | in=point out=partial obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0446` | `run_lea_address_size32_zero_extension` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1867` | in=point out=full obs=direct oracle=spec | modes:64;widths:64 |
-| `REQ-X86-0448` | `run_mov_extension_lea_flags_unchanged` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1899` | in=point out=partial obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0447` | `run_lea_register_direct_is_invalid` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1927` | in=point out=partial obs=indirect oracle=spec | modes:64 |
+| `REQ-X86-0451` | `run_mov_extension_kernels` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1826` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0451` | `run_movsxd_o16_memory_source_reads_word` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1866` | in=point out=partial obs=direct oracle=spec | modes:64;widths:16 |
+| `REQ-X86-0445` | `run_lea_address_size32_zero_extension` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1902` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0446` | `run_lea_address_size32_zero_extension` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1903` | in=point out=full obs=direct oracle=spec | modes:64;widths:64 |
+| `REQ-X86-0448` | `run_mov_extension_lea_flags_unchanged` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1935` | in=point out=partial obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0447` | `run_lea_register_direct_is_invalid` | `guests/x86/tests/bare_x86run/integer_mov_ea.rs:1963` | in=point out=partial obs=indirect oracle=spec | modes:64 |
 | `REQ-X86-0208` | `run_div_exit_quotient` | `guests/x86/tests/bare_x86run/integer_mul_div_ext.rs:11` | in=point out=partial obs=indirect oracle=spec | modes:64;widths:32 |
 | `REQ-X86-0205` | `run_imul_rm64` | `guests/x86/tests/bare_x86run/integer_mul_div_ext.rs:41` | in=point out=partial obs=direct oracle=spec | modes:64;widths:64 |
 | `REQ-X86-0207` | `run_imul_r64_imm_sib` | `guests/x86/tests/bare_x86run/integer_mul_div_ext.rs:76` | in=point out=partial obs=direct oracle=spec | modes:64;widths:64 |

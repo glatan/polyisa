@@ -346,8 +346,10 @@ pub fn build_maps(m: &mut Model) {
     primary.push(MapItem::Insn(
         0x63,
         mi(
-            "movsxd_gv_ed",
-            &[Reg(V), Ea(D32)],
+            // ソースは Ez（operand-size 従属の 16/32）で、REX.W でも
+            // dword のまま、66h の 16 ビット形では word になる。
+            "movsxd_gv_ez",
+            &[Reg(V), Ea(Z)],
             None,
             PfxSel::Any,
             w("m64"),

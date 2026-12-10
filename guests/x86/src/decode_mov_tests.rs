@@ -45,7 +45,7 @@ fn decode_mov_modrm_forms() {
 // Covers: REQ-X86-0409 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0410 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0411 in=point out=full obs=direct oracle=spec ctx=modes:64
-// Covers: REQ-X86-0438 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0450 in=point out=full obs=direct oracle=spec ctx=modes:64
 #[test]
 fn decode_mov_moffs_forms() {
     let bytes = [0xA0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -109,7 +109,7 @@ fn decode_mov_opreg_immediate_forms() {
     assert_eq!(d.imm_bits, 64);
 }
 
-// Covers: REQ-X86-0402 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0449 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0430 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0431 in=point out=full obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0432 in=point out=full obs=direct oracle=spec ctx=modes:64
@@ -118,9 +118,14 @@ fn decode_mov_opreg_immediate_forms() {
 #[test]
 fn decode_extension_forms() {
     let d = dec(&[0x48, 0x63, 0x44, 0x24, 0x08]);
-    assert_eq!(d.insn, Insn::MovsxdGvEd);
+    assert_eq!(d.insn, Insn::MovsxdGvEz);
     assert_eq!(d.len, 5);
     assert!(d.has_sib);
+    // 66h 付きでも同じ命令にデコードされ、operand size は 16 になる。
+    let d = dec(&[0x66, 0x63, 0xC0]);
+    assert_eq!(d.insn, Insn::MovsxdGvEz);
+    assert_eq!(d.len, 3);
+    assert_eq!(d.osize, 16);
     for (op, insn) in [
         (0xB6, Insn::MovzxGvEb),
         (0xB7, Insn::MovzxGvEw),

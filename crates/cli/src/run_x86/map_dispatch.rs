@@ -682,7 +682,10 @@ fn dispatch_map_inner<B: Backend>(
             Insn::MovzxGvEw => sem_ea::movzx(b, w, 16, reg, &ea, d, false),
             Insn::MovsxGvEb => sem_ea::movzx(b, w, 8, reg, &ea, d, true),
             Insn::MovsxGvEw => sem_ea::movzx(b, w, 16, reg, &ea, d, true),
-            Insn::MovsxdGvEd => sem_ea::movzx(b, w, 32, reg, &ea, d, true),
+            // ソース幅は Ez（16 ビット形では word、それ以外は dword）。
+            Insn::MovsxdGvEz => {
+                sem_ea::movzx(b, w, if w == 16 { 16 } else { 32 }, reg, &ea, d, true)
+            }
             Insn::IncEb => sem_ea::incdec(b, true, 8, &ea, d),
             Insn::DecEb => sem_ea::incdec(b, false, 8, &ea, d),
             Insn::IncEv => sem_ea::incdec(b, true, w, &ea, d),

@@ -1823,7 +1823,7 @@ fn run_mov_moffs64_load_store() {
 // Covers: REQ-X86-0441 in=point out=partial obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0442 in=point out=partial obs=direct oracle=spec ctx=modes:64
 // Covers: REQ-X86-0443 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
-// Covers: REQ-X86-0444 in=point out=partial obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0451 in=point out=partial obs=direct oracle=spec ctx=modes:64
 #[test]
 fn run_mov_extension_kernels() {
     let mut env = bare_x86_env();
@@ -1860,6 +1860,42 @@ fn run_mov_extension_kernels() {
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(3)),
         0x8000_0080
+    );
+}
+
+// Covers: REQ-X86-0451 in=point out=partial obs=direct oracle=spec ctx=modes:64;widths:16
+#[test]
+fn run_movsxd_o16_memory_source_reads_word() {
+    // 66h 付き 63 /r は MOVSXD r16,r/m16 で、memory source は word
+    // アクセスになる。マップ済みページ末尾 2 バイトに word を置き、
+    // dword アクセスなら未マップの次ページへ踏み出して fault する
+    // 配置で実行する。結果は下位 16 ビットだけが更新され、符号ビットが
+    // 立っていても上位 48 ビットは変わらない。
+    let mut env = bare_x86_env();
+    let rwx = Perms(Perms::R.0 | Perms::W.0 | Perms::X.0);
+    env.backend.mem.map(VirtAddr(0x1000), 1, rwx).unwrap();
+    env.backend.mem.map(VirtAddr(0x2000), 1, Perms::RW).unwrap();
+    env.backend.set(Gpr(4).state(), 0x2000);
+    // 0x2FFE に word 0x8000（LE）を置く。
+    env.backend
+        .mem
+        .write(VirtAddr(0x2FFE), &[0x00, 0x80])
+        .unwrap();
+    let prog: &[u8] = &[
+        0xBB, 0xFE, 0x2F, 0, 0, // mov ebx,0x2FFE
+        0x48, 0xB9, 0x44, 0x33, 0x22, 0x11, 0xCC, 0xBB, 0xAA, 0x99, // mov rcx,imm64
+        0x66, 0x63, 0x0B, // movsxd cx,word [rbx]
+        0x48, 0xC7, 0xC0, 0x3C, 0, 0, 0, // mov rax,60
+        0x48, 0x31, 0xFF, // xor rdi,rdi
+        0x0F, 0x05,
+    ];
+    env.backend.mem.write(VirtAddr(0x1000), prog).unwrap();
+    let mut sys = X64Exit;
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 20, true);
+    assert_eq!(out, Outcome::Exit(0));
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(1)),
+        0x99AA_BBCC_1122_8000
     );
 }
 
