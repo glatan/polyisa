@@ -370,7 +370,7 @@
 | `REQ-X86-0374` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REPNE/REPNZはCMPS/SCASをカウント未到達かつZF=0の間だけ繰り返す |
 | `REQ-X86-0375` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | REP/REPE/REPNEの初期カウント0では文字列本体を実行しない |
 | `REQ-X86-0376` | active | flag | mandatory | in | implemented | test 2 / encoding 0 / suite 0 | REP/REPE/REPNE接頭辞自体はフラグを変更しない |
-| `REQ-X86-0377` | active | composition | mandatory | out | — | test 0 / encoding 0 / suite 0 | 中断された反復文字列操作は次要素のポインタ・残りカウント・命令先頭への復帰で再開できる状態を残す |
+| `REQ-X86-0377` | active | composition | mandatory | in | partial | test 0 / encoding 0 / suite 0 | 中断された反復文字列操作は次要素のポインタ・残りカウント・命令先頭への復帰で再開できる状態を残す |
 | `REQ-X86-0378` | active | prefix-mode | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | F3はMOVS/STOS/LODSではREP・CMPS/SCASではREPE/REPZ、F2はCMPS/SCASではREPNE/REPNZとして意味を持つ |
 
 
