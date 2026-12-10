@@ -8,7 +8,7 @@
 
 | 対象 | 件数 |
 |---|---|
-| requirements | 320 |
+| requirements | 321 |
 | implementation | 320 |
 | encodings | 210 |
 | suite-map cases | 130 |
@@ -304,7 +304,7 @@
 | `REQ-X86-0308` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | 68 PUSH immediateはoperand幅64でimm32を64ビットへ符号拡張する |
 | `REQ-X86-0309` | active | operation | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | POPはスタック読み出し後にRSPを進める |
 | `REQ-X86-0310` | active | operation | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | POP registerの幅64は全域を書き幅16は下位だけを書く |
-| `REQ-X86-0311` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | POP rSPの最終値は加算後のスタックポインタである |
+| `REQ-X86-0311` | superseded | operation | mandatory | — | — | test 0 / encoding 0 / suite 0 | POP rSPの最終値は加算後のスタックポインタである |
 | `REQ-X86-0312` | active | composition | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | POP r/mのRSP基底EAはRSP加算後に決まる |
 | `REQ-X86-0313` | active | flag | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | PUSH/POP/ENTER/LEAVEはrFLAGSを変更しない |
 | `REQ-X86-0314` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | PUSHFのイメージではVMとRFがクリアされる |
@@ -315,7 +315,7 @@
 | `REQ-X86-0319` | active | operation | mandatory | in | partial | test 1 / encoding 0 / suite 0 | ENTER level0はframe pointerを積みframe先頭をBP系へ写して局所領域を引く |
 | `REQ-X86-0320` | active | operation | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | ENTERの非零nesting levelは外向きframe pointer列を積む |
 | `REQ-X86-0321` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | LEAVEはRSPへRBPを写してからRBPへpopする |
-| `REQ-X86-0322` | active | composition | mandatory | in | implemented | test 0 / encoding 0 / suite 0 | 67h付きPUSH/POP r/mは被演算子EAだけ32ビットでスタックアクセスは64ビットのまま |
+| `REQ-X86-0322` | active | composition | mandatory | in | partial | test 0 / encoding 0 / suite 0 | 67h付きPUSH/POP r/mは被演算子EAだけ32ビットでスタックアクセスは64ビットのまま |
 | `REQ-X86-0323` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 50 PUSH rax |
 | `REQ-X86-0324` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 51 PUSH rcx |
 | `REQ-X86-0325` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 52 PUSH rdx |
@@ -340,6 +340,7 @@
 | `REQ-X86-0344` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | 9D POPF/POPFQ |
 | `REQ-X86-0345` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | C8 ENTER imm16,imm8 |
 | `REQ-X86-0346` | active | decode-form | mandatory | in | implemented | test 1 / encoding 1 / suite 0 | C9 LEAVE |
+| `REQ-X86-0347` | active | operation | mandatory | in | implemented | test 1 / encoding 0 / suite 0 | POP rSPの最終値は積まれていた値である |
 
 
 ## encoding 分母
@@ -1304,14 +1305,14 @@
 | `REQ-X86-0303` | `run_push_66_and_rexw_widths` | `guests/x86/tests/bare_x86run/string_stack.rs:602` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0303` | `run_push_66_and_rexw_widths` | `guests/x86/tests/bare_x86run/string_stack.rs:603` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0305` | `run_push_pop_rsp_ordering` | `guests/x86/tests/bare_x86run/string_stack.rs:623` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0311` | `run_push_pop_rsp_ordering` | `guests/x86/tests/bare_x86run/string_stack.rs:624` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0312` | `run_pop_mem_rsp_base_uses_postincrement_rsp` | `guests/x86/tests/bare_x86run/string_stack.rs:646` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0314` | `run_pushfq_clears_vm_rf_and_keeps_flags` | `guests/x86/tests/bare_x86run/string_stack.rs:661` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0315` | `run_pushfq_clears_vm_rf_and_keeps_flags` | `guests/x86/tests/bare_x86run/string_stack.rs:662` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0316` | `run_popfq_user_mode_flag_boundaries` | `guests/x86/tests/bare_x86run/string_stack.rs:675` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0317` | `run_popfq_user_mode_flag_boundaries` | `guests/x86/tests/bare_x86run/string_stack.rs:676` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0319` | `run_enter_leave_level0_64` | `guests/x86/tests/bare_x86run/string_stack.rs:698` | in=point out=full obs=direct oracle=spec | modes:64 |
-| `REQ-X86-0321` | `run_enter_leave_level0_64` | `guests/x86/tests/bare_x86run/string_stack.rs:699` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0347` | `run_push_pop_rsp_ordering` | `guests/x86/tests/bare_x86run/string_stack.rs:624` | in=point out=full obs=direct oracle=spec | modes:64;widths:64 |
+| `REQ-X86-0312` | `run_pop_mem_rsp_base_uses_postincrement_rsp` | `guests/x86/tests/bare_x86run/string_stack.rs:662` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0314` | `run_pushfq_clears_vm_rf_and_keeps_flags` | `guests/x86/tests/bare_x86run/string_stack.rs:677` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0315` | `run_pushfq_clears_vm_rf_and_keeps_flags` | `guests/x86/tests/bare_x86run/string_stack.rs:678` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0316` | `run_popfq_user_mode_flag_boundaries` | `guests/x86/tests/bare_x86run/string_stack.rs:691` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0317` | `run_popfq_user_mode_flag_boundaries` | `guests/x86/tests/bare_x86run/string_stack.rs:692` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0319` | `run_enter_leave_level0_64` | `guests/x86/tests/bare_x86run/string_stack.rs:714` | in=point out=full obs=direct oracle=spec | modes:64 |
+| `REQ-X86-0321` | `run_enter_leave_level0_64` | `guests/x86/tests/bare_x86run/string_stack.rs:715` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0080` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:90` | in=point out=full obs=direct oracle=spec | modes:64 |
 | `REQ-X86-0074` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:91` | in=point out=partial obs=indirect oracle=spec | modes:64 |
 | `REQ-X86-0086` | `run_fadd_st0_doubles_three` | `guests/x86/tests/bare_x86run/x87_basic_transcendental.rs:92` | in=point out=full obs=direct oracle=spec | modes:64 |

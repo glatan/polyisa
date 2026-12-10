@@ -892,11 +892,10 @@ fn dispatch_map_inner<B: Backend>(
             Insn::PopRv => {
                 let r = decode::op_reg(d);
                 let v = sem_ea::pop_v(b, sw, sa, sseg)?;
-                // POP rSP は加算後の値が最終結果になる。pop_v が既に
-                // rSP を進めているので、積まれていた値の書き戻しはしない。
-                if r.0 != 4 {
-                    put64(b, r, sw, v, d);
-                }
+                // 加算は宛先書き込みより先なので、POP rSP では積まれて
+                // いた値の書き戻しが加算結果を上書きする（最終値は pop
+                // された値）。
+                put64(b, r, sw, v, d);
                 Ok(())
             }
             Insn::PushIz => {
@@ -976,11 +975,9 @@ fn dispatch_map_inner<B: Backend>(
                     }
                 }
                 let v = sem_ea::pop_v(b, sw, sa, sseg)?;
-                if matches!(ea2, Rm::Reg(g) if g.0 == 4) {
-                    Ok(())
-                } else {
-                    wr_any(b, sw, ea2, d, v)
-                }
+                // mod=11 で宛先が rSP でも、加算は宛先書き込みより先
+                // なので積まれていた値を書き戻す（POP rSP と同じ）。
+                wr_any(b, sw, ea2, d, v)
             }
             Insn::Pushf => {
                 let f = b.get(eflags_ref());

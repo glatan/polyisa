@@ -621,7 +621,7 @@ fn run_push_66_and_rexw_widths() {
 }
 
 // Covers: REQ-X86-0305 in=point out=full obs=direct oracle=spec ctx=modes:64
-// Covers: REQ-X86-0311 in=point out=full obs=direct oracle=spec ctx=modes:64
+// Covers: REQ-X86-0347 in=point out=full obs=direct oracle=spec ctx=modes:64;widths:64
 #[test]
 fn run_push_pop_rsp_ordering() {
     let mut env = one64(&[0x54], 0x2100);
@@ -630,6 +630,8 @@ fn run_push_pop_rsp_ordering() {
     assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
     assert_eq!(read_q(&mut env, 0x20f8), 0x2100);
 
+    // 5C = pop rsp。加算は宛先書き込みより先なので、最終の RSP は
+    // 積まれていた値 0xdead になる（加算後の 0x2108 ではない）。
     let mut env = one64(&[0x5c], 0x2100);
     env.backend
         .mem
@@ -639,7 +641,21 @@ fn run_push_pop_rsp_ordering() {
     assert_eq!(out, Outcome::StepLimit { pc: 0x1001 });
     assert_eq!(
         polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
-        0x2108
+        0xdead
+    );
+
+    // 8F C4 = pop rsp（8F /0 mod=11）。register 形と同じく積まれて
+    // いた値が残る。
+    let mut env = one64(&[0x8f, 0xc4], 0x2100);
+    env.backend
+        .mem
+        .write(VirtAddr(0x2100), &0xbeafu64.to_le_bytes())
+        .unwrap();
+    let out = run_x86::run_mode(&mut env, 0x1000, &mut sys, 1, true);
+    assert_eq!(out, Outcome::StepLimit { pc: 0x1002 });
+    assert_eq!(
+        polyisa_guest_x86::sem::read64(&mut env.backend, Gpr(4)),
+        0xbeaf
     );
 }
 
